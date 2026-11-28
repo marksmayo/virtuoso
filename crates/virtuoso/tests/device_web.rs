@@ -1739,9 +1739,9 @@ fn a_key_with_typing_next_settles_without_waiting_for_quiet() {
     // Chrome hands the page its keys in order, each handled before the next: no quiet between.
     let quiet = virtuoso::web::web_quiet(false);
     let took = quickest(&mut d, true);
-    // (Not on the CI Mac's Firefox: its key's round trip alone came to the quiet, 20.2 and
-    // 20.4 ms, on a runner that oversleeps; as the settle test after a tap skips it there.)
-    if !(cfg!(target_os = "macos") && on_firefox()) {
+    // (Not on Firefox: a key's round trip over BiDi alone came to the quiet on busy runners,
+    // 20.2 and 20.4 ms on the CI Mac and over it on Linux's coverage job.)
+    if !on_firefox() {
         assert!(took < quiet, "took {took:?}");
     }
     // Anything else next (a lookup, a tap) waits for the quiet as before: counted from the key
