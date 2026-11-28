@@ -285,9 +285,10 @@ pub struct AgentSampler {
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
-/// VIRTUOSO_BENCH_AGENT_MEMINFO set: the agents' memory broken down at their peaks.
-pub fn agent_meminfo_wanted() -> bool {
-    std::env::var_os("VIRTUOSO_BENCH_AGENT_MEMINFO").is_some_and(|v| !v.is_empty())
+/// VIRTUOSO_BENCH_AGENT_MEMINFO's `value` set (not empty): the agents' memory broken down at
+/// their peaks.
+pub fn meminfo_wanted(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| !v.is_empty())
 }
 
 /// Whether a sample of `kb` calls for a breakdown: the first, or 1 MB past the last one taken.
@@ -311,10 +312,10 @@ impl Sample {
         let peak = self.peak.lock().unwrap().map_or(kb, |old| old.max(kb));
         *self.peak.lock().unwrap() = Some(peak);
         let Some(name) = self.names.first().filter(|_| self.breakdown && worth_a_breakdown(self.taken, kb)) else { return };
-        if let Some(m) = shell(&breakdown_command(name)) {
-            *self.dump.lock().unwrap() = Some(format!("{name} at {kb:.0} KB RSS\n{m}"));
-            self.taken = Some(kb);
-        }
+        // None taken (the device did not answer): the next sample asks again.
+        let Some(m) = shell(&breakdown_command(name)) else { return };
+        *self.dump.lock().unwrap() = Some(format!("{name} at {kb:.0} KB RSS\n{m}"));
+        self.taken = Some(kb);
     }
 }
 
@@ -611,7 +612,7 @@ pub fn execute(plan: &Plan) -> Result<Vec<RunRecord>> {
                         on_device = Some(a.clone());
                     }
                     plan.reset();
-                    let sampler = (scenario != "invalid" && samples_agent_memory(plan.platform, tool)).then(|| AgentSampler::start(plan.serial, tool.agent_processes.clone(), agent_meminfo_wanted()));
+                    let sampler = (scenario != "invalid" && samples_agent_memory(plan.platform, tool)).then(|| AgentSampler::start(plan.serial, tool.agent_processes.clone(), meminfo_wanted(std::env::var_os("VIRTUOSO_BENCH_AGENT_MEMINFO").as_deref())));
                     let m = measured(run(&tool.runner, &argv, &tool.env, &dir));
                     let (agent, breakdown) = sampler.map_or((None, None), AgentSampler::finish_with_breakdown);
                     keep_breakdown(plan.outputs, scenario, &format!("{}-{i}", tool.name), breakdown);

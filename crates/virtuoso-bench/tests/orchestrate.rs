@@ -832,6 +832,46 @@ fn a_sample_keeps_the_peak_and_breaks_the_memory_down_at_new_peaks_when_asked() 
 }
 
 #[test]
+fn a_breakdown_the_device_did_not_answer_keeps_the_peak_and_is_asked_for_again() {
+    use std::sync::{Arc, Mutex};
+    use virtuoso_bench::orchestrate::Sample;
+    let asked = Arc::new(Mutex::new(0));
+    let a = asked.clone();
+    let shell = move |cmd: &str| {
+        if cmd.starts_with("ps") {
+            return Some("RSS NAME\n130000 virtuoso-agent\n".to_string());
+        }
+        *a.lock().unwrap() += 1;
+        None
+    };
+    let mut s = Sample { names: vec!["virtuoso-agent".into()], breakdown: true, taken: None, peak: Arc::new(Mutex::new(None)), dump: Arc::new(Mutex::new(None)) };
+    s.once(&shell);
+    s.once(&shell);
+    assert_eq!(*s.peak.lock().unwrap(), Some(130_000.0));
+    assert!(s.dump.lock().unwrap().is_none());
+    assert_eq!(*asked.lock().unwrap(), 2, "none taken: the next sample asks again");
+}
+
+#[test]
+fn a_breakdown_is_asked_for_by_a_non_empty_setting() {
+    use std::ffi::OsStr;
+    use virtuoso_bench::orchestrate::meminfo_wanted;
+    assert!(meminfo_wanted(Some(OsStr::new("1"))));
+    assert!(!meminfo_wanted(Some(OsStr::new(""))));
+    assert!(!meminfo_wanted(None));
+}
+
+#[test]
+fn a_sampler_with_no_device_to_ask_finishes_with_no_peak_and_no_breakdown() {
+    use virtuoso_bench::orchestrate::AgentSampler;
+    let s = AgentSampler::start("virtuoso-no-such-device", vec!["virtuoso-agent".into()], true);
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert_eq!(s.finish_with_breakdown(), (None, None));
+    let s = AgentSampler::start("virtuoso-no-such-device", vec!["virtuoso-agent".into()], false);
+    assert_eq!(s.finish(), None);
+}
+
+#[test]
 fn a_runs_breakdown_is_written_beside_its_outputs() {
     use virtuoso_bench::orchestrate::keep_breakdown;
     let dir = std::env::temp_dir().join(format!("vb-meminfo-{}", std::process::id()));
