@@ -301,6 +301,15 @@ fn lean_renderers(os: &str) -> bool {
     matches!(os, "linux" | "macos")
 }
 
+/// Whether Chrome on `os` runs its network service in the browser process: one process less to
+/// start and to hop through. Windows too: there a network service of its own opened its first
+/// socket ~2.3 s late in most fresh launches, and the first page waited on it (8 of 12 launches
+/// slow, 0 of 12 with it in process). Not macOS: there the browser process is the largest, and
+/// the network in it made it ~5% larger (a tool's peak memory is its largest process's there).
+fn network_in_process(os: &str) -> bool {
+    matches!(os, "linux" | "windows")
+}
+
 /// The flags for a browser the tests and flows drive: headless or not, a `window` of the size
 /// given, a profile of its own, a free debugging port, and none of a first run's prompts and
 /// background work.
@@ -375,12 +384,8 @@ pub fn launch_args(profile: &Path, headless: bool, window: (i32, i32)) -> Vec<St
     let occlusion = if cfg!(windows) { ",CalculateNativeWinOcclusion" } else { "" };
     let spare = if lean_renderers(std::env::consts::OS) { ",SpareRendererForSitePerProcess" } else { "" };
     a.push(format!("--disable-features=WebUIOmniboxPopup,GpuPersistentCache,SkiaGraphiteUsePersistentCache,Translate,MediaRouter,DialMediaRouteProvider,GlobalMediaControls,OptimizationHints,LensOverlay,CertificateTransparencyComponentUpdater,DestroyProfileOnBrowserClose,PaintHolding,Prerender2,ShoppingList,SegmentationPlatform,HistoryEmbeddings,AutofillServerCommunication,PartitionAllocBackupRefPtr{occlusion}{spare}"));
-    // The network in the browser process: one process less to start and to hop through. Not on
-    // macOS: there the browser process is the largest, and the network in it made it ~5% larger
-    // (a tool's peak memory is its largest process's there). Not on Windows: there a busy
-    // browser process held a page's load up for seconds (a runner's Launch app of 5-40 s).
-    #[cfg(target_os = "linux")]
-    a.push("--enable-features=NetworkServiceInProcess2".to_string());
+    // The network in the browser process (see `network_in_process`).
+    a.extend(network_in_process(std::env::consts::OS).then(|| "--enable-features=NetworkServiceInProcess2".to_string()));
     a.push(format!("--user-data-dir={}", profile.display()));
     a.push("about:blank".to_string());
     a
@@ -1588,6 +1593,24 @@ mod tests {
         assert!(lean_renderers("linux"));
         assert!(lean_renderers("macos"));
         assert!(!lean_renderers("windows"));
+    }
+
+    #[test]
+    fn linux_and_windows_run_the_network_in_the_browser_process_macos_apart() {
+        // Windows: a separate network service's first socket took ~2.3 s to open in 2 of 3
+        // fresh launches, and the first page waited on it (r7 trace: 8 of 12 slow, 0 of 12 in
+        // process). macOS: the browser process, a tool's peak memory there, ~5% larger.
+        assert!(network_in_process("linux"));
+        assert!(network_in_process("windows"));
+        assert!(!network_in_process("macos"));
+    }
+
+    #[test]
+    fn a_launched_browser_on_linux_or_windows_has_the_network_in_its_own_process() {
+        for headless in [true, false] {
+            let a = launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW);
+            assert_eq!(a.iter().any(|x| x == "--enable-features=NetworkServiceInProcess2"), cfg!(any(target_os = "linux", windows)));
+        }
     }
 
     #[test]
