@@ -1,5 +1,6 @@
 //! Tests against a real Chrome: run with VIRTUOSO_WEB=1 (and VIRTUOSO_CHROME=<path> where
-//! Chrome is not installed in the usual place). Without it they pass without running.
+//! Chrome is not installed in the usual place). Without it they pass without running. With
+//! VIRTUOSO_WEB_BROWSER=firefox the same tests drive Firefox (Chrome's own tests are skipped).
 
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
@@ -8,8 +9,14 @@ use virtuoso::chrome::{browser_for, find_chrome, is_headless_shell, Browser};
 use virtuoso::device::{Device, LaunchOptions};
 use virtuoso::web::WebDevice;
 
+/// Whether this run's web tests drive Firefox (VIRTUOSO_WEB_BROWSER=firefox) rather than Chrome.
+fn on_firefox() -> bool {
+    std::env::var("VIRTUOSO_WEB_BROWSER").is_ok_and(|b| b.eq_ignore_ascii_case("firefox"))
+}
+
+/// Chrome, for the tests of Chrome itself (its switches, its processes): none on a Firefox run.
 fn chrome() -> Option<std::path::PathBuf> {
-    if std::env::var("VIRTUOSO_WEB").is_err() {
+    if std::env::var("VIRTUOSO_WEB").is_err() || on_firefox() {
         return None;
     }
     Some(find_chrome().expect("Chrome, for VIRTUOSO_WEB"))
@@ -100,7 +107,12 @@ Connection: close
     format!("http://127.0.0.1:{port}")
 }
 
+/// The browser this run drives, launched headless.
 fn device() -> Option<WebDevice> {
+    if std::env::var("VIRTUOSO_WEB").is_ok() && on_firefox() {
+        let path = virtuoso::firefox::find_firefox().expect("Firefox, for VIRTUOSO_WEB_BROWSER=firefox");
+        return Some(WebDevice::launch_firefox(&path, true).unwrap());
+    }
     let path = chrome()?;
     Some(WebDevice::launch(&path, true).unwrap())
 }
@@ -514,6 +526,19 @@ fn a_stopped_chromes_profile_is_left_at_the_stop() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn on_linux_a_launched_chromes_profile_is_in_memory_and_gone_once_it_is_closed() {
+    // /dev/shm, not the runner's disk, where a flush showed in Chrome's start and its stop.
+    let Some(path) = chrome() else { return };
+    let mut b = Browser::launch(&path, true).unwrap();
+    let profile = b.profile().unwrap().to_path_buf();
+    assert_eq!(profile.parent().unwrap(), std::path::Path::new("/dev/shm"), "{}", profile.display());
+    assert!(profile.join("Local State").exists() || profile.join("Default").exists(), "Chrome writes its profile there: {}", profile.display());
+    b.close();
+    assert!(!profile.exists(), "left behind: {}", profile.display());
+}
+
+#[test]
 #[cfg(windows)]
 fn a_launched_chromes_profile_is_in_virtuosos_own_folder_in_the_temp_folder() {
     // The sweep reads that folder alone, not the whole temp folder.
@@ -617,6 +642,10 @@ fn the_sweep_after_a_run_leaves_the_profiles_of_virtuosos_still_running_alone() 
 #[test]
 fn a_launched_chrome_tells_how_its_start_and_stop_went_when_closed() {
     // The time a run spends outside its flows, phase by phase: CI runs explain their own slow ones.
+    // (Chrome's phases: a Firefox's start is not split into them.)
+    if chrome().is_none() {
+        return;
+    }
     let Some(mut d) = device() else { return };
     let ready = std::time::Instant::now();
     let p = d.close().expect("a launched browser's phases");
@@ -725,7 +754,8 @@ const PROBE: &str = "<!doctype html><title>Probe</title><p id=greeting>hello</p>
 fn a_launched_chrome_is_ready_after_one_wait_on_it() {
     // The tabs it has and the news of new ones, asked together (its version only when asked).
     let Some(d) = device() else { return };
-    assert_eq!(d.round_trips(), 1);
+    // Firefox first opens its BiDi session and subscribes to the events: two more.
+    assert_eq!(d.round_trips(), if on_firefox() { 3 } else { 1 });
 }
 
 #[test]
@@ -733,10 +763,28 @@ fn a_first_launch_waits_on_chrome_three_times() {
     // The tab Chrome started with attached to, the page set up (its events, the tracker, its
     // screen) in one go, and the navigation.
     let Some(mut d) = device() else { return };
+    d.use_flow_contexts(false);
     let url = serve(PROBE);
     let before = d.round_trips();
     launch(&mut d, &url, true);
-    assert_eq!(d.round_trips() - before, 3);
+    // (Firefox: a tab of the flow's own made and brought to the front first, two more.)
+    assert_eq!(d.round_trips() - before, if on_firefox() { 5 } else { 3 });
+}
+
+#[test]
+fn a_first_launch_in_a_context_of_its_own_waits_on_chrome_five_times() {
+    // The context made and a tab made in it first (Windows: a context's cookie store is in
+    // memory, a new profile's waited ~730 ms on the disk): two more than taking Chrome's tab.
+    // Flow contexts are Chrome's (see `web::flow_contexts`): none on a Firefox run.
+    if on_firefox() {
+        return;
+    }
+    let Some(mut d) = device() else { return };
+    d.use_flow_contexts(true);
+    let url = serve(PROBE);
+    let before = d.round_trips();
+    launch(&mut d, &url, true);
+    assert_eq!(d.round_trips() - before, 5);
 }
 
 /// A server whose first answer is 204 No Content (a navigation Chrome reports as
@@ -780,7 +828,8 @@ fn a_launch_whose_url_nothing_answers_fails_on_its_first_try() {
     let Some(mut d) = device() else { return };
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let e = d.launch_app(&format!("http://127.0.0.1:{port}/start"), &LaunchOptions { stop_app: true, ..Default::default() }).unwrap_err().to_string();
-    assert!(e.contains("could not open") && e.contains("net::ERR_CONNECTION_REFUSED"), "{e}");
+    let refused = if on_firefox() { "NS_ERROR_CONNECTION_REFUSED" } else { "net::ERR_CONNECTION_REFUSED" };
+    assert!(e.contains("could not open") && e.contains(refused), "{e}");
     assert_eq!(d.last_navigation().unwrap().tries, 1);
 }
 
@@ -875,20 +924,125 @@ fn stop_app_closes_the_page_and_a_launch_after_opens_a_new_one() {
     assert_eq!(d.evaluate("window.marker === undefined").unwrap(), json!(true), "a fresh page");
 }
 
+#[test]
+fn a_restarted_firefox_is_a_fresh_browser_a_launch_opens_its_page_in_and_chrome_is_not_restarted() {
+    // A stuck Firefox is started afresh (see `with_one_restart`): what the site stored is gone
+    // with the old profile, and a launch after it opens the page as ever.
+    let Some(mut d) = device() else { return };
+    let url = serve(PROBE);
+    launch(&mut d, &url, false);
+    if !on_firefox() {
+        let e = d.restart_browser().unwrap_err().to_string();
+        assert!(e.contains("Firefox"), "{e}");
+        return;
+    }
+    d.evaluate("localStorage.setItem('kept', 'yes')").unwrap();
+    d.restart_browser().unwrap();
+    assert!(d.evaluate("1").is_err(), "no page in the new browser until a launch");
+    d.launch_app(&url, &LaunchOptions::default()).unwrap();
+    assert_eq!(d.evaluate("localStorage.getItem('kept')").unwrap(), json!(null), "a new profile");
+}
+
 /// The browser's tabs, as Chrome lists them to the page's session.
 fn tabs(d: &mut WebDevice) -> Vec<String> {
     let t = d.devtools("Target.getTargets", json!({})).unwrap();
     t["targetInfos"].as_array().unwrap().iter().filter(|t| t["type"] == "page").map(|t| t["url"].as_str().unwrap_or_default().to_string()).collect()
 }
 
+/// The browser context the flow's page is in.
+fn context(d: &mut WebDevice) -> String {
+    let t = d.devtools("Target.getTargetInfo", json!({})).unwrap();
+    t["targetInfo"]["browserContextId"].as_str().unwrap_or_default().to_string()
+}
+
 #[test]
 fn a_launched_chrome_opens_the_flows_page_in_the_tab_it_started_with() {
-    // Chrome starts on a blank tab of its own: the first launch takes it, rather than opening a
-    // second beside it.
+    // Chrome starts on a blank tab of its own: without a context of its own (Linux, macOS), the
+    // first launch takes it, rather than opening a second beside it.
     let Some(mut d) = device() else { return };
+    d.use_flow_contexts(false);
     let url = serve(PROBE);
     launch(&mut d, &format!("{url}/start"), false);
-    assert_eq!(tabs(&mut d), [format!("{url}/start")]);
+    // (Firefox can discard its first tab's context early: the flow's page is a tab of its own,
+    // beside it.)
+    let want = if on_firefox() { vec!["about:blank".to_string(), format!("{url}/start")] } else { vec![format!("{url}/start")] };
+    assert_eq!(tabs(&mut d), want);
+}
+
+#[test]
+fn a_launched_chrome_opens_the_flows_page_in_a_context_of_its_own_beside_the_tab_it_started_with() {
+    // With a context of its own (Windows; here switched on on any system), as Playwright and
+    // e2e do: the flow's tab in it, the blank tab Chrome started with left open in the default.
+    // Flow contexts are Chrome's (see `web::flow_contexts`): none on a Firefox run.
+    if on_firefox() {
+        return;
+    }
+    let Some(mut d) = device() else { return };
+    d.use_flow_contexts(true);
+    let url = serve(PROBE);
+    launch(&mut d, &format!("{url}/start"), false);
+    let mut open = tabs(&mut d);
+    open.sort();
+    assert_eq!(open, ["about:blank".to_string(), format!("{url}/start")]);
+    let own = context(&mut d);
+    let all = d.devtools("Target.getTargets", json!({})).unwrap();
+    let blank = all["targetInfos"].as_array().unwrap().iter().find(|t| t["type"] == "page" && t["url"] == "about:blank").unwrap();
+    assert_ne!(blank["browserContextId"].as_str().unwrap_or_default(), own, "the flow's page is not in the default context");
+}
+
+#[test]
+fn a_flow_context_is_kept_by_a_plain_launch_and_dropped_by_clear_state() {
+    // Where flows run in a context of their own (Windows; here switched on on any system): a plain launch keeps it (what the site stored
+    // stays, as Maestro's launchApp keeps an app's data), a clearState launch drops it for a new
+    // one, where nothing is stored.
+    // Flow contexts are Chrome's (see `web::flow_contexts`): none on a Firefox run.
+    if on_firefox() {
+        return;
+    }
+    let Some(mut d) = device() else { return };
+    d.use_flow_contexts(true);
+    let url = serve(PROBE);
+    launch(&mut d, &url, false);
+    let first = context(&mut d);
+    d.evaluate("localStorage.setItem('k', 'v')").unwrap();
+    launch(&mut d, &url, false);
+    assert_eq!(context(&mut d), first, "kept by a plain launch");
+    launch(&mut d, &url, true);
+    let fresh = context(&mut d);
+    assert_ne!(fresh, first, "a new context after clearState");
+    assert_eq!(d.evaluate("localStorage.getItem('k')").unwrap(), json!(null));
+    let contexts = d.devtools("Target.getBrowserContexts", json!({}));
+    if let Ok(c) = contexts {
+        let ids: Vec<&str> = c["browserContextIds"].as_array().map(|a| a.iter().filter_map(serde_json::Value::as_str).collect()).unwrap_or_default();
+        assert!(!ids.contains(&first.as_str()), "the old context is disposed: {ids:?}");
+    }
+    // Closed, the flow's context goes before the browser does.
+    assert!(d.close().is_some(), "a launched browser's phases");
+}
+
+#[test]
+fn a_flow_starts_with_nothing_an_earlier_flow_stored() {
+    // Each flow is a device of its own: what one flow's site stored (a cookie, localStorage) is
+    // not there for the next, whether flows run in a context of their own or a fresh profile.
+    let url = serve(PROBE);
+    {
+        let Some(mut d) = device() else { return };
+        launch(&mut d, &url, false);
+        d.evaluate("document.cookie = 'c=1; max-age=3600'; localStorage.setItem('k', 'v'); 0").unwrap();
+        assert_eq!(d.evaluate("localStorage.getItem('k')").unwrap(), json!("v"));
+        d.close();
+    }
+    let Some(mut d) = device() else { return };
+    launch(&mut d, &url, false);
+    assert_eq!(d.evaluate("document.cookie").unwrap(), json!(""));
+    assert_eq!(d.evaluate("localStorage.getItem('k')").unwrap(), json!(null));
+}
+
+#[test]
+fn flows_run_in_a_context_of_their_own_on_windows_only() {
+    assert!(virtuoso::web::flow_contexts("windows"));
+    assert!(!virtuoso::web::flow_contexts("linux"));
+    assert!(!virtuoso::web::flow_contexts("macos"));
 }
 
 #[test]
@@ -1222,6 +1376,77 @@ fn on_a_device_the_first_tap_after_a_launch_waits_until_the_page_takes_input() {
     dropping.join().unwrap();
 }
 
+/// A button in a frame, the frame clear of the page's corner.
+const BUTTON_IN_A_FRAME: &str = r#"<!doctype html><body style="margin:0"><script>window.n = 0</script><iframe id=f style="position:absolute;left:60px;top:60px;width:300px;height:200px;border:0" srcdoc="<body style='margin:0'><button style='width:200px;height:80px' onclick='parent.n++'>In frame</button></body>"></iframe></body>"#;
+
+#[test]
+fn the_check_that_a_page_takes_input_does_not_wait_out_its_cap_over_a_frame() {
+    // The check's moves are seen by the page's own window: one over a frame goes to the frame's
+    // document, and the check waited its whole 5 s (web-android-bench 46087583020: iframe_form's
+    // first tap, 5.2 s). Over a frame, the check moves at the page's corner.
+    let Some(mut d) = device() else { return };
+    d.confirm_input_delivery(true);
+    launch(&mut d, &serve(BUTTON_IN_A_FRAME), false);
+    wait_for(&mut d, "document.getElementById('f').contentDocument && document.getElementById('f').contentDocument.readyState === 'complete'");
+    let t = std::time::Instant::now();
+    d.tap(160, 100).unwrap();
+    let took = t.elapsed();
+    d.settle(std::time::Duration::from_millis(150), std::time::Duration::from_secs(5)).unwrap();
+    assert_eq!(d.evaluate("window.n").unwrap(), json!(1), "the tap after {took:?}");
+    assert!(took < std::time::Duration::from_millis(1500), "{took:?}");
+}
+
+/// A button that moves the moment the page first sees the mouse, a decoy taking its place: as a
+/// page that rebuilds itself while the check waits for its input (stale_dom's list, each second).
+const MOVES_WHEN_THE_MOUSE_COMES: &str = r#"<!doctype html><title>Moves</title><body style="margin:0"><script>window.hits = []</script>
+<button id=a onclick="hits.push('a')" style="position:absolute;left:20px;top:20px;width:160px;height:60px">Tap me</button>
+<script>addEventListener('mousemove', function once() { removeEventListener('mousemove', once, true); document.getElementById('a').style.top = '220px'; const d = document.createElement('button'); d.textContent = 'Decoy'; d.onclick = () => hits.push('decoy'); d.style.cssText = 'position:absolute;left:20px;top:20px;width:160px;height:60px'; document.body.appendChild(d); }, true)</script></body>"#;
+
+#[test]
+fn an_element_that_moves_while_the_check_waits_for_input_is_tapped_where_it_went() {
+    // stale_dom on the emulator (web-android-bench 46087583020): the check waited 2.3 s for the
+    // page to take input, the list rebuilt meanwhile, and the tap went where the target had been
+    // (a decoy: "progress reset"). A check that waited has the element found again.
+    use virtuoso::runner::{FlowStatus, RunOptions, Runner};
+    let Some(path) = chrome() else { return };
+    let b = Browser::launch(&path, true).unwrap();
+    let mut d = WebDevice::attach(&b.ws_url).unwrap();
+    d.confirm_input_delivery(true);
+    let url = serve(MOVES_WHEN_THE_MOUSE_COMES);
+    // The page's input dropped from the moment its tab is there, for longer than the launch. The
+    // tap waits until it is being dropped: on a slow machine (the CI Mac) the thread attached
+    // after the check had already seen its move, and the tap itself was the input dropped.
+    let (ws, u) = (b.ws_url.clone(), url.clone());
+    let (ignoring_tx, ignoring) = std::sync::mpsc::channel();
+    let dropping = std::thread::spawn(move || {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut other = Browser::attach(&ws).unwrap();
+        let target = loop {
+            let targets = other.cdp.call(None, "Target.getTargets", json!({})).unwrap();
+            if let Some(t) = targets["targetInfos"].as_array().unwrap().iter().find(|t| t["type"] == "page" && t["url"].as_str().unwrap_or_default().starts_with(&u)) {
+                break t["targetId"].clone();
+            }
+            assert!(std::time::Instant::now() < end, "no page");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        let session = other.cdp.call(None, "Target.attachToTarget", json!({"targetId": target, "flatten": true})).unwrap()["sessionId"].as_str().unwrap().to_string();
+        other.cdp.call(Some(&session), "Input.setIgnoreInputEvents", json!({"ignore": true})).unwrap();
+        ignoring_tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        other.cdp.call(Some(&session), "Input.setIgnoreInputEvents", json!({"ignore": false})).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2000));
+    });
+    let launch = virtuoso::flow::parse_flow(&format!("url: {url}\n---\n- launchApp\n"), None).unwrap();
+    let r = Runner::new(&mut d, RunOptions::default()).run_flow(&launch);
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    ignoring.recv_timeout(std::time::Duration::from_secs(20)).expect("input never dropped");
+    let flow = virtuoso::flow::parse_flow(&format!("url: {url}\n---\n- tapOn: Tap me\n"), None).unwrap();
+    let r = Runner::new(&mut d, RunOptions::default()).run_flow(&flow);
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    assert_eq!(d.evaluate("hits").unwrap(), json!(["a"]));
+    dropping.join().unwrap();
+}
+
 #[test]
 fn a_tap_on_a_page_that_takes_input_is_one_click_with_or_without_the_check() {
     // The check's move is a move to the tap's own point: one click either way, and the hover a
@@ -1396,7 +1621,8 @@ fn a_settle_right_after_a_tap_asks_the_page_at_once_and_the_page_waits_out_the_q
     // On the CI Mac a tap's own round trip to Chrome is near the quiet itself (the page was asked
     // 6.4 and 9.3 ms after the click with no sleep on the host), so there the timing cannot tell
     // the two apart; elsewhere it is ~1-3 ms against a sleep of the whole quiet.
-    if !cfg!(target_os = "macos") {
+    // Nor on Firefox, whose BiDi round trip is longer than half the quiet (7 ms on a Windows runner).
+    if !cfg!(target_os = "macos") && !on_firefox() {
         assert!(asked - click < quiet / 2.0, "the page was asked {:.1} ms after the click (quiet {quiet} ms)", asked - click);
     }
     assert!(still - click >= quiet - 1.0, "still {:.1} ms after the click, before the quiet was up", still - click);
@@ -1460,13 +1686,17 @@ fn a_key_with_typing_next_settles_without_waiting_for_quiet() {
         t.elapsed()
     };
     settle(&mut d);
-    // The quickest of five: a busy machine can slow a settle, never speed one up.
+    // The quickest of five: a busy machine can slow a settle, never speed one up. Timed from
+    // the key: the page dates the quiet from when the key reached it (#140), so a settle asked
+    // after the key's round trip can end sooner than the quiet after it.
     let quickest = |d: &mut WebDevice, types: bool| {
         (0..5)
             .map(|_| {
                 d.next_step_types(types);
+                let t = std::time::Instant::now();
                 d.press_key(Key::Tab).unwrap();
-                settle(d)
+                settle(d);
+                t.elapsed()
             })
             .min()
             .unwrap()
@@ -1694,6 +1924,10 @@ fn a_scroll_drags_read_has_the_rows_the_page_draws_for_where_it_landed() {
 #[test]
 #[cfg(not(windows))]
 fn a_headless_chromes_frames_are_not_held_to_a_screens_sixty_a_second() {
+    // Chrome's own switch (--disable-frame-rate-limit): Firefox draws at its 60 a second.
+    if on_firefox() {
+        return;
+    }
     // Nothing is shown: a frame with something to draw is drawn as soon as it is asked for. At a
     // screen's 60 a second every wait on one (each step of a scroll waits on three) was 17 ms.
     let Some(mut d) = opened("form.html") else { return };
@@ -1857,7 +2091,9 @@ fn a_drag_moves_what_follows_the_pointer() {
     let (x, y) = centre(&mut d, "knob");
     let before = d.round_trips();
     d.drag((x, y), (x + 200, y + 100), 100, 300).unwrap();
-    assert_eq!(d.round_trips() - before, 12, "the move and the press together, ten moves, the release");
+    // Firefox: what is under the pointer asked (a draggable's drag goes as its events), then
+    // the whole drag as one sequence of actions.
+    assert_eq!(d.round_trips() - before, if on_firefox() { 2 } else { 12 }, "the move and the press together, ten moves, the release");
     assert_eq!(out(&mut d), "Knob at 220,120");
 }
 
@@ -2088,6 +2324,18 @@ fn a_prompt_takes_the_text_typed_into_it() {
 }
 
 #[test]
+fn a_popup_whose_page_is_slow_to_answer_is_waited_for_not_read_while_it_is_still_blank() {
+    // A tab a page opens starts on a blank document of its own until its page answers: a settle
+    // then is not on that blank, and the screen after it is the popup's page.
+    let Some(mut d) = opened("dialogs.html") else { return };
+    let (x, y) = centre(&mut d, "slowpopup");
+    d.tap(x, y).unwrap();
+    d.settle(std::time::Duration::from_millis(200), std::time::Duration::from_secs(10)).unwrap();
+    let texts = texts(&d.screen().unwrap());
+    assert!(texts.iter().any(|t| t.trim() == "ok"), "the popup's page is the screen: {texts:?}");
+}
+
+#[test]
 fn a_new_tab_is_followed_and_closing_it_comes_back() {
     for opener in ["newtab", "popup"] {
         let Some(mut d) = opened("dialogs.html") else { return };
@@ -2110,6 +2358,14 @@ fn a_tab_the_page_opened_is_taken_up_in_two_waits_on_chrome() {
     let (x, y) = centre(&mut d, "newtab");
     // Chrome's news of the tab comes with the tap's answer: the next call takes the tab up.
     d.tap(x, y).unwrap();
+    if on_firefox() {
+        // Firefox tells of the tab a moment after the tap's answer: as a flow does, the tap is
+        // settled before the screen is read (the round trips are Chrome's).
+        d.settle(std::time::Duration::from_millis(10), std::time::Duration::from_secs(5)).unwrap();
+        let s = d.screen().unwrap();
+        assert!(s.elements.iter().any(|e| e.text == "Second tab"));
+        return;
+    }
     let before = d.round_trips();
     let s = d.screen().unwrap();
     assert_eq!(d.round_trips() - before, 3, "two to take the tab up, one to read it");
@@ -2193,6 +2449,25 @@ fn set_location_is_where_the_page_finds_itself() {
 }
 
 #[test]
+fn permissions_set_before_a_clear_state_launch_hold_in_its_new_context() {
+    // Clearing a site's data never took its permissions: the clearState launch's fresh context
+    // is given those the flow set.
+    // Flow contexts are Chrome's (see `web::flow_contexts`): none on a Firefox run.
+    if on_firefox() {
+        return;
+    }
+    let Some(mut d) = opened("device.html") else { return };
+    d.use_flow_contexts(true);
+    let url = d.evaluate("location.href").unwrap().as_str().unwrap().to_string();
+    let origin = d.evaluate("location.origin").unwrap().as_str().unwrap().to_string();
+    d.set_permissions(&origin, &[("notifications".into(), "allow".into())]).unwrap();
+    let before = context(&mut d);
+    launch(&mut d, &url, true);
+    assert_ne!(context(&mut d), before, "a new context");
+    assert_eq!(d.evaluate("permission('notifications')").unwrap(), json!("granted"));
+}
+
+#[test]
 fn permissions_are_granted_and_denied_for_the_site() {
     let Some(mut d) = opened("device.html") else { return };
     let url = d.evaluate("location.origin").unwrap().as_str().unwrap().to_string();
@@ -2204,6 +2479,11 @@ fn permissions_are_granted_and_denied_for_the_site() {
 #[test]
 fn dark_mode_is_the_pages_colour_scheme() {
     let Some(mut d) = opened("device.html") else { return };
+    if on_firefox() {
+        let e = d.set_dark_mode(Some(true)).unwrap_err().to_string();
+        assert!(e.contains("not on Firefox yet"), "{e}");
+        return;
+    }
     d.set_dark_mode(Some(true)).unwrap();
     assert_eq!(d.evaluate("matchMedia('(prefers-color-scheme: dark)').matches").unwrap(), json!(true));
     assert!(d.dark_mode().unwrap());
@@ -2252,6 +2532,11 @@ fn a_recording_is_a_video_of_the_page() {
     let Some(mut d) = opened("list.html") else { return };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("run.mp4");
+    if on_firefox() {
+        let e = d.start_recording(&path).unwrap_err().to_string();
+        assert!(e.contains("not on Firefox yet"), "{e}");
+        return;
+    }
     d.start_recording(&path).unwrap();
     for _ in 0..5 {
         d.swipe((300, 600), (300, 300), 200, virtuoso::device::Lift::Still).unwrap();
@@ -2370,7 +2655,11 @@ fn a_swipe_on_a_drag_target_is_its_whole_time_to_the_page_and_a_fraction_of_it_t
     // A macOS runner answers the start and the lift, and draws the frames waited for, so slowly
     // that the swipe takes about as long there as one sent in its own time (518 ms against
     // about 505): no quicker, no slower, and to the page the same swipe. No time is asked of it.
-    let quick = if cfg!(target_os = "macos") { 2000 } else { 70 };
+    // Firefox takes no times of a swipe's events but its own: a drag target's swipe is sent in
+    // real time there: about its 400 ms to the page (its press lands a round trip late; on a
+    // busy Windows runner, as much as 135 ms late: 265 ms seen).
+    let quick = if cfg!(target_os = "macos") || on_firefox() { 2000 } else { 70 };
+    let seen = if on_firefox() { 200.0..=650.0 } else { 390.0..=410.0 };
     for (n, at_most) in [(1, 2000), (2, quick)] {
         let began = std::time::Instant::now();
         d.swipe((x, y), (x + 200, y + 100), 400, Lift::Fling).unwrap();
@@ -2380,7 +2669,7 @@ fn a_swipe_on_a_drag_target_is_its_whole_time_to_the_page_and_a_fraction_of_it_t
         assert_eq!(out(&mut d), "Knob at 220,120");
         assert!(took < std::time::Duration::from_millis(at_most), "swipe {n} took {took:?}");
         let lasted = num(&mut d, "seen.up - seen.down");
-        assert!((390.0..=410.0).contains(&lasted), "swipe {n}: the page saw a swipe of {lasted} ms");
+        assert!(seen.contains(&lasted), "swipe {n}: the page saw a swipe of {lasted} ms");
         // (A slow machine draws fewer frames than there are moves, and Chrome hands the page
         // the moves of one frame as one.)
         assert!(num(&mut d, "seen.moves") >= 1.0, "swipe {n}: its moves reach the page");
@@ -2403,7 +2692,9 @@ fn a_waits_look_comes_back_with_the_page_as_it_changed_not_at_its_next_poll() {
     // CI Mac a look's round trip alone can be longer than that, or than 150 ms (runs 46074451248,
     // 46105796125: both changes came between two looks, and the next look had the second at
     // once): there only that the change is seen is checked. Linux and Windows show the timing.
-    let mac = cfg!(target_os = "macos");
+    // Firefox too: its look is a BiDi script call with no in-page wait for a change (run
+    // 46149497951 had the second at once), so only that the change is seen is checked there.
+    let mac = cfg!(target_os = "macos") || on_firefox();
     let gap = if mac { 150 } else { 15 };
     let ms = std::time::Duration::from_millis;
     let Some(mut d) = opened("drag.html") else { return };
@@ -2520,11 +2811,17 @@ fn a_swipe_on_a_young_page_begins_at_once_and_ends_when_the_page_is_as_old_as_th
     // whose times have come go at once and the rest as theirs come: the press and the first
     // moves are handled while the page ages, and none is dated before its page or ahead of it.
     use virtuoso::device::Lift;
+    // Chrome's: a Firefox swipe is not backdated (its drags go through BiDi input actions).
+    if on_firefox() {
+        return;
+    }
     let Some(mut d) = opened("drag.html") else { return };
     d.evaluate("knob.addEventListener('pointerdown', (e) => { window.at = { down: performance.now(), downStamp: e.timeStamp }; }); knob.addEventListener('pointerup', (e) => { at.up = performance.now(); at.upStamp = e.timeStamp; })").unwrap();
     let young = num(&mut d, "performance.now()");
-    assert!(young < 1500.0, "the page is {young} ms old before the swipe");
-    d.swipe((60, 60), (260, 160), 2000, Lift::Fling).unwrap();
+    // The swipe longer than the page is old by 500 ms or more, whatever the runner: a busy one
+    // opened the page in 3.1 s (windows-latest), older than a 2 s swipe.
+    let ms = (young + 500.0).max(2000.0).ceil();
+    d.swipe((60, 60), (260, 160), ms as u64, Lift::Fling).unwrap();
     d.settle(virtuoso::web::web_quiet(false), std::time::Duration::from_secs(5)).unwrap();
     assert_eq!(out(&mut d), "Knob at 220,120");
     let at = d.evaluate("at").unwrap();
@@ -2533,9 +2830,9 @@ fn a_swipe_on_a_young_page_begins_at_once_and_ends_when_the_page_is_as_old_as_th
     assert!(n("downStamp") >= 0.0 && n("downStamp") <= n("down") + 1.0, "the press is dated {} and was handled at {}", n("downStamp"), n("down"));
     assert!(n("upStamp") <= n("up") + 1.0, "the lift is dated {} and was handled at {}", n("upStamp"), n("up"));
     let lasted = n("upStamp") - n("downStamp");
-    assert!((1990.0..=2010.0).contains(&lasted), "the page saw a swipe of {lasted} ms");
+    assert!((ms - 10.0..=ms + 10.0).contains(&lasted), "the page saw a swipe of {lasted} ms, of {ms}");
     // No sooner done than a swipe that long can be on a page that young, and little later.
-    assert!(n("up") >= 2000.0 && n("up") < 2000.0 + 600.0, "the lift reached the page at {} ms", n("up"));
+    assert!(n("up") >= ms && n("up") < ms + 600.0, "the lift reached the page at {} ms, the swipe {ms} ms", n("up"));
     assert!(num(&mut d, "seen.moves") >= 2.0, "moves whose times came apart reach the page apart");
 }
 
@@ -2565,7 +2862,8 @@ fn only_a_page_a_drag_target_was_swiped_on_counts_its_pointer_events() {
     let Some(mut d) = opened("drag.html") else { return };
     let (x, y) = centre(&mut d, "knob");
     d.swipe((x, y), (x + 200, y + 100), 400, Lift::Fling).unwrap();
-    assert_eq!(d.evaluate("!!__virtuoso.counting").unwrap(), serde_json::json!(true), "a drag target's swipe");
+    // (Firefox swipes a drag target in real time: nothing to count.)
+    assert_eq!(d.evaluate("!!__virtuoso.counting").unwrap(), serde_json::json!(!on_firefox()), "a drag target's swipe");
 }
 
 #[test]
@@ -2661,6 +2959,10 @@ fn the_screens_size_is_the_size_a_read_of_it_has_on_a_desktop_and_a_phone() {
 
 #[test]
 fn an_emulated_phone_has_its_size_touch_and_user_agent_in_every_tab() {
+    // Firefox as a phone (its touch, its pinch zoom) comes with its own pull request.
+    if on_firefox() {
+        return;
+    }
     let Some(mut d) = device() else { return };
     d.emulate(virtuoso::web::emulation("pixel-7").unwrap()).unwrap();
     let url = serve_fixtures();
@@ -2776,6 +3078,10 @@ fn on_a_phone_a_tap_after_typing_is_a_click_on_its_target() {
 
 #[test]
 fn with_the_visible_part_of_the_page_moved_a_tap_lands_where_the_screen_says() {
+    // Firefox as a phone (its touch, its pinch zoom) comes with its own pull request.
+    if on_firefox() {
+        return;
+    }
     // A phone's keyboard moves what shows of the page (the visual viewport) to keep its field in
     // sight; a pinch zoom moves it the same way, on any Chrome.
     let Some(mut d) = device() else { return };
