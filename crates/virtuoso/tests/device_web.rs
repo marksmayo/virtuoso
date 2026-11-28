@@ -1645,6 +1645,59 @@ fn a_scrolls_drag_is_not_an_action_whose_timers_hold_its_settle() {
     assert_eq!(out(&mut d), "Nothing yet", "back before the load");
 }
 
+/// A tall page that goes on moving after a scroll reaches it, as Chrome on a phone kept a page
+/// flinging after a drag: its first scroll moves it on 30 px a frame for 30 frames (virtuoso's
+/// desktop Chrome has no smooth scrolling of its own).
+const COASTING: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:6000px">Tall</div>
+<script>addEventListener('scroll', () => { let n = 0; (function f() { scrollBy(0, 30); if (++n < 30) requestAnimationFrame(f) })() }, {once: true})</script></body></html>"#;
+const TALL: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:6000px">Tall</div></body></html>"#;
+
+#[test]
+fn after_a_scrolls_drag_that_left_the_page_moving_the_wait_ends_once_it_is_still_and_says_it_moved() {
+    // Chrome on a phone kept a page moving after a drag, and a tap 115 ms on only stopped it
+    // (web-android-bench 46172311110, control_inventory). Here switched on for a desktop page
+    // that moves on by itself.
+    use virtuoso::device::Lift;
+    let Some(mut d) = device() else { return };
+    d.wait_out_scrolls(true);
+    let url = serve(COASTING);
+    launch(&mut d, &url, false);
+    d.swipe((200, 400), (200, 200), 50, Lift::Cancel).unwrap();
+    assert!(d.scroll_still().unwrap(), "the page moved on after the screen was read");
+    let at = d.evaluate("scrollY").unwrap().as_f64().unwrap();
+    assert!(at >= 1000.0, "back before the page had come to rest: at {at}");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(d.evaluate("scrollY").unwrap().as_f64().unwrap(), at, "still moving when it said it was still");
+}
+
+#[test]
+fn after_a_scrolls_drag_that_landed_the_wait_says_it_did_not_move() {
+    use virtuoso::device::Lift;
+    let Some(mut d) = device() else { return };
+    d.wait_out_scrolls(true);
+    let url = serve(TALL);
+    launch(&mut d, &url, false);
+    d.swipe((200, 400), (200, 200), 50, Lift::Cancel).unwrap();
+    assert!(!d.scroll_still().unwrap());
+    // Asked once per drag: nothing is waited for again.
+    let before = d.round_trips();
+    assert!(!d.scroll_still().unwrap());
+    assert_eq!(d.round_trips(), before);
+}
+
+#[test]
+fn a_desktop_pages_scroll_lands_with_its_drag_and_is_not_waited_for() {
+    // A desktop Chrome scrolls by script, at once: no round trip for a page that cannot coast.
+    use virtuoso::device::Lift;
+    let Some(mut d) = device() else { return };
+    let url = serve(TALL);
+    launch(&mut d, &url, false);
+    d.swipe((200, 400), (200, 200), 50, Lift::Cancel).unwrap();
+    let before = d.round_trips();
+    assert!(!d.scroll_still().unwrap());
+    assert_eq!(d.round_trips(), before);
+}
+
 #[test]
 fn a_ticker_the_page_started_as_it_loaded_does_not_hold_a_taps_settle() {
     // A flow marks nothing itself: the tap is the action. The page's own 1 s ticker, set before

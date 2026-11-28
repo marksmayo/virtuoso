@@ -55,6 +55,10 @@
     look();
   });
   // Clicks as they reach the page: a phone's tap is one once Chrome has made it of the touch.
+  // Scrolls as they reach the page, its own and its boxes': a page a drag left moving (a fling
+  // Chrome on a phone keeps going) is waited for still (WebDevice::scroll_still).
+  v.scrolls = 0;
+  addEventListener('scroll', () => { v.scrolls++; }, true);
   v.clicks = 0;
   addEventListener('click', () => { v.clicks++; }, true);
   // Loaded is complete and drained since: a server-rendered page's scripts go on after its load,
