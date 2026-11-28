@@ -1247,8 +1247,13 @@ impl<'a> Runner<'a> {
         let mut last: Option<(std::collections::HashSet<String>, i32)> = None;
         let mut careful = false;
         let mut flings = true;
+        // Diagnostic (VIRTUOSO_TRACE_SCROLL): each step's read and drag, timed.
+        let trace = std::env::var_os("VIRTUOSO_TRACE_SCROLL").is_some();
+        let mut n_step = 0u32;
         loop {
+            let step_began = Instant::now();
             let mut screen = self.dev.screen()?;
+            let read_ms = step_began.elapsed().as_secs_f64() * 1000.0;
             let matches = select(&screen, &sel).map_err(|e| anyhow!(e))?;
             let mut found = shown_of(&screen, &matches);
             let there = if found.is_some() {
@@ -1266,6 +1271,10 @@ impl<'a> Runner<'a> {
                 found = shown(&screen)?;
             }
             let rect = screen.screen_rect();
+            let looked_ms = step_began.elapsed().as_secs_f64() * 1000.0;
+            if trace && found.is_some() {
+                eprintln!("scroll trace: step {n_step} found: read {read_ms:.1} ms, looked {looked_ms:.1} ms, {} elements", screen.elements.len());
+            }
             if let Some(i) = found {
                 if s.center_element {
                     let (_, cy) = screen.elements[i].bounds.center();
@@ -1385,11 +1394,21 @@ impl<'a> Runner<'a> {
                 if let Some(step) = self.wheel_step(&screen, &sel, dir == "DOWN", &mut last, &mut careful) {
                     // A wheel's delta is all that counts: from the box's middle, as far as the step.
                     let (x, y) = step.0;
+                    let drag = Instant::now();
                     self.dev.act_and_settle(Act::Swipe((x, y), (x, y - step.1), SCROLL_DRAG_MS, end), quiet, self.opts.settle_timeout)?;
+                    if trace {
+                        eprintln!("scroll trace: step {n_step} wheel {}px: read {read_ms:.1} ms, looked {looked_ms:.1} ms, drag+settle {:.1} ms, {} elements", step.1, drag.elapsed().as_secs_f64() * 1000.0, screen.elements.len());
+                    }
+                    n_step += 1;
                     continue;
                 }
             }
+            let drag = Instant::now();
             self.dev.act_and_settle(Act::Swipe(from, to, SCROLL_DRAG_MS, end), quiet, self.opts.settle_timeout)?;
+            if trace {
+                eprintln!("scroll trace: step {n_step} drag {}px: read {read_ms:.1} ms, looked {looked_ms:.1} ms, drag+settle {:.1} ms, {} elements", from.1 - to.1, drag.elapsed().as_secs_f64() * 1000.0, screen.elements.len());
+            }
+            n_step += 1;
         }
     }
 

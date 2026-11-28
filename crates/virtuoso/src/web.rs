@@ -1675,7 +1675,13 @@ impl Device for WebDevice {
             if firefox_drag == Some(false) {
                 std::thread::sleep(Duration::from_millis(ms).saturating_sub(began.elapsed()));
             }
-            return self.land(scroll_frames(self.android.is_some()));
+            // Diagnostic (VIRTUOSO_TRACE_SCROLL): the drag's sends, then its landing and read.
+            let sent = began.elapsed();
+            let r = self.land(scroll_frames(self.android.is_some()));
+            if std::env::var_os("VIRTUOSO_TRACE_SCROLL").is_some() {
+                eprintln!("scroll trace:   drag sends {:.1} ms, land+read {:.1} ms", sent.as_secs_f64() * 1000.0, (began.elapsed() - sent).as_secs_f64() * 1000.0);
+            }
+            return r;
         }
         // A swipe: three moves, in its time, are a swipe to scrollers and drag libraries alike.
         // Each goes at its time, not after the last one's answer (10-30 ms each, added to the

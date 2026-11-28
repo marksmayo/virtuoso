@@ -67,6 +67,8 @@ jobs:
       BENCH_TOOLS: ${{ inputs.tools }}
       BENCH_DIAGNOSE: ${{ inputs.diagnose }}
       VIRTUOSO_BENCH_WEB_DEVICE: android
+      # Diagnostic branch only: each scrollUntilVisible step timed in the kept outputs.
+      VIRTUOSO_TRACE_SCROLL: "1"
       EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -memory 4096 -noaudio -no-boot-anim -no-snapshot -no-metrics
     steps:
       - uses: actions/checkout@v4
