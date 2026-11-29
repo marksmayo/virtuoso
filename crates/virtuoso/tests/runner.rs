@@ -294,6 +294,33 @@ fn scroll_until_visible_scrolls_until_the_element_shows() {
     assert!(!d.log[0].ends_with("fling"), "scrolling to an element drags without flinging");
 }
 
+#[test]
+fn a_scroll_to_an_element_ends_once_the_page_has_stopped_and_the_element_is_where_it_landed() {
+    // Chrome on a phone can keep a page moving after the drag: the element was seen passing, and
+    // a tap there 115 ms later only stopped the page (web-android-bench 46172311110,
+    // control_inventory). The scroll waits until the page is still, and looks again where it moved.
+    let mut d = FakeDevice::new();
+    d.add_screen("top", FakeScreen::new(vec![node("Header", [0, 0, 100, 100])]).scrolls_to("passing"));
+    d.add_screen("passing", FakeScreen::new(vec![node("Open details", [0, 600, 200, 650])]).coasts_to("landed"));
+    d.add_screen("landed", FakeScreen::new(vec![node("Open details", [0, 300, 200, 350]).goes_to("details")]));
+    d.add_screen("details", FakeScreen::new(vec![node("Details", [0, 0, 100, 100])]));
+    d.show("top");
+    passes(&mut d, "- scrollUntilVisible:\n    element: Open details\n- tapOn: Open details\n- assertVisible: Details\n");
+    assert!(d.log.contains(&"tap 100,325".to_string()), "{:?}", d.log);
+    // Waited for once: still when it was looked at again.
+    assert_eq!(d.log, ["swipe 540,1800 -> 540,480 50ms cancel", "scroll still (moved)", "tap 100,325"]);
+}
+
+#[test]
+fn an_element_on_the_screen_from_the_start_is_not_waited_for_a_scroll_to_stop() {
+    // No scroll, nothing to wait out.
+    let mut d = FakeDevice::new();
+    d.add_screen("top", FakeScreen::new(vec![node("Footer", [0, 100, 100, 200])]));
+    d.show("top");
+    passes(&mut d, "- scrollUntilVisible:\n    element: Footer\n");
+    assert!(!d.log.iter().any(|l| l.starts_with("scroll still")), "{:?}", d.log);
+}
+
 /// An iOS list that keeps rows mounted below the screen (React Native's FlatList): row 1 on the
 /// screen, row 9 mounted under it (an off-screen row has its place and no size).
 fn mounting_list() -> FakeDevice {
@@ -965,7 +992,8 @@ fn an_ios_scroll_drags_the_whole_list_box_less_its_tallest_row() {
     use virtuoso::screen::{ENABLED, SCROLLABLE, VISIBLE};
     let mut d = FakeDevice::new();
     d.platform = "ios";
-    let mut nodes = vec![node("", [0, 200, 1080, 2200]).flags(VISIBLE | ENABLED | SCROLLABLE)];
+    // The rows in the list, as iOS's tree has them (under the scroll view).
+    let mut nodes = vec![node("", [0, 200, 1080, 2200]).depth(0).flags(VISIBLE | ENABLED | SCROLLABLE)];
     for i in 0..25 {
         nodes.push(node(&format!("Row {i}"), [0, 200 + i * 80, 1080, 280 + i * 80]).depth(1));
     }
@@ -984,6 +1012,93 @@ fn an_ios_scroll_drags_the_whole_list_box_less_its_tallest_row() {
     assert!(from < 2200 && to > 200, "inside the box: {swipe}");
     let dragged = from - to;
     assert!(dragged >= 2000 - 80 - 220, "dragged {dragged} of the box's 2000 (rows 80): {swipe}");
+}
+
+#[test]
+fn an_ios_scroll_starts_clear_of_a_footer_floating_over_the_list() {
+    // Tester Army's Sticky Chrome Target: the agreement scrolls under a footer (a note and the
+    // Continue button, a Pressable with no role) kept over the bottom of its list. A drag that
+    // started on the footer went to it, and the list never moved. The drag keeps to the part of
+    // the box nothing floats over.
+    use virtuoso::screen::{ENABLED, SCROLLABLE, VISIBLE};
+    let mut d = FakeDevice::new();
+    d.platform = "ios";
+    let mut nodes = vec![node("", [0, 260, 1080, 2400]).depth(0).flags(VISIBLE | ENABLED | SCROLLABLE)];
+    // Rows to the screen's bottom and no further: none mounted beyond it (no fling first).
+    for i in 0..18 {
+        nodes.push(node(&format!("Section {i}"), [40, 260 + i * 120, 1040, 380 + i * 120]).depth(1));
+    }
+    nodes.push(node("Accept the terms at the bottom first", [40, 2150, 1040, 2190]).depth(0));
+    nodes.push(node("Continue", [40, 2200, 1040, 2340]).id("continue-button").depth(0));
+    d.add_screen("terms", FakeScreen::new(nodes));
+    d.show("terms");
+    let _ = run(&mut d, "appId: a
+---
+- scrollUntilVisible:
+    element: Nowhere
+    timeout: 50
+");
+    let y = |p: &str| p.split(',').nth(1).unwrap().split(' ').next().unwrap().parse::<i32>().unwrap();
+    let swipes: Vec<&String> = d.log.iter().filter(|l| l.starts_with("swipe")).collect();
+    assert!(!swipes.is_empty(), "{:?}", d.log);
+    for swipe in swipes {
+        let (from, to) = swipe.strip_prefix("swipe ").unwrap().split_once(" -> ").unwrap();
+        assert!(y(from) < 2150 && y(to) < 2150, "clear of the footer: {swipe}");
+        assert!(y(from) - y(to) > 1000, "still most of the box: {swipe}");
+    }
+}
+
+#[test]
+fn an_ios_scroll_stays_clear_of_a_bar_floating_over_the_top_of_the_list() {
+    // A bar over the top of the list (a filter row kept over it) is kept clear of too: a drag
+    // up that ended on it was taken by it.
+    use virtuoso::screen::{CLICKABLE, ENABLED, SCROLLABLE, VISIBLE};
+    let mut d = FakeDevice::new();
+    d.platform = "ios";
+    let mut nodes = vec![node("", [0, 200, 1080, 2200]).depth(0).flags(VISIBLE | ENABLED | SCROLLABLE)];
+    for i in 0..25 {
+        nodes.push(node(&format!("Row {i}"), [0, 200 + i * 80, 1080, 280 + i * 80]).depth(1));
+    }
+    nodes.push(node("Filters", [0, 200, 1080, 320]).depth(0).flags(VISIBLE | ENABLED | CLICKABLE));
+    d.add_screen("list", FakeScreen::new(nodes));
+    d.show("list");
+    let _ = run(&mut d, "appId: a
+---
+- scrollUntilVisible:
+    element: Nowhere
+    direction: UP
+    timeout: 50
+");
+    let y = |p: &str| p.split(',').nth(1).unwrap().split(' ').next().unwrap().parse::<i32>().unwrap();
+    let swipe = d.log.iter().find(|l| l.starts_with("swipe")).expect("a drag");
+    let (from, to) = swipe.strip_prefix("swipe ").unwrap().split_once(" -> ").unwrap();
+    assert!(y(from) > 320 && y(to) > 320, "clear of the bar over the top: {swipe}");
+}
+
+#[test]
+fn an_ios_scroll_keeps_the_whole_box_when_what_floats_over_it_would_leave_too_little() {
+    // Bars over most of the box: what is left is too short to drag in, and the box is used whole.
+    use virtuoso::screen::{CLICKABLE, ENABLED, SCROLLABLE, VISIBLE};
+    let mut d = FakeDevice::new();
+    d.platform = "ios";
+    let mut nodes = vec![node("", [0, 200, 1080, 2200]).depth(0).flags(VISIBLE | ENABLED | SCROLLABLE)];
+    for i in 0..25 {
+        nodes.push(node(&format!("Row {i}"), [0, 200 + i * 80, 1080, 280 + i * 80]).depth(1));
+    }
+    nodes.push(node("Top", [0, 200, 1080, 790]).depth(0).flags(VISIBLE | ENABLED | CLICKABLE));
+    nodes.push(node("Bottom", [0, 1610, 1080, 2200]).depth(0).flags(VISIBLE | ENABLED | CLICKABLE));
+    d.add_screen("list", FakeScreen::new(nodes));
+    d.show("list");
+    let _ = run(&mut d, "appId: a
+---
+- scrollUntilVisible:
+    element: Nowhere
+    timeout: 50
+");
+    let swipe = d.log.iter().find(|l| l.starts_with("swipe")).expect("a drag");
+    let (from, to) = swipe.strip_prefix("swipe ").unwrap().split_once(" -> ").unwrap();
+    let y = |p: &str| p.split(',').nth(1).unwrap().split(' ').next().unwrap().parse::<i32>().unwrap();
+    assert!(y(from) - y(to) > 1000, "the whole box: {swipe}");
 }
 
 #[test]
@@ -1549,4 +1664,52 @@ fn an_ios_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet_too() {
 - tapOn: Phone
 ");
     assert_eq!(d.quiets, [Duration::from_millis(100), Duration::from_millis(300)]);
+}
+
+#[test]
+fn after_a_wheel_step_went_past_rows_the_steps_go_as_far_as_the_longest_that_landed() {
+    // On the Pixel 7 emulator a scroll stepped 645, 824 and 860 px, went back once, and then
+    // took 337 steps of the box alone (440 px): the steps go as far as 824 px, the longest that
+    // landed with rows in common.
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    assert_eq!(w.step(860, 440), 860, "nothing went past yet: the box and the rows kept");
+    w.landed(645);
+    w.landed(824);
+    w.went_past(860, 440);
+    assert_eq!(w.step(860, 440), 824);
+    assert_eq!(w.step(700, 440), 700, "a shorter full step is taken as it is");
+    // Straight after, before any step landed, a step that long went past rows too: two in a row,
+    // the box alone from then on.
+    w.went_past(824, 440);
+    assert_eq!(w.step(860, 440), 440);
+}
+
+#[test]
+fn a_capped_wheel_step_that_went_past_rows_after_others_landed_halves_toward_the_box() {
+    // The emulator's list kept 60 rows at one landing and 62 at the next: 824 px landed 11 times,
+    // then went past rows once, and the box alone (440 px) took the other 318 steps. Halfway
+    // between instead; the box alone only after two in a row.
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    w.landed(824);
+    w.went_past(860, 440);
+    for _ in 0..11 {
+        w.landed(824);
+    }
+    w.went_past(824, 440);
+    assert_eq!(w.step(860, 440), 632);
+    w.landed(632);
+    w.went_past(632, 440);
+    assert_eq!(w.step(860, 440), 536, "after a landing, halfway again");
+    w.went_past(536, 440);
+    assert_eq!(w.step(860, 440), 440, "two in a row: the box alone");
+}
+
+#[test]
+fn a_first_wheel_step_that_went_past_rows_leaves_the_box_alone() {
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    w.went_past(860, 440);
+    assert_eq!(w.step(860, 440), 440, "no step landed: the box alone");
 }

@@ -260,6 +260,12 @@ pub trait Device {
     fn scroll_quiet(&self) -> Duration {
         Duration::from_millis(300)
     }
+    /// After a scroll's drags, before what was found is acted on: back once the page has stopped
+    /// moving, and whether it moved after the screen was last read (what was found is then
+    /// somewhere else). A device whose scrolls end with the drag answers at once.
+    fn scroll_still(&mut self) -> Result<bool> {
+        Ok(false)
+    }
     fn launch_app(&mut self, app: &str, opts: &LaunchOptions) -> Result<()>;
     fn stop_app(&mut self, app: &str) -> Result<()>;
     fn kill_app(&mut self, app: &str) -> Result<()> {
