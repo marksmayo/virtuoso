@@ -1681,10 +1681,12 @@ fn a_scrolls_drag_is_not_an_action_whose_timers_hold_its_settle() {
 }
 
 /// A tall page that goes on moving after a scroll reaches it, as Chrome on a phone kept a page
-/// flinging after a drag: its first scroll moves it on 30 px a frame for 30 frames (virtuoso's
-/// desktop Chrome has no smooth scrolling of its own).
-const COASTING: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:6000px">Tall</div>
-<script>addEventListener('scroll', () => { let n = 0; (function f() { scrollBy(0, 30); if (++n < 30) requestAnimationFrame(f) })() }, {once: true})</script></body></html>"#;
+/// flinging after a drag: its first scroll moves it on 10 px a frame for 800 ms, then marks itself
+/// done (`coasted`). Timed, not counted in frames: the CI Mac's headless Chrome ran 30 frames
+/// before the drag's screen was read, and the page was still by then. (virtuoso's desktop Chrome
+/// has no smooth scrolling of its own.)
+const COASTING: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:60000px">Tall</div>
+<script>addEventListener('scroll', () => { const end = performance.now() + 800; (function f() { scrollBy(0, 10); if (performance.now() < end) requestAnimationFrame(f); else window.coasted = true })() }, {once: true})</script></body></html>"#;
 const TALL: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:6000px">Tall</div></body></html>"#;
 
 #[test]
@@ -1699,8 +1701,8 @@ fn after_a_scrolls_drag_that_left_the_page_moving_the_wait_ends_once_it_is_still
     launch(&mut d, &url, false);
     d.swipe((200, 400), (200, 200), 50, Lift::Cancel).unwrap();
     assert!(d.scroll_still().unwrap(), "the page moved on after the screen was read");
+    assert_eq!(d.evaluate("window.coasted === true").unwrap(), serde_json::json!(true), "back before the page had come to rest");
     let at = d.evaluate("scrollY").unwrap().as_f64().unwrap();
-    assert!(at >= 1000.0, "back before the page had come to rest: at {at}");
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(d.evaluate("scrollY").unwrap().as_f64().unwrap(), at, "still moving when it said it was still");
 }
