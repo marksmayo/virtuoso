@@ -671,10 +671,15 @@ impl Browser {
 /// for the sweep, and the next `n` taken, however many there are. A folder that cannot be made
 /// for another reason (one being removed is not yet gone) is passed over too, a few times.
 fn fresh_profile(root: &Path, pid: u32, n: &std::sync::atomic::AtomicU32) -> Result<(PathBuf, u32)> {
+    fresh_named(root, "virtuoso-chrome", pid, n)
+}
+
+/// As `fresh_profile`, the folder named `<kind>-<pid>-<n>` (a Firefox's: `virtuoso-firefox`).
+pub(crate) fn fresh_named(root: &Path, kind: &str, pid: u32, n: &std::sync::atomic::AtomicU32) -> Result<(PathBuf, u32)> {
     let (mut tries, mut failed) = (0, 0);
     loop {
         tries += 1;
-        let profile = root.join(format!("virtuoso-chrome-{pid}-{}", n.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let profile = root.join(format!("{kind}-{pid}-{}", n.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         open_profiles().push(profile.clone());
         match std::fs::create_dir(&profile) {
             Ok(()) => return Ok((profile, tries)),
@@ -695,7 +700,7 @@ fn open_profiles() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
     OPEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn closed(p: &Path) {
+pub(crate) fn closed(p: &Path) {
     open_profiles().retain(|o| o != p);
 }
 
@@ -743,9 +748,10 @@ fn needs_sweep(root: &Path, me: u32) -> bool {
     entries.flatten().any(|e| profile_pid(&e.file_name().to_string_lossy()).is_some_and(|pid| pid != me || !open.contains(&e.path())))
 }
 
-/// The virtuoso process a profile folder's name (`virtuoso-chrome-<pid>-<n>`) is of.
+/// The virtuoso process a profile folder's name (`virtuoso-chrome-<pid>-<n>`, or a Firefox's
+/// `virtuoso-firefox-<pid>-<n>`) is of.
 fn profile_pid(name: &str) -> Option<u32> {
-    name.strip_prefix("virtuoso-chrome-")?.split('-').next()?.parse().ok()
+    name.strip_prefix("virtuoso-chrome-").or_else(|| name.strip_prefix("virtuoso-firefox-"))?.split('-').next()?.parse().ok()
 }
 
 /// At virtuoso's end (Windows): the profiles its browsers' stops left, and any others left,
@@ -819,7 +825,7 @@ fn wait_for_exit(pid: u32) {
 /// writer showed in Chrome's start, the first page's answer and the stop (Linux's worst runs:
 /// listening +120 to +570 ms, a first answer of 300 to 580 ms against ~10 ms, a stop +184 ms).
 /// Decided once a process.
-fn launch_temp() -> PathBuf {
+pub(crate) fn launch_temp() -> PathBuf {
     #[cfg(target_os = "linux")]
     {
         static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -855,7 +861,7 @@ fn profiles_temp(shm: &Path, temp: &Path, free: &dyn Fn(&Path) -> Option<u64>) -
 /// Where launches make their profiles, in the temp folder `temp`: a folder of virtuoso's own on
 /// Windows, so the sweep reads it alone, not the whole temp folder (thousands of entries on a
 /// runner). Elsewhere `temp` itself: a stop removes its own profile, and there is no sweep.
-fn profiles_root(temp: &Path) -> PathBuf {
+pub(crate) fn profiles_root(temp: &Path) -> PathBuf {
     #[cfg(windows)]
     return temp.join("virtuoso");
     #[cfg(not(windows))]
@@ -1055,7 +1061,7 @@ pub fn processes_under(proc: &Path, root: u32) -> Vec<u32> {
 /// Kills Chrome's process `root` and every process under it at once (Linux): all of them found
 /// first, while each still has its parent, then each sent SIGKILL.
 #[cfg(target_os = "linux")]
-fn kill_tree(root: u32) {
+pub(crate) fn kill_tree(root: u32) {
     for pid in processes_under(Path::new("/proc"), root) {
         // SAFETY: a signal to Chrome or one of its own processes, found a moment ago.
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
@@ -1171,6 +1177,21 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let (p, tries) = fresh_profile(&root, 79, &std::sync::atomic::AtomicU32::new(0)).unwrap();
         assert_eq!(tries, 1);
+        closed(&p);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_firefoxs_profile_is_one_the_sweep_knows_and_a_template_is_not() {
+        assert_eq!(profile_pid("virtuoso-chrome-12-3"), Some(12));
+        assert_eq!(profile_pid("virtuoso-firefox-12-3"), Some(12));
+        assert_eq!(profile_pid("virtuoso-firefox-template-0123abcd"), None);
+        let root = std::env::temp_dir().join(format!("virtuoso-fresh-firefox-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (p, _) = fresh_named(&root, "virtuoso-firefox", 81, &std::sync::atomic::AtomicU32::new(0)).unwrap();
+        assert_eq!(p, root.join("virtuoso-firefox-81-0"));
+        assert!(p.is_dir());
         closed(&p);
         let _ = std::fs::remove_dir_all(&root);
     }
