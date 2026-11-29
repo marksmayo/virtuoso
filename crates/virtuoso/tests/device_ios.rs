@@ -413,6 +413,40 @@ fn the_touch_beside_a_field_presses_nothing() {
 }
 
 #[test]
+fn the_touch_beside_a_field_leaves_its_scroll_view_where_it_was() {
+    // speedrun's Inputs screen: the field at the top of a scroll view, under "Keyboard: hidden".
+    // A touch beside it that went up 3% of the screen scrolled the view (a flick, from XCTest's
+    // drag), and the line the flow looks for next was carried off the screen. The touch closes
+    // the keyboard without moving the view.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Scroll touch");
+    let line = |d: &mut IosDevice| d.screen().unwrap().elements.iter().find(|e| e.id == "scroll-touch-state").map(|e| (e.label().to_string(), e.bounds));
+    let (_, before) = line(&mut d).expect("the keyboard line");
+    let s = d.screen().unwrap();
+    let (x, y) = s.elements.iter().find(|e| e.id == "scroll-touch-field").expect("the field").bounds.center();
+    d.tap(x, y).unwrap();
+    settled(&mut d);
+    let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
+    let end = std::time::Instant::now() + Duration::from_secs(3);
+    while !keyboard(&mut d) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(keyboard(&mut d), "the keyboard is up; on screen: {}", seen(&mut d, "scroll-touch"));
+    d.hide_keyboard().unwrap();
+    settled(&mut d);
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "scroll-touch-hidden"));
+    let after = line(&mut d);
+    assert!(
+        matches!(&after, Some((label, b)) if label == "Keyboard: hidden" && (b.top - before.top).abs() <= 2),
+        "the view moved: the line was at {before}, now {after:?}; on screen: {}",
+        seen(&mut d, "scroll-touch-moved")
+    );
+    // Nor did the field's Return go (it submits).
+    assert!(find(&d.screen().unwrap(), "Submitted 0").is_some(), "the field was submitted: {}", seen(&mut d, "scroll-touch-submitted"));
+}
+
+#[test]
 fn hide_keyboard_leaves_a_keyboard_nothing_closes_without_failing() {
     // Settings' search field (at the bottom on iOS 26) keeps its keyboard whatever is tried, and
     // a flow that hides it goes on fine: hideKeyboard does what it can, and the flow carries on.
@@ -1153,4 +1187,219 @@ fn a_launchs_grant_stands_when_a_store_is_rewritten_with_the_apps_permissions_un
     let after = virtuoso::ios::permission_content_of(&udid, FIXTURE);
     assert!(!grant_still_stands(&udid, FIXTURE, &all), "photos revoked since: the app holds {before:?}, then {after:?}");
     d.set_permissions(FIXTURE, &all).unwrap();
+}
+
+/// Prototype (VIRTUOSO_PROTOTYPE=1, the workflow's `prototype` input): how long a long list takes
+/// to bring a far row on screen, scrollUntilVisible's step drags against flinging the list while
+/// the row is not mounted and stopping it once it shows.
+#[test]
+fn prototype_fling_and_catch_a_long_list() {
+    use virtuoso::flow::parse_flow;
+    use virtuoso::runner::{FlowStatus, RunOptions, Runner};
+    if std::env::var_os("VIRTUOSO_PROTOTYPE").is_none() {
+        return;
+    }
+    let Some(mut d) = device() else { return };
+    let target = "Row 150";
+    let labels = |s: &ScreenTree| s.elements.iter().map(|e| e.label().to_string()).filter(|l| l.starts_with("Row ")).collect::<Vec<_>>().join(",");
+    // A: scrollUntilVisible, as the runner does it today.
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Long list");
+    wait_for(&mut d, "Row 1", 10).expect("the list");
+    let flow = parse_flow(&format!("appId: {FIXTURE}\n---\n- scrollUntilVisible:\n    element: \"{target}\"\n    timeout: 120000\n"), None).unwrap();
+    let start = std::time::Instant::now();
+    let r = Runner::new(&mut *d, RunOptions::default()).run_flow(&flow);
+    let a = start.elapsed();
+    println!("PROTOTYPE A scrollUntilVisible: {a:?} {:?} {:?}", r.status, r.error);
+    assert_eq!(r.status, FlowStatus::Passed);
+    // B: fling while the row is not mounted, watching the rows go by; stop the list once it shows.
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Long list");
+    wait_for(&mut d, "Row 1", 10).expect("the list");
+    let s = d.screen().unwrap();
+    let (w, h) = (s.width, s.height);
+    let start = std::time::Instant::now();
+    let (mut flings, mut reads, mut seen_at) = (0, 0, None);
+    'outer: while start.elapsed() < Duration::from_secs(120) {
+        d.swipe((w / 2, h * 80 / 100), (w / 2, h * 20 / 100), 80, Lift::Fling).unwrap();
+        flings += 1;
+        let mut last = String::new();
+        loop {
+            let s = d.screen().unwrap();
+            reads += 1;
+            if find(&s, target).is_some() {
+                seen_at = Some(start.elapsed());
+                break 'outer;
+            }
+            let now = labels(&s);
+            if now == last {
+                break;
+            }
+            last = now;
+        }
+    }
+    // A touch held still where the list is: it stops a moving list (a tap on a row once stopped
+    // would press it).
+    d.swipe((w / 2, h / 2), (w / 2, h / 2), 50, Lift::Cancel).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let after = d.screen().unwrap();
+    let visible = find(&after, target).is_some();
+    let b = start.elapsed();
+    println!("PROTOTYPE B fling-and-catch: {b:?}; {flings} flings, {reads} reads, row seen at {seen_at:?}, still visible after the stop: {visible}; rows now {}", labels(&after));
+}
+
+/// Prototype (VIRTUOSO_PROTOTYPE=1, with the benchmark's Tester Army app installed): its Huge
+/// Virtualized List (512 rows, React Native's FlatList, which mounts rows well ahead of the
+/// screen), scrollUntilVisible to row 512 against flinging while the row is not mounted, a still
+/// touch to stop the list once it is, and scrollUntilVisible for the last of the way.
+#[test]
+fn prototype_fling_and_catch_the_benchmark_huge_list() {
+    use virtuoso::flow::parse_flow;
+    use virtuoso::runner::{FlowStatus, RunOptions, Runner};
+    if std::env::var_os("VIRTUOSO_PROTOTYPE").is_none() {
+        return;
+    }
+    let Some(mut d) = device() else { return };
+    const TAM: &str = "dev.e2e.benchmark";
+    let open = parse_flow(&format!("appId: {TAM}\n---\n- launchApp:\n    clearState: true\n- tapOn:\n    id: Huge Virtualized List\n- assertVisible: Row 0001\n"), None).unwrap();
+    let to_512 = parse_flow(&format!("appId: {TAM}\n---\n- scrollUntilVisible:\n    element:\n      id: row-512\n    timeout: 240000\n"), None).unwrap();
+    let run = |d: &mut IosDevice, f: &virtuoso::flow::Flow| Runner::new(d, RunOptions::default()).run_flow(f);
+    let r = run(&mut d, &open);
+    if r.status != FlowStatus::Passed {
+        println!("PROTOTYPE skipped: the benchmark app did not open ({:?})", r.error);
+        return;
+    }
+    // A: scrollUntilVisible, as the runner does it today.
+    let start = std::time::Instant::now();
+    let r = run(&mut d, &to_512);
+    let a = start.elapsed();
+    println!("PROTOTYPE A scrollUntilVisible to row 512: {a:?} {:?}", r.status);
+    // B: fling while row 512 is not in the tree, stop the list once it is, then the last of the
+    // way as A goes.
+    assert_eq!(run(&mut d, &open).status, FlowStatus::Passed);
+    let s = d.screen().unwrap();
+    let (w, h) = (s.width, s.height);
+    let mounted = |s: &ScreenTree| s.elements.iter().any(|e| e.id == "row-512");
+    let start = std::time::Instant::now();
+    let (mut flings, mut reads, mut seen_at) = (0, 0, None);
+    'outer: while start.elapsed() < Duration::from_secs(240) {
+        d.swipe((w / 2, h * 80 / 100), (w / 2, h * 20 / 100), 80, Lift::Fling).unwrap();
+        flings += 1;
+        let mut last = String::new();
+        loop {
+            let s = d.screen().unwrap();
+            reads += 1;
+            if mounted(&s) {
+                seen_at = Some(start.elapsed());
+                break 'outer;
+            }
+            // The rows mounted now: the same twice, the list has stopped.
+            let rows = s.elements.iter().filter(|e| e.id.starts_with("row-")).map(|e| e.id.to_string()).collect::<Vec<_>>().join(",");
+            if rows == last {
+                break;
+            }
+            last = rows;
+        }
+    }
+    // Rows here answer a tap ("Found Row …"), so a still touch goes only to a list still moving:
+    // on one that has stopped (at the end, say) it would tap a row.
+    let rows = |s: &ScreenTree| s.elements.iter().filter(|e| e.id.starts_with("row-")).map(|e| e.id.to_string()).collect::<Vec<_>>().join(",");
+    let (one, two) = (rows(&d.screen().unwrap()), rows(&d.screen().unwrap()));
+    let moving = one != two;
+    if moving {
+        d.swipe((w / 2, h / 2), (w / 2, h / 2), 50, Lift::Cancel).unwrap();
+    }
+    let caught = start.elapsed();
+    let after = d.screen().unwrap();
+    // A row mounted off the screen is in the tree with its place (no size): the list overshot
+    // it when it is above the screen, and the last of the way goes back up.
+    let top = after.elements.iter().find(|e| e.id == "row-512").map(|e| e.bounds.top);
+    let direction = if top.is_some_and(|t| t < 0) { "UP" } else { "DOWN" };
+    println!("PROTOTYPE B after the stop (moving {moving}): row 512 at top {top:?}, scrolling {direction}");
+    let last_way = parse_flow(&format!("appId: {TAM}\n---\n- scrollUntilVisible:\n    element:\n      id: row-512\n    direction: {direction}\n    timeout: 240000\n"), None).unwrap();
+    let r = run(&mut d, &last_way);
+    let b = start.elapsed();
+    println!("PROTOTYPE B fling-and-catch to row 512: {b:?} {:?}; {flings} flings, {reads} reads, mounted at {seen_at:?}, stopped at {caught:?}, the last of the way {:?}", r.status, b - caught);
+}
+
+#[test]
+fn the_first_read_after_a_launch_is_trimmed() {
+    // r4 M001: in P01's traced run (46045568454) 53 of 58 reads right after a launch were
+    // XCTest's whole snapshot (1.6-5.7 s): the trimmed request failed with the app's
+    // accessibility server not up yet (kAXErrorServerNotFound), asked a median of 22 ms after
+    // it came to the front, and the read fell back. The launch's wait now asks again every
+    // 25 ms while it fails that way (up to 2 s), so the read after it is a trimmed one.
+    let Some(mut d) = device() else { return };
+    let mut full = Vec::new();
+    for (k, app) in [FIXTURE, SETTINGS, FIXTURE, SETTINGS, FIXTURE].into_iter().enumerate() {
+        fresh(&mut d, app);
+        d.screen().unwrap();
+        if !d.trimmed() {
+            full.push(format!("launch {k} of {app}"));
+        }
+    }
+    assert!(full.is_empty(), "the first read after these launches was XCTest's whole snapshot: {full:?}");
+}
+
+#[test]
+fn three_failed_trimmed_reads_at_launch_do_not_turn_trimmed_reads_off() {
+    // r4 M002: three trimmed reads failing in a row turned trimmed reads off for the agent's
+    // life (one count across apps and launches): every read after was XCTest's whole snapshot,
+    // ~10x slower. Relaunched and read at once, five times over (the read right after a launch
+    // is the one that failed most), the reads after still fetch only what a screen uses.
+    // On an agent without the fix this can leave trimmed reads off for the tests after it.
+    let Some(mut d) = device() else { return };
+    for _ in 0..5 {
+        fresh(&mut d, SETTINGS);
+        d.screen().unwrap();
+    }
+    wait_for(&mut d, "General", 10).expect("Settings");
+    settled(&mut d);
+    d.fresh_screen().unwrap();
+    assert!(d.trimmed(), "trimmed reads are off after relaunches");
+}
+
+#[test]
+fn the_first_read_after_launch_makes_no_springboard_alert_query() {
+    // r4 M083: with no word from the accessibility client on what is in front (an app still
+    // registering), a read looked for a system alert with XCTest's query of SpringBoard's whole
+    // tree. Right after a launch whose wait saw the app answer, it is not looked for.
+    let Some(mut d) = device() else { return };
+    let mut queried = Vec::new();
+    for k in 0..5 {
+        fresh(&mut d, FIXTURE);
+        d.fresh_screen().unwrap();
+        let t = d.agent_trace().to_string();
+        if t.contains("alert quer") {
+            queried.push(format!("launch {k}: {t}"));
+        }
+    }
+    assert!(queried.is_empty(), "{queried:?}");
+}
+
+#[test]
+fn clearing_a_stopped_apps_data_starts_no_simctl() {
+    // clearState stops the app first. For an app with no process (a flow's first launch, the
+    // app stopped before it) `simctl terminate` was a process and a CoreSimulator round trip
+    // for nothing: the Mac's process table says the app does not run.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    // The first clear remembers where the app's data and its bundle are.
+    d.clear_state(FIXTURE).unwrap();
+    let n = virtuoso::ios::simctl_runs();
+    d.clear_state(FIXTURE).unwrap();
+    assert_eq!(virtuoso::ios::simctl_runs(), n, "a stopped app is not stopped again");
+}
+
+#[test]
+fn a_running_app_is_still_stopped_before_its_data_is_cleared() {
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    d.clear_state(FIXTURE).unwrap();
+    fresh(&mut d, FIXTURE);
+    // The launch waited for: the app has a process.
+    assert!(!d.screen().unwrap().elements.is_empty());
+    let n = virtuoso::ios::simctl_runs();
+    d.clear_state(FIXTURE).unwrap();
+    assert_eq!(virtuoso::ios::simctl_runs(), n + 1, "the running app is stopped by simctl");
 }

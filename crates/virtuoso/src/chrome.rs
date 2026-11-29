@@ -35,6 +35,24 @@ impl Transport for WebSocket {
     }
 }
 
+/// A browser's transport whichever protocol is under it: Chrome's WebSocket, or WebDriver BiDi
+/// under CDP's calls (see `bidi`).
+pub type Link = Box<dyn Transport + Send>;
+
+impl Transport for Link {
+    fn send_text(&mut self, text: &str) -> Result<()> {
+        (**self).send_text(text)
+    }
+
+    fn send_texts(&mut self, texts: &[&str]) -> Result<()> {
+        (**self).send_texts(texts)
+    }
+
+    fn recv_text(&mut self, timeout: Duration) -> Result<Option<String>> {
+        (**self).recv_text(timeout)
+    }
+}
+
 /// What a call came back with: its reply, or the event that ended the wait.
 pub enum Answer {
     Reply(Value),
@@ -208,6 +226,62 @@ pub fn find_chrome() -> Result<PathBuf> {
         .ok_or_else(|| anyhow!("Chrome is not installed where virtuoso looks for it: set VIRTUOSO_CHROME to its path"))
 }
 
+/// The browser a launch of `chrome` runs. Headless, Chrome's headless shell when there is one of
+/// its own version (Chrome's old headless mode, a binary of its own: it starts sooner, in less
+/// memory, with no desktop browser's parts): the one `setting` (VIRTUOSO_CHROME_SHELL) names, or
+/// else the one installed beside it. `setting` "off" (or "0", "false") keeps Chrome; a window
+/// to watch (`--headed`) is always Chrome's.
+///
+/// Beside it means where the version is in the path: puppeteer's installs (`npx
+/// @puppeteer/browsers install chrome@V chrome-headless-shell@V`, and its own cache), each in a
+/// folder of its platform and version, and Playwright's, of its revision. Nothing is run to ask
+/// a binary its version (that would cost a launch on every launch), so a shell found anywhere
+/// else, whose version is not known to be Chrome's, is not taken; a named one is the namer's.
+pub fn browser_for(chrome: &Path, headless: bool, setting: Option<&str>) -> PathBuf {
+    if !headless {
+        return chrome.to_path_buf();
+    }
+    match setting.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) if ["off", "0", "false"].iter().any(|o| s.eq_ignore_ascii_case(o)) => chrome.to_path_buf(),
+        Some(s) => PathBuf::from(s),
+        None => shell_beside(chrome).unwrap_or_else(|| chrome.to_path_buf()),
+    }
+}
+
+/// The headless shell of `chrome`'s version installed beside it (see `browser_for`).
+fn shell_beside(chrome: &Path) -> Option<PathBuf> {
+    // Chrome's own folder, `chrome-<platform>` (above the app's bundle on macOS), in its
+    // version's: `<cache>/chrome/<platform>-<version>/` (puppeteer) or `chromium-<revision>/`.
+    let own = chrome.ancestors().skip(1).find(|a| a.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("chrome-")))?;
+    let platform = own.file_name()?.to_str()?.strip_prefix("chrome-")?;
+    let version = own.parent()?;
+    let version_name = version.file_name()?.to_str()?;
+    let above = version.parent()?;
+    let shells = if above.file_name().is_some_and(|n| n == "chrome") {
+        above.parent()?.join("chrome-headless-shell").join(version_name)
+    } else {
+        above.join(format!("chromium_headless_shell-{}", version_name.strip_prefix("chromium-")?))
+    };
+    let shell = shells.join(format!("chrome-headless-shell-{platform}")).join(format!("chrome-headless-shell{}", std::env::consts::EXE_SUFFIX));
+    shell.is_file().then_some(shell)
+}
+
+/// Whether `path` is Chrome's headless shell (Chrome for Testing's `chrome-headless-shell`, or
+/// `headless_shell` as Chromium builds it), by its name.
+pub fn is_headless_shell(path: &Path) -> bool {
+    path.file_stem().and_then(|n| n.to_str()).is_some_and(|n| n == "chrome-headless-shell" || n == "headless_shell")
+}
+
+/// `launch_args` for the browser at `binary`: the headless shell is headless, the old way, with
+/// no mode to choose (`--headless=new` names one of Chrome's); the rest it takes as Chrome does.
+pub fn launch_args_for(binary: &Path, profile: &Path, headless: bool, window: (i32, i32)) -> Vec<String> {
+    let mut a = launch_args(profile, headless, window);
+    if is_headless_shell(binary) {
+        a.retain(|x| !x.starts_with("--headless"));
+    }
+    a
+}
+
 /// Chrome's `DevToolsActivePort` file: the port, then the browser's WebSocket path.
 pub fn parse_active_port(text: &str) -> Option<(u16, String)> {
     let mut lines = text.lines().map(str::trim);
@@ -216,9 +290,30 @@ pub fn parse_active_port(text: &str) -> Option<(u16, String)> {
     Some((port, path.to_string()))
 }
 
-/// The flags for a browser the tests and flows drive: headless or not, a profile of its own,
-/// a free debugging port, and none of a first run's prompts and background work.
-pub fn launch_args(profile: &Path, headless: bool) -> Vec<String> {
+/// A desktop's window, the same for every run (headless Chrome's own is 800 x 600).
+pub const DESKTOP_WINDOW: (i32, i32) = (1280, 800);
+
+/// Whether Chrome on `os` (std::env::consts::OS) starts no spare renderer and rasters on one
+/// thread. Linux, where it was measured (CPU -2.6 to -3.5%, #102), and macOS, whose worst runs
+/// are Chrome's own start and stop on a CPU-starved runner (a 10 ms sleep takes ~50 ms there):
+/// fewer threads competing with the page and the start for the same few cores.
+fn lean_renderers(os: &str) -> bool {
+    matches!(os, "linux" | "macos")
+}
+
+/// Whether Chrome on `os` runs its network service in the browser process: one process less to
+/// start and to hop through. Windows too: there a network service of its own opened its first
+/// socket ~2.3 s late in most fresh launches, and the first page waited on it (8 of 12 launches
+/// slow, 0 of 12 with it in process). Not macOS: there the browser process is the largest, and
+/// the network in it made it ~5% larger (a tool's peak memory is its largest process's there).
+fn network_in_process(os: &str) -> bool {
+    matches!(os, "linux" | "windows")
+}
+
+/// The flags for a browser the tests and flows drive: headless or not, a `window` of the size
+/// given, a profile of its own, a free debugging port, and none of a first run's prompts and
+/// background work.
+pub fn launch_args(profile: &Path, headless: bool, window: (i32, i32)) -> Vec<String> {
     let mut a = Vec::new();
     if headless {
         a.push("--headless=new".to_string());
@@ -234,12 +329,14 @@ pub fn launch_args(profile: &Path, headless: bool) -> Vec<String> {
         // its first navigation (GitHub's runners: 8 of 8 paired runs), on every flow.
         #[cfg(not(windows))]
         a.push("--disable-frame-rate-limit".to_string());
+        // Drawn in software, a small frame woke every raster thread (two on a 4-core runner):
+        // one does it (see `lean_renderers`).
+        a.extend(lean_renderers(std::env::consts::OS).then(|| "--num-raster-threads=1".to_string()));
     }
+    a.push(format!("--window-size={},{}", window.0, window.1));
     a.extend(
         [
             "--remote-debugging-port=0",
-            // A desktop's window, the same for every run (headless Chrome's own is 800 x 600).
-            "--window-size=1280,800",
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-background-networking",
@@ -277,15 +374,18 @@ pub fn launch_args(profile: &Path, headless: bool) -> Vec<String> {
     // its own, never shown. GpuPersistentCache, SkiaGraphiteUsePersistentCache: the last of the
     // GPU caches on disk (see --disable-gpu-shader-disk-cache). PaintHolding: a page's first
     // paint held back after a navigation. CalculateNativeWinOcclusion (Windows): a window judged
-    // covered by others (a headless one, at random) has its timers throttled.
+    // covered by others (a headless one, at random) has its timers throttled. Prerender2,
+    // ShoppingList, SegmentationPlatform, HistoryEmbeddings, AutofillServerCommunication: services
+    // that live in the browser process (a tool's peak memory on macOS), none of them a flow's.
+    // PartitionAllocBackupRefPtr: a use-after-free guard, a count beside each allocation, a
+    // hardening a throwaway test browser can do without. SpareRendererForSitePerProcess (see
+    // `lean_renderers`): a renderer started ahead for a navigation that may never come,
+    // competing with the flow's page for the CPU.
     let occlusion = if cfg!(windows) { ",CalculateNativeWinOcclusion" } else { "" };
-    a.push(format!("--disable-features=WebUIOmniboxPopup,GpuPersistentCache,SkiaGraphiteUsePersistentCache,Translate,MediaRouter,DialMediaRouteProvider,GlobalMediaControls,OptimizationHints,LensOverlay,CertificateTransparencyComponentUpdater,DestroyProfileOnBrowserClose,PaintHolding{occlusion}"));
-    // The network in the browser process: one process less to start and to hop through. Not on
-    // macOS: there the browser process is the largest, and the network in it made it ~5% larger
-    // (a tool's peak memory is its largest process's there). Not on Windows: there a busy
-    // browser process held a page's load up for seconds (a runner's Launch app of 5-40 s).
-    #[cfg(target_os = "linux")]
-    a.push("--enable-features=NetworkServiceInProcess2".to_string());
+    let spare = if lean_renderers(std::env::consts::OS) { ",SpareRendererForSitePerProcess" } else { "" };
+    a.push(format!("--disable-features=WebUIOmniboxPopup,GpuPersistentCache,SkiaGraphiteUsePersistentCache,Translate,MediaRouter,DialMediaRouteProvider,GlobalMediaControls,OptimizationHints,LensOverlay,CertificateTransparencyComponentUpdater,DestroyProfileOnBrowserClose,PaintHolding,Prerender2,ShoppingList,SegmentationPlatform,HistoryEmbeddings,AutofillServerCommunication,PartitionAllocBackupRefPtr{occlusion}{spare}"));
+    // The network in the browser process (see `network_in_process`).
+    a.extend(network_in_process(std::env::consts::OS).then(|| "--enable-features=NetworkServiceInProcess2".to_string()));
     a.push(format!("--user-data-dir={}", profile.display()));
     a.push("about:blank".to_string());
     a
@@ -306,22 +406,40 @@ pub struct Browser {
     #[cfg(windows)]
     tree: Option<tree::Tree>,
     profile: Option<PathBuf>,
+    /// The binary launched: Chrome, or its headless shell (none for one attached to).
+    binary: Option<PathBuf>,
     /// How the launch went (none for a browser attached to, or once closed).
     launch: Option<crate::phases::Launch>,
-    pub cdp: Cdp,
+    pub cdp: Cdp<Link>,
     /// The browser's WebSocket: another client can attach to it.
     pub ws_url: String,
+    /// A Firefox's process and profile (the protocol is BiDi under `cdp`): stopped with it.
+    _firefox: Option<crate::firefox::FirefoxProcess>,
+    /// A Firefox, driven over WebDriver BiDi under `cdp` (launched here, or on an Android device).
+    bidi: bool,
 }
 
 impl Browser {
+    /// A Chrome of its own, in a desktop's window.
     pub fn launch(path: &Path, headless: bool) -> Result<Browser> {
+        Browser::launch_sized(path, headless, DESKTOP_WINDOW)
+    }
+
+    /// A Chrome of its own (or, headless, its headless shell: see `browser_for`), in a window
+    /// of the size given.
+    pub fn launch_sized(path: &Path, headless: bool, window: (i32, i32)) -> Result<Browser> {
+        let binary = browser_for(path, headless, std::env::var("VIRTUOSO_CHROME_SHELL").ok().as_deref());
+        Browser::launch_binary(&binary, headless, window)
+    }
+
+    fn launch_binary(path: &Path, headless: bool, window: (i32, i32)) -> Result<Browser> {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let began = Instant::now();
-        let root = profiles_root(&std::env::temp_dir());
+        let root = profiles_root(&launch_temp());
         // Already there but for a machine's first launch: a look, not a write.
         let _ = std::fs::create_dir_all(&root);
         let (profile, profile_tries) = fresh_profile(&root, std::process::id(), &N)?;
-        let mut child = match Command::new(path).args(launch_args(&profile, headless)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        let mut child = match Command::new(path).args(launch_args_for(path, &profile, headless, window)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
             Ok(c) => c,
             Err(e) => {
                 closed(&profile);
@@ -351,10 +469,67 @@ impl Browser {
             tree,
             child: Some(child),
             profile: Some(profile),
+            binary: Some(path.to_path_buf()),
             launch: Some(launch),
             cdp,
             ws_url,
+            _firefox: None,
+            bidi: false,
         })
+    }
+
+    /// Firefox at `path`, headless or not, driven over WebDriver BiDi under CDP's calls: a
+    /// session opened, and the events a web device follows subscribed to.
+    pub fn firefox(path: &Path, headless: bool) -> Result<Browser> {
+        Browser::firefox_as(path, headless, None)
+    }
+
+    /// The same, launched as `phone` if any (its touch and user agent: see `firefox::prefs`).
+    pub fn firefox_as(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> Result<Browser> {
+        let (process, url) = crate::firefox::start(path, headless, phone)?;
+        let ws_url = format!("{url}/session");
+        let cdp = bidi_session(&ws_url)?;
+        Ok(Browser {
+            #[cfg(windows)]
+            tree: None,
+            child: None,
+            profile: None,
+            // (A Firefox's start is not split into Chrome's phases.)
+            launch: None,
+            binary: Some(path.to_path_buf()),
+            cdp,
+            ws_url,
+            _firefox: Some(process),
+            bidi: true,
+        })
+    }
+
+    /// A Firefox already running elsewhere (Firefox for Android, its remote agent forwarded here),
+    /// driven over WebDriver BiDi: a session opened at `ws_url`, as for one launched here.
+    pub fn firefox_remote(ws_url: &str) -> Result<Browser> {
+        let cdp = bidi_session(ws_url)?;
+        Ok(Browser {
+            #[cfg(windows)]
+            tree: None,
+            child: None,
+            profile: None,
+            launch: None,
+            binary: None,
+            cdp,
+            ws_url: ws_url.to_string(),
+            _firefox: None,
+            bidi: true,
+        })
+    }
+
+    /// A Firefox's processes stopped, and its profile removed, now (a drop's own stop, ahead of it).
+    pub fn end_firefox(&mut self) {
+        self._firefox = None;
+    }
+
+    /// The binary virtuoso launched (Chrome, or its headless shell; none for one attached to).
+    pub fn binary(&self) -> Option<&Path> {
+        self.binary.as_deref()
     }
 
     /// Stops a browser virtuoso launched (as a drop does): how its launch and its stop went.
@@ -371,35 +546,55 @@ impl Browser {
         Ok(self.cdp.call(None, "Browser.getVersion", json!({}))?["product"].as_str().unwrap_or_default().to_string())
     }
 
+    /// Whether this is a Firefox (driven over WebDriver BiDi under `cdp`).
+    pub fn is_firefox(&self) -> bool {
+        self.bidi
+    }
+
     /// The throwaway profile of a browser virtuoso launched (none for one attached to).
     pub fn profile(&self) -> Option<&Path> {
-        self.profile.as_deref()
+        self.profile.as_deref().or_else(|| self._firefox.as_ref().and_then(|f| f.profile()))
     }
 
     pub fn attach(ws_url: &str) -> Result<Browser> {
-        let cdp = Cdp::new(WebSocket::connect(ws_url)?);
+        let link: Link = Box::new(WebSocket::connect(ws_url)?);
+        let cdp = Cdp::new(link);
         Ok(Browser {
             #[cfg(windows)]
             tree: None,
             child: None,
             profile: None,
+            binary: None,
             launch: None,
             cdp,
             ws_url: ws_url.to_string(),
+            _firefox: None,
+            bidi: false,
         })
     }
 }
 
+/// A WebDriver BiDi session at `ws_url`, under CDP's calls, with the events a web device follows
+/// subscribed to. Dialogs are left open for the flow to answer (a session dismisses them by default).
+fn bidi_session(ws_url: &str) -> Result<Cdp<Link>> {
+    let link: Link = Box::new(crate::bidi::Bidi::new(WebSocket::connect(ws_url)?));
+    let mut cdp = Cdp::new(link);
+    cdp.call(None, "session.new", json!({"capabilities": {"alwaysMatch": {"unhandledPromptBehavior": {"default": "ignore"}}}}))?;
+    cdp.call(None, "session.subscribe", json!({"events": crate::bidi::EVENTS}))?;
+    Ok(cdp)
+}
+
 /// Chrome writes its port and the browser's WebSocket path to the profile once it listens:
 /// connected to then, with when the port file was seen.
-fn connect_when_listening(child: &mut Child, profile: &Path) -> Result<(Cdp, String, Instant)> {
+fn connect_when_listening(child: &mut Child, profile: &Path) -> Result<(Cdp<Link>, String, Instant)> {
     let file = profile.join("DevToolsActivePort");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some((port, path)) = std::fs::read_to_string(&file).ok().as_deref().and_then(parse_active_port) {
             let listening = Instant::now();
             let url = format!("ws://127.0.0.1:{port}{path}");
-            return Ok((Cdp::new(WebSocket::connect(&url)?), url, listening));
+            let link: Link = Box::new(WebSocket::connect(&url)?);
+            return Ok((Cdp::new(link), url, listening));
         }
         if let Ok(Some(status)) = child.try_wait() {
             bail!("Chrome exited before it listened ({status})");
@@ -435,12 +630,24 @@ impl Browser {
                 }
                 return crate::phases::Close { chrome_exit: began.elapsed(), profile_removed: None };
             }
-            // Connected (a Browser is made once its WebSocket is): asked to close, then waited for.
-            self.cdp.call_timeout = Duration::from_secs(2);
-            let _ = self.cdp.call(None, "Browser.close", json!({}));
-            let end = Instant::now() + Duration::from_secs(2);
-            while Instant::now() < end && matches!(c.try_wait(), Ok(None)) {
-                std::thread::sleep(CHROME_POLL);
+            // Linux: as on Windows, nothing to save, so every process is killed at once (no
+            // graceful close, in which Chrome wrote its session and preferences and took each
+            // process down: CPU on every run). Chrome is waited for; the processes under it are
+            // reaped by whoever they pass to (a benchmark's subreaper counts them). By the
+            // tree, not a process group of Chrome's own: in virtuoso's group, a Ctrl-C still
+            // ends Chrome with virtuoso.
+            #[cfg(target_os = "linux")]
+            kill_tree(c.id());
+            // Elsewhere, connected (a Browser is made once its WebSocket is): asked to close,
+            // then waited for.
+            #[cfg(not(target_os = "linux"))]
+            {
+                self.cdp.call_timeout = Duration::from_secs(2);
+                let _ = self.cdp.call(None, "Browser.close", json!({}));
+                let end = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < end && matches!(c.try_wait(), Ok(None)) {
+                    std::thread::sleep(CHROME_POLL);
+                }
             }
             let _ = c.kill();
             let _ = c.wait();
@@ -605,6 +812,46 @@ fn wait_for_exit(pid: u32) {
     }
 }
 
+/// The folder a launch's profile goes in: on Linux the shared-memory folder (/dev/shm, tmpfs),
+/// where it has room and takes a folder; elsewhere, or failing that, the temp folder. Chrome
+/// writes a profile's Local State, Preferences and some twenty SQLite databases as it starts and
+/// loads its first page, and a stop removes them: on the runner's disk a flush or another
+/// writer showed in Chrome's start, the first page's answer and the stop (Linux's worst runs:
+/// listening +120 to +570 ms, a first answer of 300 to 580 ms against ~10 ms, a stop +184 ms).
+/// Decided once a process.
+fn launch_temp() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        ROOT.get_or_init(|| profiles_temp(Path::new("/dev/shm"), &std::env::temp_dir(), &free_bytes)).clone()
+    }
+    #[cfg(not(target_os = "linux"))]
+    std::env::temp_dir()
+}
+
+/// The room left on the filesystem `p` is on, in bytes.
+#[cfg(target_os = "linux")]
+fn free_bytes(p: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a NUL-terminated path, and a statvfs the call fills.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
+}
+
+/// The room a memory folder needs left for profiles to go in it: Chrome's own shared memory
+/// lives there too, and a profile takes a few MB.
+const RAM_ROOM: u64 = 512 << 20;
+
+/// `shm` when it is a folder with RAM_ROOM left (`free`) that a folder can be made in, else
+/// `temp`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn profiles_temp(shm: &Path, temp: &Path, free: &dyn Fn(&Path) -> Option<u64>) -> PathBuf {
+    let probe = shm.join(format!("virtuoso-probe-{}", std::process::id()));
+    let usable = shm.is_dir() && free(shm).is_some_and(|b| b >= RAM_ROOM) && std::fs::create_dir(&probe).is_ok() && std::fs::remove_dir(&probe).is_ok();
+    if usable { shm.to_path_buf() } else { temp.to_path_buf() }
+}
+
 /// Where launches make their profiles, in the temp folder `temp`: a folder of virtuoso's own on
 /// Windows, so the sweep reads it alone, not the whole temp folder (thousands of entries on a
 /// runner). Elsewhere `temp` itself: a stop removes its own profile, and there is no sweep.
@@ -712,7 +959,7 @@ fn running(pid: u32) -> bool {
 /// Chrome and every process it starts, in a Windows job: ended together, and ended with
 /// virtuoso if it is itself ended before it can stop them (the job closes with its last handle).
 #[cfg(windows)]
-mod tree {
+pub(crate) mod tree {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
@@ -775,9 +1022,74 @@ fn remove_profile(p: &Path) {
     }
 }
 
+/// Process `root` and every process under it, by the parents in `proc` (Linux's `/proc`, or a
+/// folder laid out like it): `root` first, then its children, theirs, and so on. Empty when
+/// `root` is not there.
+pub fn processes_under(proc: &Path, root: u32) -> Vec<u32> {
+    // Each process's parent, from its stat: the field after the state, past the name's last
+    // parenthesis (a name can hold spaces and parentheses).
+    let parents: Vec<(u32, u32)> = std::fs::read_dir(proc)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let pid = e.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
+            let ppid = stat.get(stat.rfind(')')? + 1..)?.split_whitespace().nth(1)?.parse().ok()?;
+            Some((pid, ppid))
+        })
+        .collect();
+    if !parents.iter().any(|&(pid, _)| pid == root) {
+        return Vec::new();
+    }
+    let mut tree = vec![root];
+    let mut i = 0;
+    while i < tree.len() {
+        let parent = tree[i];
+        tree.extend(parents.iter().filter(|&&(pid, ppid)| ppid == parent && !tree.contains(&pid)).map(|&(pid, _)| pid).collect::<Vec<_>>());
+        i += 1;
+    }
+    tree
+}
+
+/// Kills Chrome's process `root` and every process under it at once (Linux): all of them found
+/// first, while each still has its parent, then each sent SIGKILL.
+#[cfg(target_os = "linux")]
+fn kill_tree(root: u32) {
+    for pid in processes_under(Path::new("/proc"), root) {
+        // SAFETY: a signal to Chrome or one of its own processes, found a moment ago.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stand-in /proc: each (pid, ppid, name) as `<pid>/stat`.
+    fn fake_proc(procs: &[(u32, u32, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (pid, ppid, name) in procs {
+            std::fs::create_dir_all(dir.path().join(pid.to_string())).unwrap();
+            std::fs::write(dir.path().join(pid.to_string()).join("stat"), format!("{pid} ({name}) S {ppid} {pid} 1 0 -1 4194560 0 0 0 0 1 2 0 0 20 0 1 0 100 0 0")).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn the_processes_under_chrome_are_its_children_and_theirs_and_no_others() {
+        // Chrome's zygotes are its children, and its renderers the zygotes': all of them are
+        // its, at any depth. A name may hold spaces and parentheses; folders that are not a
+        // process's, and processes of another parent, are not counted.
+        let proc = fake_proc(&[(1, 0, "init"), (100, 1, "chrome"), (101, 100, "chrome (zygote)"), (102, 101, "chrome) S 1 ("), (103, 102, "renderer"), (104, 100, "gpu"), (200, 1, "other"), (201, 200, "its child")]);
+        std::fs::create_dir_all(proc.path().join("self")).unwrap();
+        std::fs::create_dir_all(proc.path().join("300")).unwrap();
+        let mut got = processes_under(proc.path(), 100);
+        assert_eq!(got.first(), Some(&100), "{got:?}");
+        got.sort_unstable();
+        assert_eq!(got, [100, 101, 102, 103, 104]);
+        assert!(processes_under(proc.path(), 999).is_empty());
+    }
 
     #[test]
     fn a_profile_folder_that_cannot_be_made_says_so_after_a_few_names() {
@@ -959,6 +1271,23 @@ mod tests {
         // runner). Elsewhere a stop removes its own profile: there is no sweep.
         let root = profiles_root(Path::new("t"));
         assert_eq!(root, if cfg!(windows) { Path::new("t").join("virtuoso") } else { PathBuf::from("t") });
+    }
+
+    #[test]
+    fn profiles_go_to_memory_when_it_is_there_writable_and_roomy_and_to_the_temp_folder_otherwise() {
+        let base = std::env::temp_dir().join(format!("virtuoso-ram-root-test-{}", std::process::id()));
+        let (shm, temp) = (base.join("shm"), base.join("temp"));
+        std::fs::create_dir_all(&shm).unwrap();
+        let roomy = |_: &Path| Some(4 << 30);
+        assert_eq!(profiles_temp(&shm, &temp, &roomy), shm, "a writable memory folder with room");
+        assert_eq!(profiles_temp(&shm, &temp, &|_: &Path| Some(64 << 20)), temp, "too little room left in it");
+        assert_eq!(profiles_temp(&shm, &temp, &|_: &Path| None), temp, "its room cannot be told");
+        assert_eq!(profiles_temp(&base.join("none"), &temp, &roomy), temp, "no memory folder");
+        let file = base.join("file");
+        std::fs::write(&file, b"").unwrap();
+        assert_eq!(profiles_temp(&file, &temp, &roomy), temp, "not a folder");
+        assert!(std::fs::read_dir(&shm).unwrap().next().is_none(), "the look leaves nothing behind");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -1230,7 +1559,7 @@ mod tests {
 
     #[test]
     fn a_launch_is_headless_on_its_own_profile_and_a_free_port() {
-        let a = launch_args(Path::new("/tmp/p"), true);
+        let a = launch_args(Path::new("/tmp/p"), true, DESKTOP_WINDOW);
         assert!(a.contains(&"--headless=new".to_string()));
         assert!(a.contains(&"--remote-debugging-port=0".to_string()));
         assert!(a.iter().any(|x| x == &format!("--user-data-dir={}", Path::new("/tmp/p").display())));
@@ -1238,14 +1567,14 @@ mod tests {
             assert!(a.contains(&f.to_string()), "{f}");
         }
         assert!(a.last().unwrap() == "about:blank");
-        assert!(!launch_args(Path::new("/tmp/p"), false).iter().any(|x| x.starts_with("--headless")));
+        assert!(!launch_args(Path::new("/tmp/p"), false, DESKTOP_WINDOW).iter().any(|x| x.starts_with("--headless")));
     }
 
     #[test]
     fn a_launched_browser_does_none_of_a_desktop_browsers_background_work() {
         // A flow's browser lives for seconds: crash reports, phishing checks, translation,
         // media routing, field trials and the like are work its page competes with.
-        let a = launch_args(Path::new("/tmp/p"), true);
+        let a = launch_args(Path::new("/tmp/p"), true, DESKTOP_WINDOW);
         for f in ["--disable-field-trial-config", "--disable-breakpad", "--disable-client-side-phishing-detection", "--disable-extensions", "--disable-hang-monitor", "--no-service-autorun", "--disable-search-engine-choice-screen", "--mute-audio"] {
             assert!(a.contains(&f.to_string()), "{f}");
         }
@@ -1267,7 +1596,7 @@ mod tests {
         // PaintHolding keeps a page's first paint back after a navigation (Playwright turns it
         // off too): a Launch app's and a first tap's wait.
         for headless in [true, false] {
-            assert!(features_off(&launch_args(Path::new("/tmp/p"), headless)).contains(&"PaintHolding"));
+            assert!(features_off(&launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW)).contains(&"PaintHolding"));
         }
     }
 
@@ -1276,23 +1605,193 @@ mod tests {
         // Windows: a window judged covered by others (a headless one, at random) has its timers
         // throttled (Playwright turns this off too). Not a feature elsewhere.
         for headless in [true, false] {
-            assert_eq!(features_off(&launch_args(Path::new("/tmp/p"), headless)).contains(&"CalculateNativeWinOcclusion"), cfg!(windows));
+            assert_eq!(features_off(&launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW)).contains(&"CalculateNativeWinOcclusion"), cfg!(windows));
         }
+    }
+
+    #[test]
+    fn a_launched_browser_runs_none_of_a_desktop_browsers_services_in_its_process() {
+        // Prerendering, shopping, segmentation, history search, autofill's server: work and
+        // memory in the browser process (a tool's peak on macOS), none of it a flow's.
+        let a = launch_args(Path::new("/tmp/p"), true, DESKTOP_WINDOW);
+        let off = a.iter().find_map(|x| x.strip_prefix("--disable-features=")).unwrap_or_default();
+        for f in ["Prerender2", "ShoppingList", "SegmentationPlatform", "HistoryEmbeddings", "AutofillServerCommunication"] {
+            assert!(off.split(',').any(|x| x == f), "{f} in {off}");
+        }
+    }
+
+    #[test]
+    fn linux_and_macos_keep_no_spare_renderer_and_raster_on_one_thread_windows_as_chrome_has_it() {
+        // macOS's worst runs are Chrome's own start and stop on a CPU-starved runner: a spare
+        // renderer and a second raster thread compete for the same few cores there too.
+        assert!(lean_renderers("linux"));
+        assert!(lean_renderers("macos"));
+        assert!(!lean_renderers("windows"));
+    }
+
+    #[test]
+    fn linux_and_windows_run_the_network_in_the_browser_process_macos_apart() {
+        // Windows: a separate network service's first socket took ~2.3 s to open in 2 of 3
+        // fresh launches, and the first page waited on it (r7 trace: 8 of 12 slow, 0 of 12 in
+        // process). macOS: the browser process, a tool's peak memory there, ~5% larger.
+        assert!(network_in_process("linux"));
+        assert!(network_in_process("windows"));
+        assert!(!network_in_process("macos"));
+    }
+
+    #[test]
+    fn a_launched_browser_on_linux_or_windows_has_the_network_in_its_own_process() {
+        for headless in [true, false] {
+            let a = launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW);
+            assert_eq!(a.iter().any(|x| x == "--enable-features=NetworkServiceInProcess2"), cfg!(any(target_os = "linux", windows)));
+        }
+    }
+
+    #[test]
+    fn a_launched_browser_on_linux_or_macos_keeps_no_spare_renderer() {
+        // A renderer started ahead for a page that may never come, competing with the flow's
+        // own for the CPU (see lean_renderers).
+        for headless in [true, false] {
+            assert_eq!(features_off(&launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW)).contains(&"SpareRendererForSitePerProcess"), cfg!(any(target_os = "linux", target_os = "macos")));
+        }
+    }
+
+    #[test]
+    fn a_headless_chrome_on_linux_or_macos_rasters_on_one_thread() {
+        // Drawn in software, a small frame woke every raster thread (two on a 4-core runner);
+        // a window to watch keeps Chrome's own count.
+        let threads = |headless| launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW).into_iter().filter(|x| x.starts_with("--num-raster-threads")).collect::<Vec<_>>();
+        assert_eq!(threads(true), if cfg!(any(target_os = "linux", target_os = "macos")) { vec!["--num-raster-threads=1".to_string()] } else { vec![] });
+        assert!(threads(false).is_empty());
+    }
+
+    #[test]
+    fn a_launch_has_a_window_of_the_size_asked_a_desktops_by_default() {
+        let sizes = |w| launch_args(Path::new("/tmp/p"), true, w).into_iter().filter(|x| x.starts_with("--window-size=")).collect::<Vec<_>>();
+        assert_eq!(sizes(DESKTOP_WINDOW), ["--window-size=1280,800"]);
+        assert_eq!(sizes((412, 839)), ["--window-size=412,839"]);
+    }
+
+    #[test]
+    fn a_launched_browser_allocates_without_backup_ref_ptrs() {
+        // BackupRefPtr guards against use-after-free with a count beside each allocation: a
+        // hardening a throwaway test browser can do without, and memory in every process.
+        let a = launch_args(Path::new("/tmp/p"), true, DESKTOP_WINDOW);
+        let off = a.iter().find_map(|x| x.strip_prefix("--disable-features=")).unwrap_or_default();
+        assert!(off.split(',').any(|x| x == "PartitionAllocBackupRefPtr"), "{off}");
     }
 
     #[test]
     fn a_headless_chrome_draws_frames_as_asked_and_a_window_at_its_screens_rate() {
         // Off Windows (where it made every launch slower): see launch_args.
         let switch = "--disable-frame-rate-limit".to_string();
-        assert_eq!(launch_args(Path::new("/tmp/p"), true).contains(&switch), cfg!(not(windows)));
-        assert!(!launch_args(Path::new("/tmp/p"), false).contains(&switch));
+        assert_eq!(launch_args(Path::new("/tmp/p"), true, DESKTOP_WINDOW).contains(&switch), cfg!(not(windows)));
+        assert!(!launch_args(Path::new("/tmp/p"), false, DESKTOP_WINDOW).contains(&switch));
+    }
+
+    /// A file at `root`/`parts`, made with its folders: where a browser is installed.
+    fn installed(root: &Path, parts: &[&str]) -> PathBuf {
+        let p = parts.iter().fold(root.to_path_buf(), |p, s| p.join(s));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"").unwrap();
+        p
+    }
+
+    fn shell_exe() -> String {
+        format!("chrome-headless-shell{}", std::env::consts::EXE_SUFFIX)
+    }
+
+    #[test]
+    fn a_headless_launch_takes_the_headless_shell_of_chromes_own_version_from_puppeteers_cache() {
+        // `npx @puppeteer/browsers install chrome@V chrome-headless-shell@V`: each in a folder
+        // named for its platform and version, side by side.
+        let dir = tempfile::tempdir().unwrap();
+        let chrome = installed(dir.path(), &["chrome", "win64-158.0.8127.88", "chrome-win64", "chrome.exe"]);
+        assert_eq!(browser_for(&chrome, true, None), chrome, "no shell installed: Chrome");
+        let shell = installed(dir.path(), &["chrome-headless-shell", "win64-158.0.8127.88", "chrome-headless-shell-win64", &shell_exe()]);
+        assert_eq!(browser_for(&chrome, true, None), shell);
+        assert_eq!(browser_for(&chrome, false, None), chrome, "a window to watch: Chrome");
+        // Another version's shell is not Chrome's.
+        let other = installed(dir.path(), &["chrome", "win64-157.0.8000.1", "chrome-win64", "chrome.exe"]);
+        assert_eq!(browser_for(&other, true, None), other);
+    }
+
+    #[test]
+    fn a_headless_launch_finds_the_shell_beside_chrome_for_testings_app_on_macos() {
+        // The app's binary is deep in its bundle; the shell is a plain binary.
+        let dir = tempfile::tempdir().unwrap();
+        let chrome = installed(
+            dir.path(),
+            &["chrome", "mac_arm-158.0.8127.88", "chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"],
+        );
+        let shell = installed(dir.path(), &["chrome-headless-shell", "mac_arm-158.0.8127.88", "chrome-headless-shell-mac-arm64", &shell_exe()]);
+        assert_eq!(browser_for(&chrome, true, None), shell);
+    }
+
+    #[test]
+    fn a_headless_launch_takes_the_headless_shell_of_playwrights_chromium_of_the_same_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let chrome = installed(dir.path(), &["chromium-1255", "chrome-linux64", "chrome"]);
+        let shell = installed(dir.path(), &["chromium_headless_shell-1255", "chrome-headless-shell-linux64", &shell_exe()]);
+        installed(dir.path(), &["chromium_headless_shell-1254", "chrome-headless-shell-linux64", &shell_exe()]);
+        assert_eq!(browser_for(&chrome, true, None), shell);
+        let older = installed(dir.path(), &["chromium-1200", "chrome-linux64", "chrome"]);
+        assert_eq!(browser_for(&older, true, None), older);
+    }
+
+    #[test]
+    fn an_installed_chrome_has_no_shell_beside_it() {
+        // Google Chrome as a desktop installs it: no folder of Chrome for Testing's to look in.
+        let dir = tempfile::tempdir().unwrap();
+        let chrome = installed(dir.path(), &["Google", "Chrome", "Application", "chrome.exe"]);
+        installed(dir.path(), &["Google", "Chrome", "Application", &shell_exe()]);
+        assert_eq!(browser_for(&chrome, true, None), chrome);
+        assert_eq!(browser_for(Path::new("chrome"), true, None), PathBuf::from("chrome"));
+    }
+
+    #[test]
+    fn virtuoso_chrome_shell_names_the_shell_or_turns_it_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let chrome = installed(dir.path(), &["chrome", "linux-158.0.8127.88", "chrome-linux64", "chrome"]);
+        let found = installed(dir.path(), &["chrome-headless-shell", "linux-158.0.8127.88", "chrome-headless-shell-linux64", &shell_exe()]);
+        let named = PathBuf::from("/opt/shell/chrome-headless-shell");
+        assert_eq!(browser_for(&chrome, true, Some("/opt/shell/chrome-headless-shell")), named);
+        assert_eq!(browser_for(&chrome, false, Some("/opt/shell/chrome-headless-shell")), chrome, "--headed keeps Chrome");
+        for off in ["off", "0", "OFF", "false"] {
+            assert_eq!(browser_for(&chrome, true, Some(off)), chrome, "{off}");
+        }
+        // Set but empty (a CI matrix's blank): as if unset.
+        assert_eq!(browser_for(&chrome, true, Some("")), found);
+    }
+
+    #[test]
+    fn a_headless_shell_is_known_by_its_name() {
+        assert!(is_headless_shell(Path::new("/x/chrome-headless-shell-linux64/chrome-headless-shell")));
+        assert!(is_headless_shell(Path::new("/x/headless_shell")));
+        assert!(!is_headless_shell(Path::new("/usr/bin/google-chrome")));
+        // Windows paths where Windows reads them (elsewhere a backslash is no separator).
+        if cfg!(windows) {
+            assert!(is_headless_shell(Path::new(r"C:\x\chrome-headless-shell.exe")));
+            assert!(!is_headless_shell(Path::new(r"C:\x\chrome.exe")));
+        }
+    }
+
+    #[test]
+    fn the_headless_shell_is_told_nothing_of_a_headless_mode_it_does_not_have() {
+        // It is headless, the old way, and has no other: --headless=new names a mode of Chrome's.
+        let a = launch_args_for(Path::new("/x/chrome-headless-shell"), Path::new("/tmp/p"), true, DESKTOP_WINDOW);
+        assert!(!a.iter().any(|x| x.starts_with("--headless")), "{a:?}");
+        for f in ["--disable-gpu", "--remote-debugging-port=0", "--window-size=1280,800", "--disable-extensions"] {
+            assert!(a.contains(&f.to_string()), "{f}");
+        }
+        assert_eq!(launch_args_for(Path::new("/x/chrome"), Path::new("/tmp/p"), true, DESKTOP_WINDOW), launch_args(Path::new("/tmp/p"), true, DESKTOP_WINDOW));
     }
 
     #[test]
     fn a_headless_browser_draws_without_a_gpu_process_and_a_window_to_watch_keeps_it() {
         // Headless Chrome starts its GPU process for a page's first frame, and input waits for
         // that frame: ~360 ms on every flow's first tap. Without one it draws in software at once.
-        assert!(launch_args(Path::new("/tmp/p"), true).contains(&"--disable-gpu".to_string()));
-        assert!(!launch_args(Path::new("/tmp/p"), false).contains(&"--disable-gpu".to_string()));
+        assert!(launch_args(Path::new("/tmp/p"), true, DESKTOP_WINDOW).contains(&"--disable-gpu".to_string()));
+        assert!(!launch_args(Path::new("/tmp/p"), false, DESKTOP_WINDOW).contains(&"--disable-gpu".to_string()));
     }
 }
