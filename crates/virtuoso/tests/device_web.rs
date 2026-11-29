@@ -1687,9 +1687,14 @@ fn a_scrolls_drag_is_not_an_action_whose_timers_hold_its_settle() {
 /// marks itself done (`coasted`). Tied to the read, not to a clock or a frame count: the CI Mac
 /// ran 30 frames before the read, and Firefox on a busy Windows runner read after an 800 ms coast
 /// had ended, each time with the page already still. (virtuoso's desktop Chrome has no smooth
-/// scrolling of its own.)
-const COASTING: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:60000px">Tall</div>
-<script>addEventListener('scroll', () => { const begun = performance.now(); let read = null; const state = __virtuoso.state; __virtuoso.state = function () { read ??= performance.now(); return state.apply(this, arguments) }; const going = () => read === null ? performance.now() < begun + 5000 : performance.now() < read + 400; (function f() { scrollBy(0, 10); if (going()) requestAnimationFrame(f); else window.coasted = true })() }, {once: true})</script></body></html>"#;
+/// scrolling of its own.) It counts its frames after the read (`framesAfterRead`), for a failure
+/// to say how many the page had.
+fn coasting(after_read_ms: u32) -> String {
+    format!(
+        r#"<!doctype html><html><body style="margin:0"><div style="height:60000px">Tall</div>
+<script>window.framesAfterRead = 0; addEventListener('scroll', () => {{ const begun = performance.now(); let read = null; const state = __virtuoso.state; __virtuoso.state = function () {{ read ??= performance.now(); return state.apply(this, arguments) }}; const going = () => read === null ? performance.now() < begun + 5000 : performance.now() < read + {after_read_ms}; (function f() {{ if (read !== null) window.framesAfterRead++; scrollBy(0, 10); if (going()) requestAnimationFrame(f); else window.coasted = true }})() }}, {{once: true}})</script></body></html>"#
+    )
+}
 const TALL: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:6000px">Tall</div></body></html>"#;
 
 #[test]
@@ -1706,10 +1711,15 @@ fn after_a_scrolls_drag_that_left_the_page_moving_the_wait_ends_once_it_is_still
     }
     let Some(mut d) = device() else { return };
     d.wait_out_scrolls(true);
-    let url = serve(COASTING);
+    // Firefox on a busy Windows runner can give a page no frame in the 400 ms after the read (its
+    // frames, and the scroll events they dispatch, came late: #169's run 46265811041), and the
+    // wait then rightly saw no scroll since the read. There it coasts on for a second: still
+    // inside the wait's cap, still ended by the wait, a frame after the read all but certain.
+    let url = serve(Box::leak(coasting(if on_firefox() { 1000 } else { 400 }).into_boxed_str()));
     launch(&mut d, &url, false);
     d.swipe((200, 400), (200, 200), 50, Lift::Cancel).unwrap();
-    assert!(d.scroll_still().unwrap(), "the page moved on after the screen was read");
+    let moved = d.scroll_still().unwrap();
+    assert!(moved, "the page moved on after the screen was read (frames after the read: {})", d.evaluate("window.framesAfterRead").unwrap());
     assert_eq!(d.evaluate("window.coasted === true").unwrap(), serde_json::json!(true), "back before the page had come to rest");
     let at = d.evaluate("scrollY").unwrap().as_f64().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));
