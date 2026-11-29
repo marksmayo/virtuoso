@@ -80,8 +80,10 @@ if (serial) {
 // starts the app and forwards its port), the first-run screen skipped as F3's virtuoso skips it
 // (`performancetest`, the extra Mozilla's own performance tests start Firefox with).
 async function firefoxAndroidDriver() {
-  const options = new firefox.Options().enableMobile(browserPackage(), null, serial);
-  options.firefoxOptions_().androidIntentArguments = ['--ez', 'performancetest', 'true'];
+  // (Selenium's enableMobile names the device `deviceSerial`, which geckodriver refuses: its
+  // field is androidDeviceSerial.)
+  const options = new firefox.Options().enableMobile(browserPackage());
+  Object.assign(options.firefoxOptions_(), { androidDeviceSerial: serial, androidIntentArguments: ['--ez', 'performancetest', 'true'] });
   const builder = new Builder().forBrowser('firefox').setFirefoxOptions(options);
   const gecko = process.env.VIRTUOSO_GECKODRIVER;
   if (gecko) builder.setFirefoxService(new firefox.ServiceBuilder(gecko));
