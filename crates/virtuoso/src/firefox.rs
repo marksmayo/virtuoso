@@ -231,22 +231,10 @@ fn make_template(path: &Path, phone: Option<&crate::web::Phone>, dir: &Path) -> 
         let _ = bidi.call(None, "browser.close", json!({}));
         let mut child = process.child.take().expect("started");
         let end = Instant::now() + Duration::from_secs(15);
-        while child.try_wait()?.is_none() {
-            if Instant::now() > end {
-                bail!("the template's Firefox did not close");
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        // Its last processes (Windows) let go of the lock a moment after.
-        for lock in ["parent.lock", "lock", ".parentlock"] {
-            let p = making.join(lock);
-            while p.symlink_metadata().is_ok() && std::fs::remove_file(&p).is_err() {
-                if Instant::now() > end {
-                    bail!("the template's Firefox still holds its lock");
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
+        // Closed, and (its last processes, on Windows, a moment after) its lock let go of.
+        let locks = ["parent.lock", "lock", ".parentlock"].map(|l| making.join(l));
+        let closed = wait_until(end, || !matches!(child.try_wait(), Ok(None))) && wait_until(end, || locks.iter().all(|p| p.symlink_metadata().is_err() || std::fs::remove_file(p).is_ok()));
+        anyhow::ensure!(closed, "the template's Firefox did not close and let go of its profile");
         for entry in std::fs::read_dir(&making)? {
             let entry = entry?;
             if !kept_in_template(&entry.file_name().to_string_lossy()) {
@@ -262,6 +250,19 @@ fn make_template(path: &Path, phone: Option<&crate::web::Phone>, dir: &Path) -> 
         let _ = std::fs::remove_dir_all(&making);
     }
     made
+}
+
+/// Whether `done` came true by `end` (asked every 20 ms; once more at the end).
+fn wait_until(end: Instant, mut done: impl FnMut() -> bool) -> bool {
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Firefox at `path`, headless or not, on the profile at `profile` (removed with the process).
@@ -379,6 +380,34 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.join("extensions.json")).unwrap(), "e");
         assert!(!to.join("prefs.js").exists() && !to.join("sessionstore-backups").exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_wait_until_ends_when_its_condition_comes_true_or_at_its_end() {
+        let mut asked = 0;
+        assert!(wait_until(Instant::now() + Duration::from_secs(5), || {
+            asked += 1;
+            asked == 3
+        }));
+        assert_eq!(asked, 3);
+        assert!(!wait_until(Instant::now(), || false));
+    }
+
+    #[test]
+    fn a_template_that_cannot_be_made_is_none_and_leaves_nothing_behind_and_a_stale_claim_is_taken_over() {
+        // A Firefox that does not start: no template, the launch starts as before. A claim a
+        // launch that died left is taken over (and let go of) after a minute.
+        let path = std::env::temp_dir().join(format!("no-such-firefox-{}", std::process::id()));
+        let dir = template_dir(&path, None);
+        let claim = dir.with_extension("making");
+        std::fs::write(&claim, "").unwrap();
+        let fresh = template(&path, None);
+        assert!(fresh.is_none() && claim.exists(), "a fresh claim is another launch's: left to it");
+        let old = std::time::SystemTime::now() - Duration::from_secs(120);
+        std::fs::File::options().write(true).open(&claim).unwrap().set_modified(old).unwrap();
+        assert!(template(&path, None).is_none(), "no Firefox to make it with");
+        assert!(!claim.exists(), "the stale claim taken over and let go of");
+        assert!(!dir.exists() && !dir.with_extension(format!("{}", std::process::id())).exists(), "nothing left of the attempt");
     }
 
     #[test]
