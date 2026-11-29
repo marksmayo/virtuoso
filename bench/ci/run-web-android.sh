@@ -56,6 +56,12 @@ firefox_android() {
 }
 
 up() { [ "$(adb get-state 2>/dev/null)" = device ] && [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
+# Up, or back within 30 s: adbd restarting (geckodriver's Android mode runs `adb root`, which
+# restarts it, and the device is gone for a few seconds) is not a crash.
+still_up() {
+  for _ in 1 2 3 4 5 6; do up && return 0; sleep 5; done
+  return 1
+}
 
 restart() {
   log "emulator gone: starting it again"
@@ -64,7 +70,7 @@ restart() {
   sleep 3
   # shellcheck disable=SC2086
   nohup "$emulator" -port 5554 -avd test ${EMULATOR_OPTIONS:-} >> outputs/emulator-restarts.log 2>&1 &
-  adb wait-for-device
+  timeout 300 adb wait-for-device || { log "the emulator did not come back"; return 1; }
   for _ in $(seq 120); do up && break; sleep 5; done
   up || { log "the emulator did not come back"; return 1; }
   adb shell input keyevent 82 > /dev/null 2>&1
@@ -79,6 +85,13 @@ restart() {
 }
 
 chromium || { echo "the browser build did not install"; exit 1; }
+# A Firefox field: adbd as root now, as geckodriver's Android mode asks for it, so its `adb root`
+# restarts nothing mid-round.
+if [ -n "${FIREFOX_APK:-}" ]; then
+  adb root > /dev/null 2>&1
+  timeout 120 adb wait-for-device
+  for _ in $(seq 24); do up && break; sleep 5; done
+fi
 
 # The browser started once before any round: a browser that cannot start (Chromium 159 with the
 # emulator's Vulkan off aborted at every start) fails every tool's every run, and Playwright waits
@@ -131,11 +144,11 @@ for flow in "${flows[@]}"; do
   for round in $(seq "$rounds"); do
     name="$(echo "$flow" | tr '/' '_')-$round"
     for attempt in 1 2 3 4 5; do
-      up || restart || break
+      still_up || restart || break
       args=(run --platform web --device emulator-5554 --iterations 1 --scenarios "$flow" --out "rounds/$name.json" --outputs "outputs/$name")
       [ -n "$tools" ] && args+=(--tools "$tools")
       target/harness/virtuoso-bench "${args[@]}"
-      if up; then break; fi
+      if still_up; then break; fi
       lost=$((lost + 1))
       log "$flow round $round: the emulator crashed during it (attempt $attempt)"
       # A round the emulator never lived through says nothing of the tools: none is kept.
