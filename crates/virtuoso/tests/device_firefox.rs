@@ -131,6 +131,23 @@ fn a_launched_firefox_is_headless_answers_and_opens_a_page() {
 }
 
 #[test]
+fn a_launched_firefox_keeps_no_disk_cache_of_the_pages_it_loads() {
+    // Its profile is thrown away, so nothing ever reads a disk cache back: the pages it loads are
+    // cached in memory alone.
+    let Some(path) = firefox() else { return };
+    let mut b = virtuoso::chrome::Browser::firefox(&path, true).unwrap();
+    let profile = b.profile().unwrap().to_path_buf();
+    let tree = b.cdp.call(None, "browsingContext.getTree", json!({})).unwrap();
+    let context = tree["contexts"][0]["context"].as_str().expect("a tab").to_string();
+    let url = serve("<title>cached</title><p>a page with something to cache</p>");
+    for _ in 0..2 {
+        b.cdp.call(None, "browsingContext.navigate", json!({"context": context, "url": url, "wait": "complete"})).unwrap();
+    }
+    let entries = std::fs::read_dir(profile.join("cache2").join("entries")).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(entries, 0, "disk cache entries in {}", profile.display());
+}
+
+#[test]
 fn a_firefox_running_elsewhere_is_driven_over_bidi_from_its_url() {
     // Firefox for Android's way in: a Firefox virtuoso did not start here, its agent's URL known
     // (forwarded from the device). The same session as a launched one's, read as a Firefox.
