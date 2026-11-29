@@ -13,15 +13,15 @@ handed to the tools as `VIRTUOSO_FIREFOX` (as Chrome's is `VIRTUOSO_CHROME`). Se
 geckodriver is pinned too (**0.37.1**, `GECKODRIVER_VERSION`), downloaded from its release by
 `bench/ci/setup-web.sh` (its path in `VIRTUOSO_GECKODRIVER`).
 
-Every tool that can drive stock Firefox drives that one binary: virtuoso, Puppeteer, Selenium and
-Cypress. Playwright and e2e cannot (below).
+Every tool that drives stock Firefox drives that one binary: virtuoso, Puppeteer, Selenium and
+Cypress. Playwright and e2e drive Playwright's own Firefox build (below).
 
 ## Each tool
 
 | Tool | In Firefox? | How | As a Pixel 7 |
 |---|---|---|---|
 | virtuoso | yes (#68, #78) | `--device firefox`: Firefox over WebDriver BiDi, `VIRTUOSO_FIREFOX` | its own `--emulate pixel-7` (`VIRTUOSO_EMULATE`): screen, scale, user agent, and touch through Firefox's profile prefs (Firefox 161 has no BiDi touch override) |
-| Playwright | yes, **the pinned stock Firefox** | `firefox.launch({ channel: 'moz-firefox', executablePath })`, over WebDriver BiDi (its own patched build with `VIRTUOSO_BENCH_PLAYWRIGHT_FIREFOX=patched`) | viewport, scale, user agent; touch only on its patched build |
+| Playwright | yes, **its own Firefox build** | `firefox.launch()` on the build `playwright install firefox` fetches (Juggler); the pinned stock Firefox over WebDriver BiDi with `VIRTUOSO_BENCH_PLAYWRIGHT_FIREFOX=stock` | viewport, scale, user agent and touch (its build has a touch override) |
 | Puppeteer | yes | `puppeteer.launch({ browser: 'firefox', executablePath })`: stock Firefox over WebDriver BiDi | `page.emulate`: viewport, scale and user agent; its touch override is BiDi's `emulation.setTouchOverride`, which Firefox 161 does not have yet (Puppeteer skips it); `isMobile` has no BiDi counterpart |
 | Selenium | yes | geckodriver, stock Firefox; BiDi on to size the page | geckodriver has no mobile emulation: the viewport and scale over BiDi (`browsingContext.setViewport`), the user agent by Firefox's `general.useragent.override` preference; touch as Puppeteer's (none in 161) |
 | Cypress | yes | `cypress run --browser <VIRTUOSO_FIREFOX>` (Cypress drives Firefox over BiDi) | viewport and user agent, as in Chrome (Cypress emulates no touch or scale in either) |
@@ -103,3 +103,5 @@ Selenium Manager finds one) runs any tool's `run.mjs` in Firefox; `node --test
 bench/web/browser.test.mjs` checks each tool's launch without a browser.
 
 **Decided (2026-11-27):** Playwright drives the pinned stock Firefox like every other tool (the user's rule: the latest browser, the same binary for all). e2e keeps Playwright's own build: its engine launches only that, with no way to name another binary. Each field's device line says so.
+
+**Changed (2026-11-30):** Playwright drives its own Firefox build, the latest Playwright's (the user's call). On stock Firefox over WebDriver BiDi it failed `login_form` on all six fields (run 46244522545: the "Logged in successfully" wait timed out), and its own build is the Firefox Playwright users run. Every other tool keeps the pinned 161.0.
