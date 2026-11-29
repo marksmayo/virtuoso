@@ -846,7 +846,7 @@ pub struct IosDevice {
     agent: IosAgent,
     width: i32,
     height: i32,
-    recording: Option<Child>,
+    recording: Recorder,
     /// The permissions launchApp last set for each app.
     launch_permissions: std::collections::HashMap<String, Vec<(String, String)>>,
     /// The screen the last settle ended on (cleared by every action, simctl's too).
@@ -1008,7 +1008,7 @@ impl IosDevice {
             None => agent.client.call(json!({"op": "info"}))?,
         };
         let (width, height) = (info["width"].as_i64().unwrap_or(0) as i32, info["height"].as_i64().unwrap_or(0) as i32);
-        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, agent_trace: String::new() })
+        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: Recorder::default(), launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, agent_trace: String::new() })
     }
 
     /// The launched app's wait, if one is due.
@@ -1590,6 +1590,8 @@ impl Device for IosDevice {
     }
 
     fn start_recording(&mut self, path: &Path) -> Result<()> {
+        // The last video written in full before simctl records again.
+        self.recording.join()?;
         let child = simctl_command()
             .args(["io", &self.udid, "recordVideo", "--codec=h264", "--force"])
             .arg(path)
@@ -1598,7 +1600,7 @@ impl Device for IosDevice {
             .stderr(Stdio::null())
             .spawn()
             .context("starting simctl recordVideo")?;
-        self.recording = Some(child);
+        self.recording.start(child)?;
         // simctl starts recording a moment after it starts: the file shows when it has. A look
         // costs microseconds: looked for often.
         let end = Instant::now() + Duration::from_secs(5);
@@ -1609,11 +1611,9 @@ impl Device for IosDevice {
     }
 
     fn stop_recording(&mut self) -> Result<()> {
-        let Some(mut child) = self.recording.take() else { return Ok(()) };
-        // An interrupt, not a kill: simctl writes the video's index on the way out.
-        interrupt(&child);
-        child.wait()?;
-        Ok(())
+        // An interrupt, not a kill: simctl writes the video's index on the way out. The step
+        // does not wait for that (~0.4 s); the next recording and the device's drop do.
+        self.recording.stop(interrupt)
     }
 
     fn set_clipboard(&mut self, text: &str) -> Result<()> {
@@ -1778,3 +1778,87 @@ fn add_media_files(udid: &str, files: &[&Path], tmp: &Path) -> Result<()> {
 }
 
 const MEDIA_IMPORT_LIMIT: Duration = Duration::from_secs(360);
+
+/// simctl recording a video and, once told to stop, the same simctl finishing writing it: the
+/// stop does not wait for the writing; the next start, a join and the drop do.
+#[derive(Default)]
+struct Recorder {
+    running: Option<Child>,
+    writing: Option<Child>,
+}
+
+impl Recorder {
+    fn start(&mut self, child: Child) -> Result<()> {
+        self.join()?;
+        self.running = Some(child);
+        Ok(())
+    }
+
+    /// The recording told to stop (`interrupt`); its writing left to run.
+    fn stop(&mut self, interrupt: impl Fn(&Child)) -> Result<()> {
+        self.join()?;
+        let Some(child) = self.running.take() else { return Ok(()) };
+        interrupt(&child);
+        self.writing = Some(child);
+        Ok(())
+    }
+
+    /// Waits for a stopped recording's video to be written.
+    fn join(&mut self) -> Result<()> {
+        let Some(mut child) = self.writing.take() else { return Ok(()) };
+        child.wait().context("waiting for simctl to write the video")?;
+        Ok(())
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        let _ = self.join();
+    }
+}
+
+#[cfg(test)]
+mod recorder_tests {
+    use super::Recorder;
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// A process that takes ~0.6 s to end, as simctl does writing a video's index.
+    fn slow() -> Child {
+        let mut c = if cfg!(windows) {
+            let mut c = Command::new("ping");
+            c.args(["-n", "2", "127.0.0.1"]);
+            c
+        } else {
+            let mut c = Command::new("sleep");
+            c.arg("0.6");
+            c
+        };
+        c.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+    }
+
+    #[test]
+    fn a_stop_returns_at_once_and_the_next_start_waits_for_the_video_to_be_written() {
+        // stopRecording interrupts simctl and returns: the wait for simctl to finish writing
+        // the video moves to the next startRecording (or the device's drop).
+        let mut r = Recorder::default();
+        r.start(slow()).unwrap();
+        let t = Instant::now();
+        r.stop(|_| {}).unwrap();
+        assert!(t.elapsed() < Duration::from_millis(300), "stop waited {:?}", t.elapsed());
+        let t = Instant::now();
+        r.start(slow()).unwrap();
+        assert!(t.elapsed() >= Duration::from_millis(300), "the next start did not wait for the last video: {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_stop_with_no_recording_does_nothing_and_a_drop_waits_for_the_video() {
+        let mut r = Recorder::default();
+        r.stop(|_| panic!("nothing to interrupt")).unwrap();
+        r.start(slow()).unwrap();
+        r.stop(|_| {}).unwrap();
+        let t = Instant::now();
+        drop(r);
+        assert!(t.elapsed() >= Duration::from_millis(300), "the drop did not wait for the video: {:?}", t.elapsed());
+    }
+}
