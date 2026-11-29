@@ -518,6 +518,24 @@ fn hide_keyboard_and_its_settle_go_in_one_write() {
     assert_eq!(ops(&log).len(), n, "the settle's screen is kept: {:?}", ops(&log));
 }
 
+#[test]
+fn a_hide_keyboard_the_agent_saw_through_settles_with_100_ms_quiet() {
+    // r4 M101: hideKeyboard returns once the agent has seen the keyboard go (or nothing closes
+    // it), so the settle after it waits 100 ms of nothing changing (typing's), not 300: in round
+    // 3's trace (45546137048) the 83 settles after hideKeyboard took ~410 ms each, most of it
+    // that window. A change after it is still waited out as ever.
+    let _one = serial();
+    let (mut d, log) = device("hidequiet", Duration::ZERO, |req| match req["op"].as_str() {
+        Some("settle") => r#"{"ok":true,"changed":false,"timedOut":false}"#.to_string(),
+        _ => ok(req),
+    });
+    d.hide_keyboard_and_settle(Duration::from_millis(300), Duration::from_secs(10)).unwrap();
+    let seen = log.lock().unwrap().clone();
+    let settle = seen.iter().find(|s| s.req["op"] == "settle").expect("a settle");
+    assert_eq!(settle.req["nochange"], 100, "{:?}", settle.req);
+    assert_eq!(settle.req["timeout"], 10000, "{:?}", settle.req);
+}
+
 /// A screen with a focused field, and the keyboard up or not.
 fn typing(seq: u64, keyboard: bool) -> String {
     let kb = if keyboard { r#",{"d":1,"w":1,"k":"Keyboard","b":[0,500,390,844]}"# } else { "" };
@@ -690,6 +708,131 @@ fn a_tap_with_typing_next_asks_its_settle_to_end_once_a_field_has_the_keyboard()
     assert!(settles[1].get("focus").is_none(), "{settles:?}");
 }
 
+/// A read of an Apple app's list (`com.apple.Preferences`) numbered `seq`, its one row `row`.
+fn rows(seq: u64, changed: bool, timed_out: bool, row: &str) -> String {
+    format!(
+        r#"{{"ok":true,"seq":{seq},"changed":{changed},"timedOut":{timed_out},"windows":[{{"pkg":"com.apple.Preferences","type":1}}],"nodes":[{{"d":0,"k":"Application","b":[0,0,390,844]}},{{"d":1,"k":"Button","t":"{row}","b":[20,280,374,332]}}]}}"#
+    )
+}
+
+/// `app` launched (by the do-nothing simctl) with the permissions named, so no default grant.
+fn launched_app(d: &mut IosDevice, app: &str) {
+    use virtuoso::device::LaunchOptions;
+    let o = LaunchOptions { stop_app: true, permissions: vec![("location".into(), "allow".into())], ..Default::default() };
+    d.launch_app(app, &o).unwrap();
+}
+
+/// A stand-in Settings: the launch's read shows General where the row that comes in later
+/// will be; the n-th settle is answered `settle(n)`.
+fn settings(name: &str, settle: impl Fn(u64) -> String + Send + 'static) -> (IosDevice, Log) {
+    let n = std::sync::atomic::AtomicU64::new(0);
+    device(name, Duration::ZERO, move |req| match req["op"].as_str() {
+        Some("screen") => rows(1, false, false, "General"),
+        Some("settle") => settle(n.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
+        _ => ok(req),
+    })
+}
+
+#[test]
+fn a_tap_after_launching_an_apple_app_looks_once_its_rows_stop_changing() {
+    // iOS 26's Settings adds rows a moment after a cleared launch (the "Ready for Apple
+    // Intelligence" follow-up, above General): a tap aimed by the launch's read lands on the
+    // row that came in. An Apple app's first look to act on waits for its rows to hold still.
+    let _one = serial();
+    let (mut d, log) = settings("rows", |n| rows(2, n == 0, false, "Ready for Apple Intelligence"));
+    launched_app(&mut d, "com.apple.Preferences");
+    let s = d.screen_to_act_on().unwrap();
+    assert_eq!(ops(&log), vec!["info", "launched", "screen", "settle", "settle"]);
+    assert!(s.elements.iter().any(|e| e.text == "Ready for Apple Intelligence"), "the screen the rows stopped on: {:?}", s.elements);
+    let seen = log.lock().unwrap().clone();
+    // The launch's wait still goes with its read; the settles are plain ones (no typing next,
+    // no text to end on).
+    assert!(seen[1].next_waiting, "{seen:?}");
+    for s in &seen[3..] {
+        assert_eq!(s.req["nochange"], 300, "{:?}", s.req);
+        assert!(s.req.get("until").is_none() && s.req.get("focus").is_none(), "{:?}", s.req);
+    }
+    // Once: the next look to act on is the usual one.
+    d.screen_to_act_on().unwrap();
+    assert_eq!(ops(&log).iter().filter(|op| *op == "settle").count(), 2, "{:?}", ops(&log));
+}
+
+#[test]
+fn a_tap_after_launching_another_app_looks_at_once() {
+    // A third-party app's first look is the launch's read, as before: its flow's own lookups
+    // wait for what it draws.
+    let _one = serial();
+    let (mut d, log) = device("rowsother", Duration::ZERO, |req| match req["op"].as_str() {
+        Some("screen") => front("com.app", 1),
+        _ => ok(req),
+    });
+    launched_app(&mut d, "com.app");
+    d.screen_to_act_on().unwrap();
+    assert_eq!(ops(&log), vec!["info", "launched", "screen"]);
+}
+
+#[test]
+fn an_assertion_after_launching_an_apple_app_does_not_wait_for_its_rows() {
+    // A check aims at nothing: it reads at once (assertions and launch keep their times). A
+    // look to act on after it still waits for the rows.
+    let _one = serial();
+    let (mut d, log) = settings("rowsassert", |_| rows(2, false, false, "General"));
+    launched_app(&mut d, "com.apple.Preferences");
+    d.screen().unwrap();
+    assert_eq!(ops(&log), vec!["info", "launched", "screen"]);
+    d.screen_to_act_on().unwrap();
+    assert_eq!(ops(&log), vec!["info", "launched", "screen", "screen", "settle"]);
+}
+
+#[test]
+fn an_action_after_launching_an_apple_app_ends_the_wait_for_its_rows() {
+    // A swipe or a tap at a point has its own settle: the look after it acts on that.
+    let _one = serial();
+    let (mut d, log) = settings("rowsaction", |_| rows(2, false, false, "General"));
+    launched_app(&mut d, "com.apple.Preferences");
+    d.tap(5, 5).unwrap();
+    d.screen_to_act_on().unwrap();
+    assert_eq!(ops(&log), vec!["info", "launched", "tap", "screen"]);
+}
+
+#[test]
+fn the_wait_for_an_apple_apps_rows_is_bounded() {
+    // Rows that never stop changing (or a settle that timed out) do not hold the flow: it goes
+    // on with the last screen read, as it would have without the wait.
+    let _one = serial();
+    let (mut d, log) = settings("rowsbound", |n| rows(2 + n, true, false, "Moving"));
+    launched_app(&mut d, "com.apple.Preferences");
+    d.screen_to_act_on().unwrap();
+    let settles = ops(&log).iter().filter(|op| *op == "settle").count();
+    assert!((2..=6).contains(&settles), "{:?}", ops(&log));
+    let (mut d, log) = settings("rowstimeout", |_| rows(2, true, true, "Moving"));
+    launched_app(&mut d, "com.apple.Preferences");
+    d.screen_to_act_on().unwrap();
+    assert_eq!(ops(&log).iter().filter(|op| *op == "settle").count(), 1, "{:?}", ops(&log));
+}
+
+#[test]
+fn a_slow_launch_read_of_an_apple_app_is_still_followed_by_the_wait_for_its_rows() {
+    // On macos-26 the launch's read (the launch's wait with it) took 5-11 s: the rows' wait,
+    // timed from before that read, had no time left and made no settle at all (the trace's
+    // "rows: 0 settles"), so a row that came in later still moved the list. Its time starts
+    // once the read is in.
+    let _one = serial();
+    let n = std::sync::atomic::AtomicU64::new(0);
+    let (mut d, log) = device("rowsslow", Duration::ZERO, move |req| match req["op"].as_str() {
+        Some("screen") => {
+            std::thread::sleep(Duration::from_millis(3200));
+            rows(1, false, false, "General")
+        }
+        Some("settle") => rows(2, n.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0, false, "Ready for Apple Intelligence"),
+        _ => ok(req),
+    });
+    launched_app(&mut d, "com.apple.Preferences");
+    let s = d.screen_to_act_on().unwrap();
+    assert_eq!(ops(&log), vec!["info", "launched", "screen", "settle", "settle"]);
+    assert!(s.elements.iter().any(|e| e.text == "Ready for Apple Intelligence"), "{:?}", s.elements);
+}
+
 /// The times of the stand-in's screen reads, each answered with a new tree: `blank` one with
 /// nothing named in it (a React Native app before its first render), else one with a text.
 fn polled(name: &str, blank: bool) -> Vec<Duration> {
@@ -765,4 +908,75 @@ fn a_probe_goes_to_the_agent_as_it_is_and_its_answer_comes_back() {
     assert_eq!(r["parameters"], "{maxDepth = 2147483647;}");
     assert_eq!(ops(&log), vec!["info", "axParameters"]);
     assert!(d.probe(serde_json::json!({"op": "nothing"})).is_err());
+}
+
+#[test]
+fn clearing_an_apps_data_stops_it_by_simctl_unless_it_is_known_to_have_no_process() {
+    // clearState stops the app first; an app known to have no process (a Mac's process table
+    // says, once the app's bundle is known) is not stopped by simctl. Here nothing is known:
+    // the stand-in simctl names no bundle, and only a Mac has the table.
+    let _one = serial();
+    let (mut d, _) = device("clear-stop", Duration::ZERO, ok);
+    let udid = d.id();
+    let app = "dev.virtuoso.host.clear";
+    let data = tempfile::tempdir().unwrap();
+    virtuoso::ios::remember_container(&udid, app, data.path());
+    // No bundle remembered: looked up beside the stop (it finds none here).
+    let n = simctl_runs();
+    d.clear_state(app).unwrap();
+    assert_eq!(simctl_runs(), n + 2, "the stop, and the bundle's lookup");
+    assert_eq!(virtuoso::ios::remembered_bundle(&udid, app), None);
+    // A bundle remembered, outside the simulator's own folder: stopped, with no lookup.
+    let bundle = tempfile::tempdir().unwrap();
+    virtuoso::ios::remember_bundle(&udid, app, bundle.path());
+    let n = simctl_runs();
+    d.clear_state(app).unwrap();
+    assert_eq!(simctl_runs(), n + 1, "the stop alone");
+    for note in ["container", "bundle"] {
+        let _ = std::fs::remove_file(std::env::temp_dir().join(format!("virtuoso-ios-{note}-{udid}-{app}")));
+    }
+}
+
+#[test]
+fn clearing_an_app_whose_data_folder_is_not_known_looks_it_up_beside_the_stop_and_a_blank_answer_clears_nothing() {
+    // No data folder remembered: simctl is asked for it while the app stops. The stand-in
+    // simctl answers nothing, which names no folder: the clear fails rather than clear the
+    // folders of that name wherever it runs.
+    let _one = serial();
+    let (mut d, _) = device("clear-lookup", Duration::ZERO, ok);
+    let udid = d.id();
+    let app = "dev.virtuoso.host.clear-lookup";
+    let n = simctl_runs();
+    let err = d.clear_state(app).unwrap_err();
+    assert!(err.to_string().contains("no data folder"), "{err}");
+    assert_eq!(simctl_runs(), n + 3, "the data folder's lookup, the stop, and the bundle's lookup");
+    for note in ["container", "bundle"] {
+        let _ = std::fs::remove_file(std::env::temp_dir().join(format!("virtuoso-ios-{note}-{udid}-{app}")));
+    }
+}
+
+#[test]
+fn clearing_an_apple_system_app_with_no_data_folder_stops_it_and_clears_nothing() {
+    // Apple's own apps (Settings) have no data container: simctl names none for them, on a
+    // real simulator as here. clearState still stops the app, and clears no folder: it neither
+    // fails (iOS 26's Settings flows clear its state) nor clears the working folder's.
+    let _one = serial();
+    let (mut d, _) = device("clear-system", Duration::ZERO, ok);
+    let udid = d.id();
+    let app = "com.apple.Preferences";
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(work.path().join("Documents")).unwrap();
+    std::fs::write(work.path().join("Documents").join("keep"), "kept").unwrap();
+    let was = std::env::current_dir().unwrap();
+    std::env::set_current_dir(work.path()).unwrap();
+    let n = simctl_runs();
+    let r = d.clear_state(app);
+    std::env::set_current_dir(was).unwrap();
+    r.unwrap();
+    assert_eq!(simctl_runs(), n + 3, "the data folder's lookup, the stop, and the bundle's lookup");
+    assert!(work.path().join("Documents").join("keep").exists(), "the working folder's Documents was cleared");
+    assert_eq!(virtuoso::ios::remembered_container(&udid, app), None, "no folder is remembered");
+    for note in ["container", "bundle"] {
+        let _ = std::fs::remove_file(std::env::temp_dir().join(format!("virtuoso-ios-{note}-{udid}-{app}")));
+    }
 }
