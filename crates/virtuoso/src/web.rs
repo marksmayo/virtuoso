@@ -1322,10 +1322,11 @@ pub fn local_port(url: &str) -> Option<u16> {
 /// itself is left running.
 const CHROME_STOP: &str = "rm -f /data/local/tmp/chrome-command-line; am clear-debug-app";
 
-/// Everything a session with Chrome on a device set up there undone, through `adb` (adb's
-/// arguments: its output): the browser's flags and debug-app setting, the reverses, the forward.
-fn release_device(adb: &dyn Fn(&[&str]) -> Result<String>, forward: u16, reversed: &[u16]) {
-    let _ = adb(&["shell", CHROME_STOP]);
+/// Everything a session with a browser on a device set up there undone, through `adb` (adb's
+/// arguments: its output): the browser's flags and debug-app setting (`stop`, a shell command:
+/// CHROME_STOP or `firefox_android_stop`'s), the reverses, the forward.
+fn release_device(adb: &dyn Fn(&[&str]) -> Result<String>, stop: &str, forward: u16, reversed: &[u16]) {
+    let _ = adb(&["shell", stop]);
     for p in reversed {
         let _ = adb(&["reverse", "--remove", &format!("tcp:{p}")]);
     }
@@ -1336,6 +1337,8 @@ fn release_device(adb: &dyn Fn(&[&str]) -> Result<String>, forward: u16, reverse
 /// reverses that let the device reach pages this machine serves. Undone when it goes.
 struct AndroidLink {
     adb: crate::android::Adb,
+    /// What the browser's start left on the device undone (a shell command; see `release_device`).
+    stop: String,
     forward: u16,
     reversed: Vec<u16>,
 }
@@ -1352,7 +1355,7 @@ impl AndroidLink {
 
 impl Drop for AndroidLink {
     fn drop(&mut self) {
-        release_device(&|args| self.adb.run(args), self.forward, &self.reversed);
+        release_device(&|args| self.adb.run(args), &self.stop, self.forward, &self.reversed);
     }
 }
 
@@ -1418,12 +1421,86 @@ fn android_chrome(serial: Option<&str>) -> Result<WebDevice> {
     let adb = crate::android::Adb::new(&serial);
     let port = start_chrome(&pkg, &|args| adb.run(args))?;
     // From here a failure drops the link, which removes the forward.
-    let link = AndroidLink { adb, forward: port, reversed: Vec::new() };
+    let link = AndroidLink { adb, stop: CHROME_STOP.to_string(), forward: port, reversed: Vec::new() };
     let mut d = when_listening(LOAD_TIMEOUT, &serial, &|| WebDevice::attach(&format!("ws://127.0.0.1:{port}/devtools/browser")))?;
     d.android = Some(link);
     d.batched_drags = false;
     // Chrome there can drop input for seconds after a load (see `confirm_input`).
     d.confirm_input = true;
+    Ok(d)
+}
+
+/// Whether the Android browser `pkg` is a Firefox (Firefox for Android, Fenix, its channels: a
+/// GeckoView app, driven over WebDriver BiDi) rather than a Chrome.
+fn firefox_on_android(pkg: &str) -> bool {
+    pkg.starts_with("org.mozilla.")
+}
+
+/// Where GeckoView reads the app `pkg`'s configuration from (args, prefs) when it is the debug app.
+fn geckoview_config(pkg: &str) -> String {
+    format!("/data/local/tmp/{pkg}-geckoview-config.yaml")
+}
+
+/// Firefox `pkg`'s start on a device, in one shell: its GeckoView config (the remote agent on
+/// `port`, bug 1751369's port written explicitly; only this machine may connect), it the debug app
+/// (so a release build reads the file), stopped, and started on a blank page in a tab through its
+/// intent receiver (from its home screen, with no tab, a session never answers), with the
+/// performance-test extra Mozilla's own perf tests use, which skips the first-run screen (it
+/// covered the tab: a 0x0 viewport). Any step failing stops the rest.
+fn firefox_android_start(pkg: &str, port: u16) -> String {
+    format!(
+        "printf 'args:\\n  - --remote-debugging-port={port}\\n  - --remote-allow-hosts=127.0.0.1\\n' > {config} \
+         && am set-debug-app --persistent {pkg} \
+         && am force-stop {pkg} \
+         && am start -n {pkg}/org.mozilla.fenix.IntentReceiverActivity -a android.intent.action.VIEW -d about:blank --ez performancetest true",
+        config = geckoview_config(pkg)
+    )
+}
+
+/// What Firefox `pkg`'s start on a device left there undone: its config file gone and no debug
+/// app. Each step runs whether or not the one before did.
+fn firefox_android_stop(pkg: &str) -> String {
+    format!("rm -f {}; am clear-debug-app", geckoview_config(pkg))
+}
+
+/// Firefox `pkg` started fresh on the device `adb` runs its commands on, its remote agent on the
+/// device's `port` forwarded to the same port here: the agent refuses a Host header naming any
+/// other port (400), and virtuoso's client sends the URL's own and no Origin (also refused).
+fn start_firefox_android(pkg: &str, port: u16, adb: &dyn Fn(&[&str]) -> Result<String>) -> Result<()> {
+    adb(&["shell", &firefox_android_start(pkg, port)])?;
+    adb(&["forward", &format!("tcp:{port}"), &format!("tcp:{port}")])?;
+    Ok(())
+}
+
+/// A port free on this machine now: the device's remote agent gets the same number (one fixed
+/// port, bug 1754016, could be in use here).
+fn free_port() -> Result<u16> {
+    Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+}
+
+/// The WebDriver BiDi endpoint of Firefox on a device whose agent listens on `port`, forwarded to
+/// the same port here.
+fn firefox_android_url(port: u16) -> String {
+    format!("ws://127.0.0.1:{port}/session")
+}
+
+/// Firefox for Android (`pkg`) on the device `serial` (else the first adb lists): started fresh on
+/// a blank page (start_firefox_android), and a WebDriver BiDi session opened on it once its remote
+/// agent listens.
+fn android_firefox(pkg: &str, serial: Option<&str>) -> Result<WebDevice> {
+    let serial = match serial {
+        Some(s) => s.to_string(),
+        None => crate::android::devices()?.into_iter().next().ok_or_else(|| anyhow!("no Android device: adb lists none"))?,
+    };
+    let adb = crate::android::Adb::new(&serial);
+    let port = free_port()?;
+    start_firefox_android(pkg, port, &|args| adb.run(args))?;
+    // From here a failure drops the link, which removes the forward and the config.
+    let link = AndroidLink { adb, stop: firefox_android_stop(pkg), forward: port, reversed: Vec::new() };
+    let browser = when_listening(LOAD_TIMEOUT, &serial, &|| crate::chrome::Browser::firefox_remote(&firefox_android_url(port)))?;
+    let mut d = WebDevice::on(browser, false)?;
+    d.android = Some(link);
+    d.batched_drags = false;
     Ok(d)
 }
 
@@ -1473,7 +1550,14 @@ pub fn connect_as(device: &str, headless: bool, phone: Option<Phone>) -> Result<
         Target::Path(p) => return WebDevice::launch_as(Path::new(&p), headless, phone),
         Target::Firefox => return WebDevice::launch_firefox_as(&crate::firefox::find_firefox()?, headless, phone),
         Target::Attach(url) => WebDevice::attach(&url)?,
-        Target::Android(serial) => android_chrome(serial.as_deref())?,
+        Target::Android(serial) => {
+            let pkg = android_browser(std::env::var("VIRTUOSO_ANDROID_BROWSER").ok().as_deref())?;
+            if firefox_on_android(&pkg) {
+                android_firefox(&pkg, serial.as_deref())?
+            } else {
+                android_chrome(serial.as_deref())?
+            }
+        }
     };
     if let Some(p) = phone {
         d.emulate(p)?;
@@ -2654,7 +2738,7 @@ mod tests {
         // Chrome's flags file and its being the debug app stay on the device otherwise: every
         // later start of Chrome there, by a person or another tool, would read virtuoso's flags.
         let adb = FakeAdb::default();
-        release_device(&|args| adb.run(args), 40123, &[4280, 4281]);
+        release_device(&|args| adb.run(args), CHROME_STOP, 40123, &[4280, 4281]);
         let calls = adb.calls.into_inner();
         let undo = calls.iter().find(|c| c.starts_with("shell ")).unwrap_or_else(|| panic!("no shell: {calls:?}"));
         assert!(undo.contains("rm -f /data/local/tmp/chrome-command-line"), "{undo}");
@@ -2713,6 +2797,62 @@ mod tests {
         // A package name and nothing else: it goes into a device shell command.
         let e = android_browser(Some("x; reboot")).unwrap_err().to_string();
         assert!(e.contains("VIRTUOSO_ANDROID_BROWSER"), "{e}");
+    }
+
+    #[test]
+    fn a_mozilla_package_on_android_is_firefox_driven_over_bidi() {
+        assert!(firefox_on_android("org.mozilla.firefox"));
+        assert!(firefox_on_android("org.mozilla.fenix"));
+        assert!(firefox_on_android("org.mozilla.firefox_beta"));
+        assert!(!firefox_on_android("com.android.chrome"));
+        assert!(!firefox_on_android("org.chromium.chrome"));
+    }
+
+    #[test]
+    fn firefox_on_a_device_starts_in_one_shell_reading_its_config_as_the_debug_app_on_a_tab() {
+        // GeckoView reads /data/local/tmp/<package>-geckoview-config.yaml when the app is the debug
+        // app (a release build too); its remote agent listens on the port the args name (bug
+        // 1751369: written explicitly). Started on a page through the intent receiver: from its
+        // home screen (no tab) a session never answered; the performance-test extra skips the
+        // first-run screen that covers the tab (run 46230082531: a 0x0 viewport under it).
+        let adb = FakeAdb::default();
+        start_firefox_android("org.mozilla.firefox", 9555, &|args| adb.run(args)).unwrap();
+        let calls = adb.calls.into_inner();
+        let first = &calls[0];
+        let at = |s: &str| first.find(s).unwrap_or_else(|| panic!("{s} not in the first shell: {calls:?}"));
+        assert!(first.contains("> /data/local/tmp/org.mozilla.firefox-geckoview-config.yaml"), "{first}");
+        assert!(first.contains("--remote-debugging-port=9555"), "{first}");
+        assert!(at("geckoview-config.yaml") < at("set-debug-app --persistent org.mozilla.firefox"), "{first}");
+        assert!(at("set-debug-app") < at("am force-stop org.mozilla.firefox") && at("force-stop") < at("am start"), "{first}");
+        assert!(
+            first.contains("am start -n org.mozilla.firefox/org.mozilla.fenix.IntentReceiverActivity -a android.intent.action.VIEW -d about:blank --ez performancetest true"),
+            "{first}"
+        );
+        // The same port on both sides: the remote agent refuses a Host naming another (400).
+        assert_eq!(calls[1], "forward tcp:9555 tcp:9555");
+        assert_eq!(calls.len(), 2, "{calls:?}");
+    }
+
+    #[test]
+    fn firefox_on_a_device_is_reached_on_a_port_free_here_its_session_url_on_the_same_port() {
+        // One fixed port (bug 1754016) could be in use on this machine: a free one, the device's
+        // agent told the same number.
+        let port = free_port().unwrap();
+        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(), "{port} free");
+        assert_eq!(firefox_android_url(9555), "ws://127.0.0.1:9555/session");
+    }
+
+    #[test]
+    fn firefox_on_a_device_leaves_no_config_or_debug_app_when_it_goes() {
+        let adb = FakeAdb::default();
+        release_device(&|args| adb.run(args), &firefox_android_stop("org.mozilla.firefox"), 9555, &[4280]);
+        let calls = adb.calls.into_inner();
+        let undo = calls.iter().find(|c| c.starts_with("shell ")).unwrap_or_else(|| panic!("no shell: {calls:?}"));
+        assert!(undo.contains("rm -f /data/local/tmp/org.mozilla.firefox-geckoview-config.yaml"), "{undo}");
+        assert!(undo.contains("am clear-debug-app") && !undo.contains("&&"), "{undo}");
+        for c in ["reverse --remove tcp:4280", "forward --remove tcp:9555"] {
+            assert!(calls.iter().any(|x| x == c), "{c}: {calls:?}");
+        }
     }
 
     #[test]

@@ -415,6 +415,8 @@ pub struct Browser {
     pub ws_url: String,
     /// A Firefox's process and profile (the protocol is BiDi under `cdp`): stopped with it.
     _firefox: Option<crate::firefox::FirefoxProcess>,
+    /// A Firefox, driven over WebDriver BiDi under `cdp` (launched here, or on an Android device).
+    bidi: bool,
 }
 
 impl Browser {
@@ -472,6 +474,7 @@ impl Browser {
             cdp,
             ws_url,
             _firefox: None,
+            bidi: false,
         })
     }
 
@@ -485,11 +488,7 @@ impl Browser {
     pub fn firefox_as(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> Result<Browser> {
         let (process, url) = crate::firefox::start(path, headless, phone)?;
         let ws_url = format!("{url}/session");
-        let link: Link = Box::new(crate::bidi::Bidi::new(WebSocket::connect(&ws_url)?));
-        let mut cdp = Cdp::new(link);
-        // Dialogs left open for the flow to answer (a session dismisses them by default).
-        cdp.call(None, "session.new", json!({"capabilities": {"alwaysMatch": {"unhandledPromptBehavior": {"default": "ignore"}}}}))?;
-        cdp.call(None, "session.subscribe", json!({"events": crate::bidi::EVENTS}))?;
+        let cdp = bidi_session(&ws_url)?;
         Ok(Browser {
             #[cfg(windows)]
             tree: None,
@@ -501,6 +500,25 @@ impl Browser {
             cdp,
             ws_url,
             _firefox: Some(process),
+            bidi: true,
+        })
+    }
+
+    /// A Firefox already running elsewhere (Firefox for Android, its remote agent forwarded here),
+    /// driven over WebDriver BiDi: a session opened at `ws_url`, as for one launched here.
+    pub fn firefox_remote(ws_url: &str) -> Result<Browser> {
+        let cdp = bidi_session(ws_url)?;
+        Ok(Browser {
+            #[cfg(windows)]
+            tree: None,
+            child: None,
+            profile: None,
+            launch: None,
+            binary: None,
+            cdp,
+            ws_url: ws_url.to_string(),
+            _firefox: None,
+            bidi: true,
         })
     }
 
@@ -530,7 +548,7 @@ impl Browser {
 
     /// Whether this is a Firefox (driven over WebDriver BiDi under `cdp`).
     pub fn is_firefox(&self) -> bool {
-        self._firefox.is_some()
+        self.bidi
     }
 
     /// The throwaway profile of a browser virtuoso launched (none for one attached to).
@@ -551,8 +569,19 @@ impl Browser {
             cdp,
             ws_url: ws_url.to_string(),
             _firefox: None,
+            bidi: false,
         })
     }
+}
+
+/// A WebDriver BiDi session at `ws_url`, under CDP's calls, with the events a web device follows
+/// subscribed to. Dialogs are left open for the flow to answer (a session dismisses them by default).
+fn bidi_session(ws_url: &str) -> Result<Cdp<Link>> {
+    let link: Link = Box::new(crate::bidi::Bidi::new(WebSocket::connect(ws_url)?));
+    let mut cdp = Cdp::new(link);
+    cdp.call(None, "session.new", json!({"capabilities": {"alwaysMatch": {"unhandledPromptBehavior": {"default": "ignore"}}}}))?;
+    cdp.call(None, "session.subscribe", json!({"events": crate::bidi::EVENTS}))?;
+    Ok(cdp)
 }
 
 /// Chrome writes its port and the browser's WebSocket path to the profile once it listens:

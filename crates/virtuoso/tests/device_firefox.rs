@@ -129,3 +129,16 @@ fn a_launched_firefox_is_headless_answers_and_opens_a_page() {
     let r = f.bidi.call(None, "script.evaluate", json!({"expression": "document.title", "target": {"context": context}, "awaitPromise": false})).unwrap();
     assert_eq!(r["result"]["value"], json!("hello"), "{r}");
 }
+
+#[test]
+fn a_firefox_running_elsewhere_is_driven_over_bidi_from_its_url() {
+    // Firefox for Android's way in: a Firefox virtuoso did not start here, its agent's URL known
+    // (forwarded from the device). The same session as a launched one's, read as a Firefox.
+    let Some(path) = firefox() else { return };
+    let (_process, url) = virtuoso::firefox::start(&path, true, None).unwrap();
+    let mut b = virtuoso::chrome::Browser::firefox_remote(&format!("{url}/session")).unwrap();
+    assert!(b.is_firefox());
+    assert!(b.binary().is_none() && b.profile().is_none(), "nothing of it to stop or remove here");
+    let tree = b.cdp.call(None, "Target.getTargets", json!({})).unwrap();
+    assert!(tree["targetInfos"].as_array().is_some_and(|t| !t.is_empty()), "{tree}");
+}
