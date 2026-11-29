@@ -311,7 +311,6 @@ impl AndroidAgent {
                     let _ = std::fs::remove_file(&tmp);
                     pushed?;
                 }
-                steps.mark("agent jar pushed");
                 // The first script stopped any agent already: not again.
                 match launch(adb, &agent_start_script(&remote, &animations, &token, false))? {
                     Launched::Running(child, display) => (child, display),
@@ -325,7 +324,6 @@ impl AndroidAgent {
         if let Some(mut side) = side {
             // Its output to its end: the shell has exited, the settings are written.
             std::io::Read::read_to_end(&mut side, &mut Vec::new()).context("turning animations off")?;
-            steps.mark("animations off");
         }
         // A port someone else holds: let adb pick one.
         let local_port: u16 = match forward.join().map_err(|_| anyhow!("adb forward panicked"))? {
@@ -335,7 +333,6 @@ impl AndroidAgent {
                 fwd.trim().parse().map_err(|_| anyhow!("unexpected adb forward output '{}'", fwd.trim()))?
             }
         };
-        steps.mark("port forwarded");
         let addr: SocketAddr = ([127, 0, 0, 1], local_port).into();
         let mut client = AgentClient::connect(addr, &token)?;
         steps.mark("agent socket connected");
@@ -345,7 +342,6 @@ impl AndroidAgent {
             // An agent that could not read the display at start-up.
             let info = agent.client.call(serde_json::json!({ "op": "info" })).context("the agent does not answer")?;
             agent.display = display_from(&info);
-            steps.mark("display read");
         }
         Ok(agent)
     }

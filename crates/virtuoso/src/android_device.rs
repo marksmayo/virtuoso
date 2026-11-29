@@ -998,9 +998,7 @@ impl Device for AndroidDevice {
             self.call(json!({"op": "exec", "argv": ["sh", "-c", script], "mark": true, "then": {"op": "windows"}}))?
         };
         let out = r["out"].as_str().unwrap_or("");
-        for said in am_start_times(out) {
-            self.steps.mark(&format!("am start said {said}"));
-        }
+        self.steps.mark(&format!("am start said: {}", am_start_times(out).join(", ")));
         if let Some(a) = out.lines().find_map(|l| l.strip_prefix("launcher ")) {
             self.launchers.insert(app.to_string(), a.trim().to_string());
         }
