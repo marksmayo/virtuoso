@@ -50,6 +50,15 @@ fn a_screen_read_comes_from_the_agent_and_its_buffer_is_kept_for_the_next() {
 }
 
 #[test]
+fn an_android_apps_scroll_ends_with_its_drag_and_is_not_waited_for_still() {
+    // The agent's drag lands its list before it answers: nothing moves on after, and the
+    // agent is not asked.
+    let (mut d, seen) = device(|_| screen(3));
+    assert!(!d.scroll_still().unwrap());
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[test]
 fn a_checked_tap_brings_its_settles_outcome_with_the_screen() {
     let (mut d, seen) = device(|req| {
         let mut r = screen(3);
