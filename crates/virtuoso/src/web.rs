@@ -1374,9 +1374,13 @@ fn android_browser(var: Option<&str>) -> Result<String> {
 /// trip to the device): its flags file, it the debug app (so it reads them: Chrome and Chromium
 /// both read /data/local/tmp/chrome-command-line then), stopped, and started on a blank page.
 /// Any step failing stops the rest, as the shell fails.
+///
+/// Input before a new page's first commit taken, and PaintHolding (which holds that commit
+/// back) off, as Playwright starts Chrome there: without them Chrome on the emulator dropped a
+/// flow's first input for 2-4 s after each load (see `confirm_input`).
 fn chrome_start(pkg: &str) -> String {
     format!(
-        "echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line \
+        "echo '_ --disable-fre --no-default-browser-check --no-first-run --allow-pre-commit-input --disable-features=PaintHolding' > /data/local/tmp/chrome-command-line \
          && am set-debug-app --persistent {pkg} \
          && am force-stop {pkg} \
          && am start -n {pkg}/com.google.android.apps.chrome.Main -d about:blank"
@@ -2875,12 +2879,26 @@ mod tests {
         let calls = adb.calls.into_inner();
         assert_eq!(
             calls[0],
-            "shell echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line \
+            "shell echo '_ --disable-fre --no-default-browser-check --no-first-run --allow-pre-commit-input --disable-features=PaintHolding' > /data/local/tmp/chrome-command-line \
              && am set-debug-app --persistent org.chromium.chrome \
              && am force-stop org.chromium.chrome \
              && am start -n org.chromium.chrome/com.google.android.apps.chrome.Main -d about:blank"
         );
         assert!(!calls[0].contains("com.android.chrome"), "{calls:?}");
+    }
+
+    #[test]
+    fn chrome_on_a_device_takes_input_before_a_new_pages_first_commit() {
+        // Chrome on the emulator dropped a flow's first input for 2-4 s after a load (the input
+        // check waited it out); Playwright, which starts Chrome there with these two, never had
+        // an input dropped. Blink drops input that comes before a new page's first commit unless
+        // --allow-pre-commit-input, and PaintHolding holds that commit back (on a slow software-
+        // rendered device, for seconds).
+        let start = chrome_start("com.android.chrome");
+        let line = start.split(" > /data/local/tmp/chrome-command-line").next().unwrap();
+        assert!(line.contains(" --allow-pre-commit-input"), "{line}");
+        let off = line.split_whitespace().find_map(|a| a.strip_prefix("--disable-features=")).unwrap_or_default();
+        assert!(off.split(',').any(|f| f.trim_end_matches('\'') == "PaintHolding"), "{line}");
     }
 
     #[test]
