@@ -319,8 +319,10 @@ impl WebDevice {
     }
 
     /// Whether what a scroll's drag found is waited for still first, as on a device (see
-    /// `scroll_still`), for a desktop page.
+    /// `scroll_still`), for a desktop page. (Not inlined into the tests that call it: its lines
+    /// count as theirs.)
     #[doc(hidden)]
+    #[inline(never)]
     pub fn wait_out_scrolls(&mut self, on: bool) {
         self.wait_scrolls = on;
     }
