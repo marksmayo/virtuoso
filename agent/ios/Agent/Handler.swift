@@ -197,34 +197,28 @@ final class Handler {
     private var frontKnown = false
     /// When the last launch's wait ended (`launched`).
     private var launchedAt: Date?
-    /// The longest a launch's wait waits for the app to answer a trimmed snapshot (past it, the
-    /// first read falls back to XCTest's whole one, as before).
-    private static let firstReadCap = 5.0
+    /// The longest a launch's wait waits for the app's accessibility server (past it, the first
+    /// read falls back to XCTest's whole snapshot, as before). P01's traced run (46045568454):
+    /// the whole snapshot took 1.6-5.7 s, a trimmed read 0.3-0.4 s; one app was still not up
+    /// 1.7 s after it came to the front.
+    private static let firstReadCap = 2.0
     /// Apps whose launch's wait reached its cap with no trimmed snapshot.
     private var unanswered: Set<String> = []
 
-    /// The just-launched app (`launched`, by its pid) answers a trimmed snapshot: asked every
-    /// 25 ms until it does, or `until`. In round 3's traced run 84% of the reads right after a
-    /// launch were XCTest's whole snapshot (a median 2.2 s, Settings' 4-6 s) because the trimmed
-    /// request failed on an app still registering, where it takes 30-270 ms once it answers.
-    /// Then, while the accessibility client still has SpringBoard in front (a read then is the
-    /// home screen's), up to 300 ms more for the app: a system prompt over the app at launch
-    /// keeps SpringBoard in front, and is read after that.
-    /// The asks are not counted as failed reads (Snap.take's count turns trimmed reads off).
-    /// False when the app never answered.
+    /// The just-launched app (`launched`, by its pid) answers a trimmed snapshot: asked again
+    /// every 25 ms while the request fails with its accessibility server not up yet
+    /// (kAXErrorServerNotFound), until `until`. Any other failure ends the wait at once, and the
+    /// read falls back as before. The asks are not counted as failed reads (Snap.take's count
+    /// turns trimmed reads off). False when the app never answered.
     private func awaitFirstRead(of launched: Int32, until: Date) -> Bool {
-        var answered = false
-        while !answered && Date() < until {
-            answered = autoreleasepool(invoking: { Snap.answers(pid: launched) })
-            if !answered { Thread.sleep(forTimeInterval: 0.025) }
+        while Date() < until {
+            switch autoreleasepool(invoking: { Snap.answer(pid: launched) }) {
+            case .answered: return true
+            case .failed: return false
+            case .notUpYet: Thread.sleep(forTimeInterval: 0.025)
+            }
         }
-        guard answered else { return false }
-        let home = self.pid(of: springboard)
-        let end = min(until, Date(timeIntervalSinceNow: 0.3))
-        while Date() < end, let active = activePid(), active != launched, active == home {
-            Thread.sleep(forTimeInterval: 0.025)
-        }
-        return true
+        return false
     }
 
     /// Within 2 s of a launch's wait: the app answered it, and a system alert over it at once
@@ -623,7 +617,7 @@ final class Handler {
 
     /// iOS has no call to put the keyboard away: a drag down from just above it (a list or
     /// scroll view that dismisses interactively takes it), then the keyboard's own key, then a
-    /// short swipe up and one left mid-screen (a touch beside the field closes React Native's,
+    /// short swipe left and one up mid-screen (a touch beside the field closes React Native's,
     /// keyboardShouldPersistTaps="never", its default). Still up, it is left (Settings' search
     /// field keeps its keyboard whatever is tried, and a flow goes on fine).
     /// Not optimized: Swift 6.3.3 (Xcode 26.6) crashes in its CopyPropagation pass on this
@@ -637,8 +631,10 @@ final class Handler {
         // app with every attribute), XCTest's where it found none.
         let look = keyboard(in: a)
         var shown = look.keyboard
-        let field = appId + "|" + look.field
         guard let f = (shown ?? (try? kb.snapshot()))?.frame else { return }
+        // A field with no focus to read (Settings' search field in iOS 26's toolbar) by its
+        // keyboard's height instead.
+        let field = appId + "|" + (look.field.isEmpty ? "keyboard \(Int(f.height))" : look.field)
         // Touches through testmanagerd in screen points where they can be (an XCUICoordinate
         // gesture first looks the app up, and plays at XCTest's own pace); XCTest's otherwise.
         let touch = upright && Touch.available
@@ -682,21 +678,43 @@ final class Handler {
             // thread.
             // Where nothing is pressed: the middle when free, else the first free spot above the
             // keyboard (a form's Submit in the middle was pressed, and the form sent).
-            let spot = (try? Snap.take(a, pid: self.pid(of: a), full: false)).map { Handler.freeSpot(in: $0.0, keyboardTop: f.minY) } ?? CGVector(dx: 0.5, dy: 0.5)
-            for to in [CGVector(dx: spot.dx, dy: spot.dy - 0.03), CGVector(dx: spot.dx - 0.03, dy: spot.dy)] {
+            // No snapshot: the middle, as before. A screen with no free spot: no touch (its middle
+            // is pressable; the Middle fixture's button was pressed).
+            let found = (try? Snap.take(a, pid: self.pid(of: a), full: false)).map { Handler.freeSpot(in: $0.0, keyboardTop: f.minY) }
+            guard let spot = found ?? CGVector(dx: 0.5, dy: 0.5) else { return false }
+            // Sideways first: a list that scrolls up and down does not move with it. The touch
+            // going up scrolled one (XCTest's drag ends in a flick), carrying the line a flow
+            // looked for next off the screen (speedrun's Inputs, "Keyboard: hidden").
+            for move in Handler.besideMoves {
+                let to = CGVector(dx: spot.dx + move.dx, dy: spot.dy + move.dy)
                 a.coordinate(withNormalizedOffset: spot)
                     .press(forDuration: 0.05, thenDragTo: a.coordinate(withNormalizedOffset: to))
                 if self.gone(a, kb, shown: &shown) { return true }
             }
             return false
         }
-        // The drag, the touch beside, then the keys the first time: the keys last, as the one
-        // with effects (a React Native field's Return or Done submits its form: a form was sent by
-        // hideKeyboard before the flow's own tap on Submit), the touch only taking focus from the
-        // field. Then the one that put this field's keyboard away last time first, the others
-        // after it if it does not.
-        let ways = [drag, beside, keys]
+        let tap = { () -> Bool in
+            // A plain tap at the touch beside's free spot, through testmanagerd: React Native
+            // takes it as its touch beside (keyboardShouldPersistTaps="never"; Tester Army's
+            // sequential onboarding, 16 of 16 hides, ~0.6 s against the XCTest press's ~0.9 s),
+            // though not testmanagerd's swipes. Only where testmanagerd's touches can be sent
+            // and a free spot is found: the touch beside covers the rest.
+            guard touch, let (s, _) = try? Snap.take(a, pid: self.pid(of: a), full: false),
+                  let spot = Handler.freeSpot(in: s, keyboardTop: f.minY) else { return false }
+            let at = CGPoint(x: s.frame.minX + s.frame.width * spot.dx, y: s.frame.minY + s.frame.height * spot.dy)
+            guard (try? Touch.taps(at: at, count: 1, interval: 0, hold: 0.05, wait: true)) != nil else { return false }
+            return self.gone(a, kb, shown: &shown)
+        }
+        // The plain tap, the drag, the touch beside, then the keys the first time: the keys last,
+        // as the one with effects (a React Native field's Return or Done submits its form: a form
+        // was sent by hideKeyboard before the flow's own tap on Submit), the touches only taking
+        // focus from the field. Then the one that put this field's keyboard away last time first,
+        // the others after it if it does not.
+        // A field whose keyboard nothing closed (Settings' search field on iOS 26: 3.5-5 s a run
+        // of every way failing) is left at once: the same end state, the keyboard up.
+        let ways = [tap, drag, beside, keys]
         let last = hideWays[field]
+        if last == Handler.nothingCloses { return }
         if let last = last, ways[last]() { return }
         for (i, way) in ways.enumerated() where i != last {
             if way() {
@@ -704,14 +722,23 @@ final class Handler {
                 return
             }
         }
+        // Never a field some way closed before.
+        if last == nil { hideWays[field] = Handler.nothingCloses }
     }
 
+    /// In hideWays: no way put this field's keyboard away.
+    private static let nothingCloses = -1
+    /// The touch beside's moves from its spot, as fractions of the app's frame: sideways, then up.
+    static let besideMoves = [CGVector(dx: -0.03, dy: 0), CGVector(dx: 0, dy: -0.03)]
+
     /// A spot (as a fraction of the app's frame) above the keyboard with nothing pressable under
-    /// it, in the screen's content (not its navigation bar or a toolbar, where a touch does not
-    /// reach the content): the middle when it is free, else the first free one of a few above and
-    /// beside it, the right edge's margin last (not the left's: a drag from there goes back); the
-    /// middle when none is.
-    static func freeSpot(in s: XCUIElementSnapshot, keyboardTop: CGFloat) -> CGVector {
+    /// it, nor under where the touch beside moves to from it (besideMoves), in the screen's
+    /// content (not its navigation bar or a toolbar, where a touch does not reach the content):
+    /// the middle when it is free, else the first free one of a few above and beside it, the
+    /// right edge's margin last (not the left's: a drag from there goes back). None when none is:
+    /// the touch is not made. The right edge's margin went sideways onto a full-width button and
+    /// pressed it, and the middle, taken when no spot was free, was that button too.
+    static func freeSpot(in s: XCUIElementSnapshot, keyboardTop: CGFloat) -> CGVector? {
         let screen = s.frame
         guard screen.width > 0, screen.height > 0 else { return CGVector(dx: 0.5, dy: 0.5) }
         var pressable: [CGRect] = []
@@ -727,27 +754,32 @@ final class Handler {
             for c in e.children { collect(c) }
         }
         collect(s)
-        for fy in [0.5, 0.4, 0.3, 0.6, 0.2, 0.7, 0.15] {
-            for fx in [0.5, 0.2, 0.8, 0.97] {
-                let p = CGPoint(x: screen.minX + screen.width * fx, y: screen.minY + screen.height * fy)
+        func point(_ fx: CGFloat, _ fy: CGFloat) -> CGPoint {
+            CGPoint(x: screen.minX + screen.width * fx, y: screen.minY + screen.height * fy)
+        }
+        func free(_ p: CGPoint) -> Bool { !pressable.contains(where: { $0.insetBy(dx: -8, dy: -8).contains(p) }) }
+        for fy in [0.5, 0.4, 0.3, 0.6, 0.2, 0.7, 0.15] as [CGFloat] {
+            for fx in [0.5, 0.2, 0.8, 0.97] as [CGFloat] {
+                let p = point(fx, fy)
                 if p.y >= keyboardTop - 12 { continue }
-                if !pressable.contains(where: { $0.insetBy(dx: -8, dy: -8).contains(p) }) {
+                if free(p), besideMoves.allSatisfy({ free(point(fx + $0.dx, fy + $0.dy)) }) {
                     return CGVector(dx: fx, dy: fy)
                 }
             }
         }
-        return CGVector(dx: 0.5, dy: 0.5)
+        return nil
     }
 
     /// The first keyboard in `a`'s tree in document order (what `keyboards.firstMatch` finds),
     /// from a snapshot of only the attributes a screen uses (`trimmed`), else XCTest's; `read`
     /// false when neither can be had.
     /// `field`: the focused field's identifier, else its label ("" with none).
-    private func keyboard(in a: XCUIApplication) -> (read: Bool, trimmed: Bool, keyboard: XCUIElementSnapshot?, field: String) {
-        guard let (s, trimmed) = try? Snap.take(a, pid: pid(of: a), full: false) else { return (false, false, nil, "") }
+    /// `snapshot`: the app's, the look was made in.
+    private func keyboard(in a: XCUIApplication) -> (read: Bool, trimmed: Bool, keyboard: XCUIElementSnapshot?, field: String, snapshot: XCUIElementSnapshot?) {
+        guard let (s, trimmed) = try? Snap.take(a, pid: pid(of: a), full: false) else { return (false, false, nil, "", nil) }
         let focused = Handler.firstFocused(in: s)
         let field = focused.map { $0.identifier.isEmpty ? $0.label : $0.identifier } ?? ""
-        return (true, trimmed, Handler.firstKeyboard(in: s), field)
+        return (true, trimmed, Handler.firstKeyboard(in: s), field, s)
     }
 
     private static func firstKeyboard(in s: XCUIElementSnapshot) -> XCUIElementSnapshot? {
@@ -802,7 +834,13 @@ final class Handler {
             let look = autoreleasepool(invoking: { keyboard(in: a) })
             if look.read {
                 shown = look.keyboard
-                guard let k = look.keyboard else { return true }
+                guard let k = look.keyboard else {
+                    // The screen with the keyboard gone: what the settle after hideKeyboard starts
+                    // from. From the read before it went, its first snapshot always differed, and
+                    // was held 200 ms more.
+                    if let s = look.snapshot { _ = sign(s, trimmed: look.trimmed, app: a) }
+                    return true
+                }
                 if let was, k.frame != was { moved = true }
             } else {
                 shown = nil
@@ -1318,6 +1356,13 @@ final class Handler {
                 changedAt = now
                 // The next step's text on screen: no need to wait for the rest to hold still.
                 if let until, let (snapshot, _) = lastSnapshot, Handler.shows(until, in: snapshot) {
+                    // Once what animates has ended (XCTest's idle wait, capped): the text can show
+                    // as a screen pops, and a pop that fades (Reduce Motion) takes no touch until
+                    // it is done (speedrun's Profile: Sign out tapped mid-fade was dropped).
+                    let wait = max(min(0.6, Double(timeout) / 1000 - now.timeIntervalSince(start)), 0.1)
+                    let w = Date()
+                    _ = autoreleasepool(invoking: { Quiescence.wait(app, animations: true, timeout: wait) })
+                    idleMs += Date().timeIntervalSince(w) * 1000
                     held = true
                 }
             } else {
@@ -1450,6 +1495,12 @@ final class Handler {
             lastSnapshot = nil
             return nil
         }
+        return sign(s, trimmed: trimmed, app: app)
+    }
+
+    /// The signature of a snapshot of `app` just taken, kept as the last screen seen (and the
+    /// snapshot as the one a settle ends on).
+    private func sign(_ s: XCUIElementSnapshot, trimmed: Bool, app: XCUIApplication) -> Int {
         lastSnapshot = (s, app)
         lastTrimmed = trimmed
         var w = Walk(marking: true)
@@ -1710,13 +1761,32 @@ enum Snap {
     /// This XCTest can ask for a trimmed snapshot at all.
     static var canTrim: Bool { attributes != nil && elementMaker != nil }
 
-    /// The app's process answers a trimmed snapshot now (a launch's wait asks until it does):
-    /// not counted against it when it does not.
-    static func answers(pid: Int32) -> Bool {
-        guard trimmed(pid: pid) != nil else { return false }
-        failures[pid] = nil
-        return true
+    /// What a launch's ask for a trimmed snapshot got.
+    enum Answer { case answered, notUpYet, failed }
+
+    /// Whether the app's process answers a trimmed snapshot now (a launch's wait asks until it
+    /// does). Not counted against it when it does not.
+    static func answer(pid: Int32) -> Answer {
+        lastError = nil
+        if trimmed(pid: pid) != nil {
+            failures[pid] = nil
+            return .answered
+        }
+        return notUpYet(lastError) ? .notUpYet : .failed
     }
+
+    /// The error of a trimmed request made before the app's accessibility server is up:
+    /// "Error getting main window kAXErrorServerNotFound" (automation-support error 8). P01's
+    /// traced run (46045568454) had it on 53 of 58 first reads after a launch, asked a median
+    /// of 22 ms after the app came to the front. Any other failure is not waited out.
+    static func notUpYet(_ e: NSError?) -> Bool {
+        guard let e else { return false }
+        return (e.domain == "com.apple.dt.xctest.automation-support.error" && e.code == 8)
+            || e.localizedDescription.contains("kAXErrorServerNotFound")
+    }
+
+    /// The error of the last trimmed request, if it gave one.
+    private static var lastError: NSError?
 
     private typealias MakeElement = @convention(c) (AnyClass, Selector, Int32) -> NSObject?
     private static let withPidSel = NSSelectorFromString("elementWithProcessIdentifier:")
@@ -1746,7 +1816,10 @@ enum Snap {
         var parameters: NSDictionary = [:]
         if client.responds(to: defaultsSel), let d = client.perform(defaultsSel)?.takeUnretainedValue() as? NSDictionary { parameters = d }
         var error: NSError?
-        guard let result = unsafeBitCast(client.method(for: request), to: Request.self)(client, request, element, attributes, parameters, &error) else { return nil }
+        guard let result = unsafeBitCast(client.method(for: request), to: Request.self)(client, request, element, attributes, parameters, &error) else {
+            lastError = error
+            return nil
+        }
         // A result object around the snapshot (newer Xcodes), or the snapshot itself.
         for (k, key) in resultKeys.enumerated() where result.responds(to: NSSelectorFromString(key)) {
             if let s = result.value(forKey: key) as? XCUIElementSnapshot {
