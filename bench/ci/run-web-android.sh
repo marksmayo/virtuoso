@@ -115,7 +115,7 @@ browser_starts() {
   adb shell am force-stop "$browser" > /dev/null 2>&1
   return 1
 }
-browser_starts || { echo "$browser did not start: no DevTools socket (Firefox: no process) within 90 s (logcat in outputs/browser-start.log)"; mkdir -p outputs; adb logcat -d > outputs/browser-start.log 2>&1; exit 1; }
+browser_starts || { echo "$browser did not start: no DevTools socket (Firefox: no process) within 90 s (logcat in outputs/browser-start.log)"; mkdir -p outputs; timeout 60 adb logcat -d > outputs/browser-start.log 2>&1; exit 1; }
 echo "$browser:$(adb shell dumpsys package "$browser" | grep -m1 versionName | tr -d ' \r')"
 no_keyboard
 echo "input methods left: $(adb shell ime list -s 2>/dev/null | tr -d '\r' | tr '\n' ' ')"
@@ -158,7 +158,8 @@ for flow in "${flows[@]}"; do
 done
 kill "$watch" 2>/dev/null
 # The device's ANRs and crashes (an app or System UI not responding puts a dialog over the page).
-adb logcat -d -b events 2>/dev/null | grep -E "am_anr|am_crash|am_proc_died" > outputs/anr.log || true
+# (No longer than a minute: with the device gone, adb logcat waits for one for ever.)
+timeout 60 adb logcat -d -b events 2>/dev/null | grep -E "am_anr|am_crash|am_proc_died" > outputs/anr.log || true
 # virtuoso's own record of each run (screenshots and screen text at a failure).
 cp -r "$HOME/.virtuoso/tests" outputs/virtuoso-debug 2>/dev/null || true
 
