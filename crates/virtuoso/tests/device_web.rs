@@ -1681,6 +1681,92 @@ fn a_scrolls_drag_is_not_an_action_whose_timers_hold_its_settle() {
     assert_eq!(out(&mut d), "Nothing yet", "back before the load");
 }
 
+/// A tall page that goes on moving after a scroll reaches it, as Chrome on a phone kept a page
+/// flinging after a drag: its first scroll moves it on 10 px a frame until 400 ms after the drag's
+/// screen was read (the page's first `state()` since: the landing reads it with the screen), then
+/// marks itself done (`coasted`). Tied to the read, not to a clock or a frame count: the CI Mac
+/// ran 30 frames before the read, and Firefox on a busy Windows runner read after an 800 ms coast
+/// had ended, each time with the page already still. (virtuoso's desktop Chrome has no smooth
+/// scrolling of its own.)
+const COASTING: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:60000px">Tall</div>
+<script>addEventListener('scroll', () => { const begun = performance.now(); let read = null; const state = __virtuoso.state; __virtuoso.state = function () { read ??= performance.now(); return state.apply(this, arguments) }; const going = () => read === null ? performance.now() < begun + 5000 : performance.now() < read + 400; (function f() { scrollBy(0, 10); if (going()) requestAnimationFrame(f); else window.coasted = true })() }, {once: true})</script></body></html>"#;
+const TALL: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:6000px">Tall</div></body></html>"#;
+
+#[test]
+fn after_a_scrolls_drag_that_left_the_page_moving_the_wait_ends_once_it_is_still_and_says_it_moved() {
+    // Chrome on a phone kept a page moving after a drag, and a tap 115 ms on only stopped it
+    // (web-android-bench 46172311110, control_inventory). Here switched on for a desktop page
+    // that moves on by itself.
+    use virtuoso::device::Lift;
+    // Not on the CI Mac: under load its page frames come too fast or too slow for any page that
+    // coasts by the clock or by the frame (30 frames before the screen was read; pauses past
+    // 150 ms), as the settle test after a tap skips its timing there.
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let Some(mut d) = device() else { return };
+    d.wait_out_scrolls(true);
+    let url = serve(COASTING);
+    launch(&mut d, &url, false);
+    d.swipe((200, 400), (200, 200), 50, Lift::Cancel).unwrap();
+    assert!(d.scroll_still().unwrap(), "the page moved on after the screen was read");
+    assert_eq!(d.evaluate("window.coasted === true").unwrap(), serde_json::json!(true), "back before the page had come to rest");
+    let at = d.evaluate("scrollY").unwrap().as_f64().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(d.evaluate("scrollY").unwrap().as_f64().unwrap(), at, "still moving when it said it was still");
+}
+
+/// As COASTING, but its frames drop as a busy emulator's do: it moves for five frames, then
+/// none for three (about 50 ms), over and over until 400 ms after the read.
+const COASTING_IN_FITS: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:60000px">Tall</div>
+<script>addEventListener('scroll', () => { const begun = performance.now(); let read = null; const state = __virtuoso.state; __virtuoso.state = function () { read ??= performance.now(); return state.apply(this, arguments) }; const going = () => read === null ? performance.now() < begun + 5000 : performance.now() < read + 400; let n = 0; (function f() { if (n++ % 8 < 5) scrollBy(0, 10); if (going()) requestAnimationFrame(f); else window.coasted = true })() }, {once: true})</script></body></html>"#;
+
+#[test]
+fn a_page_whose_coast_drops_a_few_frames_is_waited_for_until_it_has_stopped() {
+    // Headless-shell on a Linux runner came back mid-coast (8dd83a4): a few frames without a
+    // scroll are a dropped frame's pause, not the page at rest.
+    use virtuoso::device::Lift;
+    // Not on the CI Mac (see the test above): its frames under load outlast any pause.
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let Some(mut d) = device() else { return };
+    d.wait_out_scrolls(true);
+    let url = serve(COASTING_IN_FITS);
+    launch(&mut d, &url, false);
+    d.swipe((200, 400), (200, 200), 50, Lift::Cancel).unwrap();
+    assert!(d.scroll_still().unwrap(), "the page moved on after the screen was read");
+    assert_eq!(d.evaluate("window.coasted === true").unwrap(), serde_json::json!(true), "back while the page was still coasting");
+}
+
+#[test]
+fn after_a_scrolls_drag_that_landed_the_wait_says_it_did_not_move() {
+    use virtuoso::device::Lift;
+    let Some(mut d) = device() else { return };
+    d.wait_out_scrolls(true);
+    let url = serve(TALL);
+    launch(&mut d, &url, false);
+    d.swipe((200, 400), (200, 200), 50, Lift::Cancel).unwrap();
+    assert!(!d.scroll_still().unwrap());
+    // Asked once per drag: nothing is waited for again.
+    let before = d.round_trips();
+    assert!(!d.scroll_still().unwrap());
+    assert_eq!(d.round_trips(), before);
+}
+
+#[test]
+fn a_desktop_pages_scroll_lands_with_its_drag_and_is_not_waited_for() {
+    // A desktop Chrome scrolls by script, at once: no round trip for a page that cannot coast.
+    use virtuoso::device::Lift;
+    let Some(mut d) = device() else { return };
+    let url = serve(TALL);
+    launch(&mut d, &url, false);
+    d.swipe((200, 400), (200, 200), 50, Lift::Cancel).unwrap();
+    let before = d.round_trips();
+    assert!(!d.scroll_still().unwrap());
+    assert_eq!(d.round_trips(), before);
+}
+
 #[test]
 fn a_ticker_the_page_started_as_it_loaded_does_not_hold_a_taps_settle() {
     // A flow marks nothing itself: the tap is the action. The page's own 1 s ticker, set before
@@ -3141,3 +3227,4 @@ fn zz_probe_handled() {
         eprintln!("PROBE {e}: {:?}", t.elapsed());
     }
 }
+

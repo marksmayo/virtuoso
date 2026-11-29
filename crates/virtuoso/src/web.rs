@@ -90,6 +90,13 @@ pub struct WebDevice {
     /// `confirm_input_delivery`), and whether that is still to be done for the page open.
     confirm_input: bool,
     unconfirmed: bool,
+    /// Whether a scroll's drag can leave the page moving (Chrome on a phone kept one flinging
+    /// after the drag), so what it found is waited for still first (see `scroll_still`): on a
+    /// device, or switched on (`wait_out_scrolls`).
+    wait_scrolls: bool,
+    /// The page's count of scrolls as the screen was read after a scroll's drag, while that
+    /// drag's page is still to be seen still.
+    scroll_base: Option<f64>,
 }
 
 /// What a scroll's drag brought back with it: as of round trip `at`.
@@ -324,13 +331,22 @@ impl WebDevice {
         // A context per flow is Chrome's (see `flow_contexts`): Firefox's first page stall was
         // never measured, nor its contexts driven.
         let contexts = launched && !browser.is_firefox() && flow_contexts(std::env::consts::OS);
-        Ok(WebDevice { browser, page: None, last_navigation: None, under: Vec::new(), dialog: None, last: None, known, worlds: Default::default(), viewport: None, phone: None, android: None, view: (0.0, 0.0, false), ahead: None, recording: None, typed: false, next_types: false, spare, launched, contexts, context: None, granted: Vec::new(), been_nowhere: launched, batched_drags: true, next_reads: false, settled_read: None, read_at: None, watch: None, launch_split: None, launch_untold: false, confirm_input: false, unconfirmed: false, opening: None, firefox: None })
+        Ok(WebDevice { browser, page: None, last_navigation: None, under: Vec::new(), dialog: None, last: None, known, worlds: Default::default(), viewport: None, phone: None, android: None, view: (0.0, 0.0, false), ahead: None, recording: None, typed: false, next_types: false, spare, launched, contexts, context: None, granted: Vec::new(), been_nowhere: launched, batched_drags: true, next_reads: false, settled_read: None, read_at: None, watch: None, launch_split: None, launch_untold: false, confirm_input: false, unconfirmed: false, opening: None, firefox: None, wait_scrolls: false, scroll_base: None })
     }
 
     /// Whether a drag target's swipe goes in batched sends (the default off an Android device).
     #[doc(hidden)]
     pub fn set_batched_drags(&mut self, on: bool) {
         self.batched_drags = on;
+    }
+
+    /// Whether what a scroll's drag found is waited for still first, as on a device (see
+    /// `scroll_still`), for a desktop page. (Not inlined into the tests that call it: its lines
+    /// count as theirs.)
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn wait_out_scrolls(&mut self, on: bool) {
+        self.wait_scrolls = on;
     }
 
     /// The Chrome already running at `ws_url`.
@@ -554,15 +570,19 @@ impl WebDevice {
         // After the frames, two tasks: a page renders what a scroll brought in in a task of its
         // own after the scroll's frame (React's scheduler posts one), and a read in that frame
         // still had the rows of before.
-        let looks = format!("r({{state: window.__virtuoso ? window.__virtuoso.state() : null, screen: {}}})", *SCREEN_AS_JSON);
+        let looks = format!("r({{state: window.__virtuoso ? window.__virtuoso.state() : null, scrolls: window.__virtuoso ? window.__virtuoso.scrolls : null, screen: {}}})", *SCREEN_AS_JSON);
         let hops = format!("{{ const after = window.__virtuoso && __virtuoso.after || (f => setTimeout(f, 0)); after(() => after(() => {looks})); }}");
         let wait = (0..n).fold(hops, |inner, _| format!("requestAnimationFrame(() => {inner})"));
         let mut v = self.evaluate(&format!("new Promise(r => {wait})"))?;
         let at = self.round_trips();
         let mut take = |k: &str| v.as_object_mut().and_then(|o| o.remove(k));
         let state = take("state").unwrap_or(Value::Null);
+        let scrolls = take("scrolls").and_then(|v| v.as_f64());
         let screen = take("screen").map(screen_read).filter(Value::is_object);
         self.ahead = Some(Ahead { at, state: Some(state), screen, settled: false });
+        if self.wait_scrolls || self.android.is_some() {
+            self.scroll_base = scrolls;
+        }
         Ok(())
     }
 
@@ -1017,6 +1037,14 @@ const SAME_LOOK: Duration = Duration::from_millis(30);
 pub fn web_quiet(on_device: bool) -> Duration {
     Duration::from_millis(if on_device { 100 } else { 10 })
 }
+
+/// The longest a page a scroll's drag left moving is waited for still: a fling Chrome keeps
+/// going is over well within it.
+const SCROLL_STILL_CAP: Duration = Duration::from_millis(1500);
+
+/// How long without a scroll a page a drag left moving is taken to be still: longer than a busy
+/// emulator's dropped frames (a few at 16 ms), short beside the tap it holds back.
+const SCROLL_STILL_FOR: Duration = Duration::from_millis(150);
 
 /// How many frames a scroll's drag waits before the screen is read: one in a desktop Chrome,
 /// where the scroll has landed by then (with none, a table was read still moving), two in
@@ -1968,6 +1996,21 @@ impl Device for WebDevice {
 
     fn scroll_quiet(&self) -> Duration {
         Duration::ZERO
+    }
+
+    /// Once the page's scrolls have stopped (no scroll for SCROLL_STILL_FOR and two of its
+    /// frames, or SCROLL_STILL_CAP on): whether there were any since the screen was read after
+    /// the drag. One round trip, and only after a drag that could leave the page moving
+    /// (`wait_scrolls`). Frames alone were not enough: a coast that dropped frames (headless-shell
+    /// on a Linux runner, 8dd83a4) went two without a scroll and was taken for still.
+    fn scroll_still(&mut self) -> Result<bool> {
+        let Some(base) = self.scroll_base.take() else { return Ok(false) };
+        let js = format!(
+            "new Promise(r => {{ const v = window.__virtuoso; if (!v) return r(false); const end = performance.now() + {cap}; let seen = v.scrolls, calm = 0, last = performance.now();              const f = () => {{ const now = performance.now(); if (v.scrolls !== seen) {{ seen = v.scrolls; calm = 0; last = now; }} else calm++;                if ((calm >= 2 && now - last >= {quiet}) || now > end) r(v.scrolls !== {base}); else requestAnimationFrame(f); }};              requestAnimationFrame(f); }})",
+            cap = SCROLL_STILL_CAP.as_millis(),
+            quiet = SCROLL_STILL_FOR.as_millis()
+        );
+        Ok(self.evaluate(&js)?.as_bool().unwrap_or(false))
     }
 
     /// Back once the page has been still for `no_change` (see `still`), or at `timeout`.

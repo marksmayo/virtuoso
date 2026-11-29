@@ -1246,6 +1246,8 @@ impl<'a> Runner<'a> {
         let wheel = self.dev.scrolls_any_distance() && matches!(dir.as_str(), "UP" | "DOWN");
         let mut wheeling = WheelSteps::default();
         let mut flings = true;
+        // Whether this scroll has moved the page since it was last waited for still.
+        let mut scrolled = false;
         loop {
             let mut screen = self.dev.screen()?;
             let matches = select(&screen, &sel).map_err(|e| anyhow!(e))?;
@@ -1265,6 +1267,11 @@ impl<'a> Runner<'a> {
                 found = shown(&screen)?;
             }
             let rect = screen.screen_rect();
+            if found.is_some() && std::mem::take(&mut scrolled) && self.dev.scroll_still()? {
+                // Seen passing (Chrome on a phone kept the page moving after the drag, and a tap
+                // there only stopped it): looked for again where the page came to rest.
+                continue;
+            }
             if let Some(i) = found {
                 if s.center_element {
                     let (_, cy) = screen.elements[i].bounds.center();
@@ -1385,10 +1392,12 @@ impl<'a> Runner<'a> {
                     // A wheel's delta is all that counts: from the box's middle, as far as the step.
                     let (x, y) = step.0;
                     self.dev.act_and_settle(Act::Swipe((x, y), (x, y - step.1), SCROLL_DRAG_MS, end), quiet, self.opts.settle_timeout)?;
+                    scrolled = true;
                     continue;
                 }
             }
             self.dev.act_and_settle(Act::Swipe(from, to, SCROLL_DRAG_MS, end), quiet, self.opts.settle_timeout)?;
+            scrolled = true;
         }
     }
 
