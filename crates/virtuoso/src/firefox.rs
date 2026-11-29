@@ -39,7 +39,14 @@ pub fn find_firefox() -> Result<PathBuf> {
 /// The preferences a throwaway profile starts with: none of a first run's prompts, reports,
 /// updates, welcome or start pages, session restores or default-browser checks (on a Windows
 /// runner a tab Firefox opened or restored at its start took the place of the flow's). (The remote agent sets its own recommended ones for automation on top.)
+/// No content process prelaunched at the start, nor web content split into a process per site,
+/// as Playwright's Firefox has it: on a Windows runner a fresh Firefox's first tab, handed the
+/// process prelaunched as it started, could wait for ever for a document, and the Firefox
+/// started afresh in its place as well.
 const PREFS: &str = r#"user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("dom.ipc.processPrelaunch.enabled", false);
+user_pref("fission.webContentIsolationStrategy", 0);
+user_pref("fission.bfcacheInParent", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.aboutwelcome.enabled", false);
 user_pref("datareporting.policy.dataSubmissionEnabled", false);
@@ -241,6 +248,23 @@ mod tests {
         }
         assert!(p.starts_with(PREFS), "and a desktop's own");
         assert_eq!(prefs(None), PREFS, "a desktop: a mouse, Firefox's own user agent");
+    }
+
+    #[test]
+    fn a_profile_starts_its_tabs_in_content_processes_of_their_own_making() {
+        // On a Windows runner a fresh Firefox's first tab could wait for ever for a document
+        // (DiscardedBrowsingContextError), and the Firefox started afresh in its place as well: a
+        // tab handed the content process Firefox prelaunched at its start, the race in it.
+        // As Playwright's Firefox has it: no prelaunched process, web content not split per site.
+        for p in [prefs(None), prefs(Some(&crate::web::emulation("pixel-7").unwrap()))] {
+            for pref in [
+                r#"user_pref("dom.ipc.processPrelaunch.enabled", false);"#,
+                r#"user_pref("fission.webContentIsolationStrategy", 0);"#,
+                r#"user_pref("fission.bfcacheInParent", false);"#,
+            ] {
+                assert!(p.contains(pref), "{pref}");
+            }
+        }
     }
 
     #[test]
