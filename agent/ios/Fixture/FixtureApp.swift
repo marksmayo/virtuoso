@@ -1,4 +1,3 @@
-import AVFoundation
 import SwiftUI
 
 // What the iOS device tests drive: a form, a long list and a deep link, the surfaces the
@@ -14,13 +13,13 @@ struct FixtureApp: App {
                     NavigationLink("Form") { FormScreen() }
                     NavigationLink("Long list") { LongList() }
                     NavigationLink("Location") { LocationScreen() }
-                    NavigationLink("Microphone") { MicrophoneScreen() }
                     NavigationLink("Counter") { CounterScreen() }
                     NavigationLink("Loading") { LoadingScreen() }
                     NavigationLink("Wizard") { KeyboardScreen(closesOnTouch: true) }
                     NavigationLink("Stubborn") { KeyboardScreen(closesOnTouch: false) }
                     NavigationLink("Middle") { MiddleButtonScreen(closesOnTouch: false) }
                     NavigationLink("Middle touch") { MiddleButtonScreen(closesOnTouch: true) }
+                    NavigationLink("Scroll touch") { ScrollTouchScreen() }
                     AppearanceText()
                     if !link.isEmpty { Text("Opened \(link)") }
                     // A launch argument `-greeting X` is a user default, as on any iOS app.
@@ -132,6 +131,42 @@ struct KeyboardScreen: View {
     }
 }
 
+/// A field at the top of a long scroll view, under a line that says whether the keyboard is up
+/// (speedrun's Inputs screen: keyboardDismissMode on-drag, keyboardShouldPersistTaps handled):
+/// a drag of the view or a tap beside the field closes the keyboard. A bar over the keyboard
+/// that does not scroll takes the drag from just above it, and Return submits: only a touch
+/// beside closes it, and one that scrolls the view moves the top line.
+struct ScrollTouchScreen: View {
+    @State private var text = ""
+    @State private var submitted = 0
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Keyboard: \(focused ? "shown" : "hidden")").accessibilityIdentifier("scroll-touch-state")
+                TextField("Scroll touch field", text: $text)
+                    .onSubmit { submitted += 1 }
+                    .focused($focused)
+                    .accessibilityIdentifier("scroll-touch-field")
+                Text("Submitted \(submitted)")
+                // Beside the field: a tap here closes the keyboard (a tap does not keep the view
+                // from scrolling, as a drag gesture would).
+                Color.clear
+                    .frame(height: 1600)
+                    .contentShape(Rectangle())
+                    .onTapGesture { focused = false }
+            }
+            .padding(24)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .safeAreaInset(edge: .bottom) {
+            Color.gray.opacity(0.3).frame(height: 60)
+        }
+        .navigationTitle("Scroll touch")
+    }
+}
+
 /// A field over a button that fills the screen's middle: a touch there to close the keyboard
 /// would press it (the count says). Its keyboard closes with a drag, or with `closesOnTouch` only
 /// with a touch beside the field that barely moves (React Native's default): that screen does not
@@ -206,24 +241,5 @@ struct LongList: View {
             Text("Row \(i)").accessibilityIdentifier("row-\(i)")
         }
         .navigationTitle("Long list")
-    }
-}
-
-/// Asks for the microphone, as tam/permission_prompt's app does: the system's prompt unless a
-/// launch granted it already.
-struct MicrophoneScreen: View {
-    @State private var status = "not asked"
-
-    var body: some View {
-        List {
-            Button("Ask for the microphone") {
-                AVAudioSession.sharedInstance().requestRecordPermission { granted in
-                    DispatchQueue.main.async { status = granted ? "allowed" : "denied" }
-                }
-            }
-            .accessibilityIdentifier("ask-microphone")
-            Text("Microphone: \(status)").accessibilityIdentifier("microphone-status")
-        }
-        .navigationTitle("Microphone")
     }
 }
