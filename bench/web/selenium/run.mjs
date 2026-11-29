@@ -65,31 +65,16 @@ if (p) options.setMobileEmulation({ deviceMetrics: { width: p.width, height: p.h
 const serial = androidSerial();
 let driverOptions = options;
 if (serial) {
+  quietChrome(serial);
   reverseApp(serial);
-  if (!isFirefox()) {
-    quietChrome(serial);
-    driverOptions = new chrome.Options().androidPackage(browserPackage()).androidDeviceSerial(serial);
-    driverOptions.setBrowserVersion(deviceChromeVersion(serial));
-  }
+  driverOptions = new chrome.Options().androidPackage(browserPackage()).androidDeviceSerial(serial);
+  driverOptions.setBrowserVersion(deviceChromeVersion(serial));
 }
 // A new session's profile is a fresh one: clearState (on a device, chromedriver clears Chrome's
 // data as it starts it). In a Firefox field (VIRTUOSO_BENCH_WEB_BROWSER): geckodriver, the
 // pinned Firefox, and a phone's viewport and scale set over WebDriver BiDi (geckodriver has no
 // mobile emulation), its touch too where Firefox has BiDi's touch override (browser.mjs).
-// Firefox for Android on a device: geckodriver's Android mode (it pushes the GeckoView config,
-// starts the app and forwards its port), the first-run screen skipped as F3's virtuoso skips it
-// (`performancetest`, the extra Mozilla's own performance tests start Firefox with).
-async function firefoxAndroidDriver() {
-  // (Selenium's enableMobile names the device `deviceSerial`, which geckodriver refuses: its
-  // field is androidDeviceSerial.)
-  const options = new firefox.Options().enableMobile(browserPackage());
-  Object.assign(options.firefoxOptions_(), { androidDeviceSerial: serial, androidIntentArguments: ['--ez', 'performancetest', 'true'] });
-  const builder = new Builder().forBrowser('firefox').setFirefoxOptions(options);
-  const gecko = process.env.VIRTUOSO_GECKODRIVER;
-  if (gecko) builder.setFirefoxService(new firefox.ServiceBuilder(gecko));
-  return builder.build();
-}
-const driver = isFirefox() ? await (serial ? firefoxAndroidDriver() : firefoxDriver(p)) : await new Builder().forBrowser('chrome').setChromeOptions(driverOptions).build();
+const driver = isFirefox() ? await firefoxDriver(p) : await new Builder().forBrowser('chrome').setChromeOptions(driverOptions).build();
 let failed = false;
 try {
   // On GitHub's Windows runners the first navigation of a new session now and then never starts

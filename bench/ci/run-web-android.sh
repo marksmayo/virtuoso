@@ -39,25 +39,14 @@ browser="${VIRTUOSO_ANDROID_BROWSER:-com.android.chrome}"
 # bench/ci/install-android-browser.sh download; VIRTUOSO_ANDROID_BROWSER=org.chromium.chrome):
 # installed now, and again should a restarted emulator have lost it.
 chromium() {
-  firefox_android || return 1
   [ -n "${CHROMIUM_APK:-}" ] || return 0
   adb shell pm path "$browser" 2>/dev/null | grep -q package: && return 0
   bash bench/ci/install-android-browser.sh install "$CHROMIUM_APK"
 }
 
-# A Firefox field: Firefox for Android (FIREFOX_APK, the workflow's, its signature checked),
-# installed now and again after a restart, its notifications allowed (no prompt over a page).
-firefox_android() {
-  [ -n "${FIREFOX_APK:-}" ] || return 0
-  adb shell pm path "$browser" 2>/dev/null | grep -q package: && return 0
-  adb install "$FIREFOX_APK" || return 1
-  adb shell pm grant "$browser" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1
-  adb shell dumpsys package "$browser" | grep -m1 versionName
-}
-
 up() { [ "$(adb get-state 2>/dev/null)" = device ] && [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
-# Up, or back within 30 s: adbd restarting (geckodriver's Android mode runs `adb root`, which
-# restarts it, and the device is gone for a few seconds) is not a crash.
+# Up, or back within 30 s: adbd restarting (a tool's `adb root`, an adb server restarted) leaves
+# the device gone for a few seconds, which is not a crash.
 still_up() {
   for _ in 1 2 3 4 5 6; do up && return 0; sleep 5; done
   return 1
@@ -84,29 +73,12 @@ restart() {
   log "emulator back"
 }
 
-chromium || { echo "the browser build did not install"; exit 1; }
-# A Firefox field: adbd as root now, as geckodriver's Android mode asks for it, so its `adb root`
-# restarts nothing mid-round.
-if [ -n "${FIREFOX_APK:-}" ]; then
-  adb root > /dev/null 2>&1
-  timeout 120 adb wait-for-device
-  for _ in $(seq 24); do up && break; sleep 5; done
-fi
+chromium || { echo "the Chromium build did not install"; exit 1; }
 
 # The browser started once before any round: a browser that cannot start (Chromium 159 with the
 # emulator's Vulkan off aborted at every start) fails every tool's every run, and Playwright waits
 # 900 s for each. No DevTools socket within 90 s and the job ends here, saying so.
 browser_starts() {
-  # Firefox for Android has no DevTools socket: up once its process is. (Its VIEW intent takes
-  # http and https only, not about:blank: started from its launcher instead.)
-  if [ -n "${FIREFOX_APK:-}" ]; then
-    adb shell monkey -p "$browser" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
-    for _ in $(seq 45); do
-      adb shell pidof "$browser" > /dev/null 2>&1 && { adb shell am force-stop "$browser"; return 0; }
-      sleep 2
-    done
-    return 1
-  fi
   adb shell am start -W -a android.intent.action.VIEW -d about:blank -p "$browser" > /dev/null 2>&1
   for _ in $(seq 45); do
     adb shell cat /proc/net/unix 2>/dev/null | grep -q devtools_remote && { adb shell am force-stop "$browser"; return 0; }
@@ -115,7 +87,7 @@ browser_starts() {
   adb shell am force-stop "$browser" > /dev/null 2>&1
   return 1
 }
-browser_starts || { echo "$browser did not start: no DevTools socket (Firefox: no process) within 90 s (logcat in outputs/browser-start.log)"; mkdir -p outputs; timeout 60 adb logcat -d > outputs/browser-start.log 2>&1; exit 1; }
+browser_starts || { echo "$browser did not start: no DevTools socket within 90 s (logcat in outputs/browser-start.log)"; mkdir -p outputs; timeout 60 adb logcat -d > outputs/browser-start.log 2>&1; exit 1; }
 echo "$browser:$(adb shell dumpsys package "$browser" | grep -m1 versionName | tr -d ' \r')"
 no_keyboard
 echo "input methods left: $(adb shell ime list -s 2>/dev/null | tr -d '\r' | tr '\n' ' ')"

@@ -653,22 +653,3 @@ fn the_linux_android_field_can_break_the_agents_memory_down_when_asked() {
     assert!(wf.lines().any(|l| l.trim_end() == "      meminfo:"), "the input");
     assert!(wf.contains("VIRTUOSO_BENCH_AGENT_MEMINFO: ${{ inputs.meminfo }}"), "passed to the runs");
 }
-
-#[test]
-fn firefox_on_the_android_emulator_is_virtuoso_against_selenium() {
-    // Firefox for Android (GeckoView): virtuoso drives it over WebDriver BiDi (--device android,
-    // VIRTUOSO_ANDROID_BROWSER), Selenium through geckodriver's Android mode. Playwright's and
-    // Puppeteer's Android support is Chrome's; Maestro and Appium drive Chrome there; Cypress
-    // and e2e no device.
-    use virtuoso_bench::tools::{web_android_tools_in, Browser};
-    let all = web_android_tools_in(Path::new("/work/virtuoso"), Browser::Firefox);
-    let names: Vec<&str> = all.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["virtuoso", "selenium"]);
-    let selenium = &all[1];
-    assert!(selenium.env.contains(&("VIRTUOSO_BENCH_WEB_BROWSER".to_string(), "firefox".to_string())), "{:?}", selenium.env);
-    assert!(selenium.env.iter().any(|(k, _)| k == "VIRTUOSO_BENCH_ANDROID"), "{:?}", selenium.env);
-    assert!(all[0].test_argv.iter().any(|a| a.starts_with("android:")), "{:?}", all[0].test_argv);
-    // In Chrome, the field as before.
-    let chrome: Vec<String> = web_android_tools_in(Path::new("/work/virtuoso"), Browser::Chrome).into_iter().map(|t| t.name).collect();
-    assert!(chrome.contains(&"maestro".to_string()) && chrome.contains(&"appium".to_string()), "{chrome:?}");
-}
