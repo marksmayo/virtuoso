@@ -33,6 +33,9 @@ env:
   RUST_TOOLCHAIN: "1.99.1"
   XCODE: newest-26
   IOS_RUNTIME: "26.2"
+  # R7-M-02's probe (this diagnostic branch only): virtuoso's hideKeyboard tries a plain
+  # testmanagerd tap first and prints how it went ("hideKeyboard probe: ...").
+  VIRTUOSO_IOS_HIDEKB_PROBE: "1"
 
 jobs:
   plan:
