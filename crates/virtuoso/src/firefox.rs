@@ -43,6 +43,10 @@ pub fn find_firefox() -> Result<PathBuf> {
 /// as Playwright's Firefox has it: on a Windows runner a fresh Firefox's first tab, handed the
 /// process prelaunched as it started, could wait for ever for a document, and the Firefox
 /// started afresh in its place as well.
+/// One web content process for all its tabs, as Playwright's Firefox has it: the flow's tab (and
+/// any a page opens) joins the start-up tab's, so none starts as it opens. No hidden new-tab page
+/// preloaded (in a process of its own) for a new tab from the tab strip, which flows never open;
+/// no GPU process (headless, it renders in software).
 const PREFS: &str = r#"user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("dom.ipc.processPrelaunch.enabled", false);
 user_pref("fission.webContentIsolationStrategy", 0);
@@ -69,6 +73,10 @@ user_pref("browser.defaultbrowser.notificationbar", false);
 user_pref("default-browser-agent.enabled", false);
 user_pref("browser.disableResetPrompt", true);
 user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
+user_pref("dom.ipc.processCount", 1);
+user_pref("dom.ipc.processCount.webIsolated", 1);
+user_pref("browser.newtab.preload", false);
+user_pref("layers.gpu-process.enabled", false);
 "#;
 
 /// The preferences a profile starts with: as a phone, with a finger's touch and pointer (the
@@ -261,6 +269,23 @@ mod tests {
                 r#"user_pref("dom.ipc.processPrelaunch.enabled", false);"#,
                 r#"user_pref("fission.webContentIsolationStrategy", 0);"#,
                 r#"user_pref("fission.bfcacheInParent", false);"#,
+            ] {
+                assert!(p.contains(pref), "{pref}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_profile_starts_with_one_web_content_process_and_no_spare_ones() {
+        // Its tabs share one web content process (the start-up tab's, so none starts as the
+        // flow's tab opens), with no hidden new-tab page preloaded in a process of its own, and
+        // headless, no GPU process (it renders in software).
+        for p in [prefs(None), prefs(Some(&crate::web::emulation("pixel-7").unwrap()))] {
+            for pref in [
+                r#"user_pref("dom.ipc.processCount", 1);"#,
+                r#"user_pref("dom.ipc.processCount.webIsolated", 1);"#,
+                r#"user_pref("browser.newtab.preload", false);"#,
+                r#"user_pref("layers.gpu-process.enabled", false);"#,
             ] {
                 assert!(p.contains(pref), "{pref}");
             }
