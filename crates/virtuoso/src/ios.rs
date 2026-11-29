@@ -1640,8 +1640,7 @@ fn clear_app_data(udid: &str, app: &str) -> Result<()> {
         d
     } else {
         // An Apple system app has no data folder: stopped, nothing to clear.
-        let Some(d) = look_up_while_stopping(udid, app)? else { return Ok(()) };
-        d
+        match look_up_while_stopping(udid, app)? { Some(d) => d, None => return Ok(()) }
     };
     // Three folders apart: cleared at once.
     std::thread::scope(|s| {
@@ -1670,12 +1669,10 @@ fn look_up_while_stopping(udid: &str, app: &str) -> Result<Option<PathBuf>> {
             let d = PathBuf::from(run_simctl(&["get_app_container", udid, app, "data"])?.trim());
             // A blank answer names no folder: its Documents would be the working folder's. Only
             // Apple's own apps are expected to have none; any other app's is an error.
-            if !d.is_absolute() && app.starts_with("com.apple.") {
-                return Ok(None);
-            }
-            ensure!(d.is_absolute(), "simctl named no data folder for {app}");
-            remember_container(udid, app, &d);
-            Ok(Some(d))
+            ensure!(d.is_absolute() || app.starts_with("com.apple."), "simctl named no data folder for {app}");
+            let known = d.is_absolute().then_some(d);
+            if let Some(d) = &known { remember_container(udid, app, d) }
+            Ok(known)
         });
         stop_for_clear(udid, app);
         data.join().map_err(|_| anyhow!("looking up {app}'s data panicked"))
