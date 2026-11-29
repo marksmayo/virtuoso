@@ -35,6 +35,24 @@ impl Transport for WebSocket {
     }
 }
 
+/// A browser's transport whichever protocol is under it: Chrome's WebSocket, or WebDriver BiDi
+/// under CDP's calls (see `bidi`).
+pub type Link = Box<dyn Transport + Send>;
+
+impl Transport for Link {
+    fn send_text(&mut self, text: &str) -> Result<()> {
+        (**self).send_text(text)
+    }
+
+    fn send_texts(&mut self, texts: &[&str]) -> Result<()> {
+        (**self).send_texts(texts)
+    }
+
+    fn recv_text(&mut self, timeout: Duration) -> Result<Option<String>> {
+        (**self).recv_text(timeout)
+    }
+}
+
 /// What a call came back with: its reply, or the event that ended the wait.
 pub enum Answer {
     Reply(Value),
@@ -275,6 +293,23 @@ pub fn parse_active_port(text: &str) -> Option<(u16, String)> {
 /// A desktop's window, the same for every run (headless Chrome's own is 800 x 600).
 pub const DESKTOP_WINDOW: (i32, i32) = (1280, 800);
 
+/// Whether Chrome on `os` (std::env::consts::OS) starts no spare renderer and rasters on one
+/// thread. Linux, where it was measured (CPU -2.6 to -3.5%, #102), and macOS, whose worst runs
+/// are Chrome's own start and stop on a CPU-starved runner (a 10 ms sleep takes ~50 ms there):
+/// fewer threads competing with the page and the start for the same few cores.
+fn lean_renderers(os: &str) -> bool {
+    matches!(os, "linux" | "macos")
+}
+
+/// Whether Chrome on `os` runs its network service in the browser process: one process less to
+/// start and to hop through. Windows too: there a network service of its own opened its first
+/// socket ~2.3 s late in most fresh launches, and the first page waited on it (8 of 12 launches
+/// slow, 0 of 12 with it in process). Not macOS: there the browser process is the largest, and
+/// the network in it made it ~5% larger (a tool's peak memory is its largest process's there).
+fn network_in_process(os: &str) -> bool {
+    matches!(os, "linux" | "windows")
+}
+
 /// The flags for a browser the tests and flows drive: headless or not, a `window` of the size
 /// given, a profile of its own, a free debugging port, and none of a first run's prompts and
 /// background work.
@@ -295,9 +330,8 @@ pub fn launch_args(profile: &Path, headless: bool, window: (i32, i32)) -> Vec<St
         #[cfg(not(windows))]
         a.push("--disable-frame-rate-limit".to_string());
         // Drawn in software, a small frame woke every raster thread (two on a 4-core runner):
-        // one does it. Linux only, where it is measured (CPU).
-        #[cfg(target_os = "linux")]
-        a.push("--num-raster-threads=1".to_string());
+        // one does it (see `lean_renderers`).
+        a.extend(lean_renderers(std::env::consts::OS).then(|| "--num-raster-threads=1".to_string()));
     }
     a.push(format!("--window-size={},{}", window.0, window.1));
     a.extend(
@@ -344,18 +378,14 @@ pub fn launch_args(profile: &Path, headless: bool, window: (i32, i32)) -> Vec<St
     // ShoppingList, SegmentationPlatform, HistoryEmbeddings, AutofillServerCommunication: services
     // that live in the browser process (a tool's peak memory on macOS), none of them a flow's.
     // PartitionAllocBackupRefPtr: a use-after-free guard, a count beside each allocation, a
-    // hardening a throwaway test browser can do without. SpareRendererForSitePerProcess (Linux,
-    // where it is measured): a renderer started ahead for a navigation that may never come,
+    // hardening a throwaway test browser can do without. SpareRendererForSitePerProcess (see
+    // `lean_renderers`): a renderer started ahead for a navigation that may never come,
     // competing with the flow's page for the CPU.
     let occlusion = if cfg!(windows) { ",CalculateNativeWinOcclusion" } else { "" };
-    let spare = if cfg!(target_os = "linux") { ",SpareRendererForSitePerProcess" } else { "" };
+    let spare = if lean_renderers(std::env::consts::OS) { ",SpareRendererForSitePerProcess" } else { "" };
     a.push(format!("--disable-features=WebUIOmniboxPopup,GpuPersistentCache,SkiaGraphiteUsePersistentCache,Translate,MediaRouter,DialMediaRouteProvider,GlobalMediaControls,OptimizationHints,LensOverlay,CertificateTransparencyComponentUpdater,DestroyProfileOnBrowserClose,PaintHolding,Prerender2,ShoppingList,SegmentationPlatform,HistoryEmbeddings,AutofillServerCommunication,PartitionAllocBackupRefPtr{occlusion}{spare}"));
-    // The network in the browser process: one process less to start and to hop through. Not on
-    // macOS: there the browser process is the largest, and the network in it made it ~5% larger
-    // (a tool's peak memory is its largest process's there). Not on Windows: there a busy
-    // browser process held a page's load up for seconds (a runner's Launch app of 5-40 s).
-    #[cfg(target_os = "linux")]
-    a.push("--enable-features=NetworkServiceInProcess2".to_string());
+    // The network in the browser process (see `network_in_process`).
+    a.extend(network_in_process(std::env::consts::OS).then(|| "--enable-features=NetworkServiceInProcess2".to_string()));
     a.push(format!("--user-data-dir={}", profile.display()));
     a.push("about:blank".to_string());
     a
@@ -380,9 +410,11 @@ pub struct Browser {
     binary: Option<PathBuf>,
     /// How the launch went (none for a browser attached to, or once closed).
     launch: Option<crate::phases::Launch>,
-    pub cdp: Cdp,
+    pub cdp: Cdp<Link>,
     /// The browser's WebSocket: another client can attach to it.
     pub ws_url: String,
+    /// A Firefox's process and profile (the protocol is BiDi under `cdp`): stopped with it.
+    _firefox: Option<crate::firefox::FirefoxProcess>,
 }
 
 impl Browser {
@@ -401,7 +433,7 @@ impl Browser {
     fn launch_binary(path: &Path, headless: bool, window: (i32, i32)) -> Result<Browser> {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let began = Instant::now();
-        let root = profiles_root(&std::env::temp_dir());
+        let root = profiles_root(&launch_temp());
         // Already there but for a machine's first launch: a look, not a write.
         let _ = std::fs::create_dir_all(&root);
         let (profile, profile_tries) = fresh_profile(&root, std::process::id(), &N)?;
@@ -439,7 +471,42 @@ impl Browser {
             launch: Some(launch),
             cdp,
             ws_url,
+            _firefox: None,
         })
+    }
+
+    /// Firefox at `path`, headless or not, driven over WebDriver BiDi under CDP's calls: a
+    /// session opened, and the events a web device follows subscribed to.
+    pub fn firefox(path: &Path, headless: bool) -> Result<Browser> {
+        Browser::firefox_as(path, headless, None)
+    }
+
+    /// The same, launched as `phone` if any (its touch and user agent: see `firefox::prefs`).
+    pub fn firefox_as(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> Result<Browser> {
+        let (process, url) = crate::firefox::start(path, headless, phone)?;
+        let ws_url = format!("{url}/session");
+        let link: Link = Box::new(crate::bidi::Bidi::new(WebSocket::connect(&ws_url)?));
+        let mut cdp = Cdp::new(link);
+        // Dialogs left open for the flow to answer (a session dismisses them by default).
+        cdp.call(None, "session.new", json!({"capabilities": {"alwaysMatch": {"unhandledPromptBehavior": {"default": "ignore"}}}}))?;
+        cdp.call(None, "session.subscribe", json!({"events": crate::bidi::EVENTS}))?;
+        Ok(Browser {
+            #[cfg(windows)]
+            tree: None,
+            child: None,
+            profile: None,
+            // (A Firefox's start is not split into Chrome's phases.)
+            launch: None,
+            binary: Some(path.to_path_buf()),
+            cdp,
+            ws_url,
+            _firefox: Some(process),
+        })
+    }
+
+    /// A Firefox's processes stopped, and its profile removed, now (a drop's own stop, ahead of it).
+    pub fn end_firefox(&mut self) {
+        self._firefox = None;
     }
 
     /// The binary virtuoso launched (Chrome, or its headless shell; none for one attached to).
@@ -461,13 +528,19 @@ impl Browser {
         Ok(self.cdp.call(None, "Browser.getVersion", json!({}))?["product"].as_str().unwrap_or_default().to_string())
     }
 
+    /// Whether this is a Firefox (driven over WebDriver BiDi under `cdp`).
+    pub fn is_firefox(&self) -> bool {
+        self._firefox.is_some()
+    }
+
     /// The throwaway profile of a browser virtuoso launched (none for one attached to).
     pub fn profile(&self) -> Option<&Path> {
-        self.profile.as_deref()
+        self.profile.as_deref().or_else(|| self._firefox.as_ref().and_then(|f| f.profile()))
     }
 
     pub fn attach(ws_url: &str) -> Result<Browser> {
-        let cdp = Cdp::new(WebSocket::connect(ws_url)?);
+        let link: Link = Box::new(WebSocket::connect(ws_url)?);
+        let cdp = Cdp::new(link);
         Ok(Browser {
             #[cfg(windows)]
             tree: None,
@@ -477,20 +550,22 @@ impl Browser {
             launch: None,
             cdp,
             ws_url: ws_url.to_string(),
+            _firefox: None,
         })
     }
 }
 
 /// Chrome writes its port and the browser's WebSocket path to the profile once it listens:
 /// connected to then, with when the port file was seen.
-fn connect_when_listening(child: &mut Child, profile: &Path) -> Result<(Cdp, String, Instant)> {
+fn connect_when_listening(child: &mut Child, profile: &Path) -> Result<(Cdp<Link>, String, Instant)> {
     let file = profile.join("DevToolsActivePort");
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some((port, path)) = std::fs::read_to_string(&file).ok().as_deref().and_then(parse_active_port) {
             let listening = Instant::now();
             let url = format!("ws://127.0.0.1:{port}{path}");
-            return Ok((Cdp::new(WebSocket::connect(&url)?), url, listening));
+            let link: Link = Box::new(WebSocket::connect(&url)?);
+            return Ok((Cdp::new(link), url, listening));
         }
         if let Ok(Some(status)) = child.try_wait() {
             bail!("Chrome exited before it listened ({status})");
@@ -708,6 +783,46 @@ fn wait_for_exit(pid: u32) {
     }
 }
 
+/// The folder a launch's profile goes in: on Linux the shared-memory folder (/dev/shm, tmpfs),
+/// where it has room and takes a folder; elsewhere, or failing that, the temp folder. Chrome
+/// writes a profile's Local State, Preferences and some twenty SQLite databases as it starts and
+/// loads its first page, and a stop removes them: on the runner's disk a flush or another
+/// writer showed in Chrome's start, the first page's answer and the stop (Linux's worst runs:
+/// listening +120 to +570 ms, a first answer of 300 to 580 ms against ~10 ms, a stop +184 ms).
+/// Decided once a process.
+fn launch_temp() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        ROOT.get_or_init(|| profiles_temp(Path::new("/dev/shm"), &std::env::temp_dir(), &free_bytes)).clone()
+    }
+    #[cfg(not(target_os = "linux"))]
+    std::env::temp_dir()
+}
+
+/// The room left on the filesystem `p` is on, in bytes.
+#[cfg(target_os = "linux")]
+fn free_bytes(p: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+    // SAFETY: a NUL-terminated path, and a statvfs the call fills.
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
+}
+
+/// The room a memory folder needs left for profiles to go in it: Chrome's own shared memory
+/// lives there too, and a profile takes a few MB.
+const RAM_ROOM: u64 = 512 << 20;
+
+/// `shm` when it is a folder with RAM_ROOM left (`free`) that a folder can be made in, else
+/// `temp`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn profiles_temp(shm: &Path, temp: &Path, free: &dyn Fn(&Path) -> Option<u64>) -> PathBuf {
+    let probe = shm.join(format!("virtuoso-probe-{}", std::process::id()));
+    let usable = shm.is_dir() && free(shm).is_some_and(|b| b >= RAM_ROOM) && std::fs::create_dir(&probe).is_ok() && std::fs::remove_dir(&probe).is_ok();
+    if usable { shm.to_path_buf() } else { temp.to_path_buf() }
+}
+
 /// Where launches make their profiles, in the temp folder `temp`: a folder of virtuoso's own on
 /// Windows, so the sweep reads it alone, not the whole temp folder (thousands of entries on a
 /// runner). Elsewhere `temp` itself: a stop removes its own profile, and there is no sweep.
@@ -815,7 +930,7 @@ fn running(pid: u32) -> bool {
 /// Chrome and every process it starts, in a Windows job: ended together, and ended with
 /// virtuoso if it is itself ended before it can stop them (the job closes with its last handle).
 #[cfg(windows)]
-mod tree {
+pub(crate) mod tree {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
@@ -1127,6 +1242,23 @@ mod tests {
         // runner). Elsewhere a stop removes its own profile: there is no sweep.
         let root = profiles_root(Path::new("t"));
         assert_eq!(root, if cfg!(windows) { Path::new("t").join("virtuoso") } else { PathBuf::from("t") });
+    }
+
+    #[test]
+    fn profiles_go_to_memory_when_it_is_there_writable_and_roomy_and_to_the_temp_folder_otherwise() {
+        let base = std::env::temp_dir().join(format!("virtuoso-ram-root-test-{}", std::process::id()));
+        let (shm, temp) = (base.join("shm"), base.join("temp"));
+        std::fs::create_dir_all(&shm).unwrap();
+        let roomy = |_: &Path| Some(4 << 30);
+        assert_eq!(profiles_temp(&shm, &temp, &roomy), shm, "a writable memory folder with room");
+        assert_eq!(profiles_temp(&shm, &temp, &|_: &Path| Some(64 << 20)), temp, "too little room left in it");
+        assert_eq!(profiles_temp(&shm, &temp, &|_: &Path| None), temp, "its room cannot be told");
+        assert_eq!(profiles_temp(&base.join("none"), &temp, &roomy), temp, "no memory folder");
+        let file = base.join("file");
+        std::fs::write(&file, b"").unwrap();
+        assert_eq!(profiles_temp(&file, &temp, &roomy), temp, "not a folder");
+        assert!(std::fs::read_dir(&shm).unwrap().next().is_none(), "the look leaves nothing behind");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -1460,20 +1592,47 @@ mod tests {
     }
 
     #[test]
-    fn a_launched_browser_on_linux_keeps_no_spare_renderer() {
-        // A renderer started ahead for a page that may never come, competing with the flow's
-        // own for the CPU. Linux only, where it is measured (CPU).
+    fn linux_and_macos_keep_no_spare_renderer_and_raster_on_one_thread_windows_as_chrome_has_it() {
+        // macOS's worst runs are Chrome's own start and stop on a CPU-starved runner: a spare
+        // renderer and a second raster thread compete for the same few cores there too.
+        assert!(lean_renderers("linux"));
+        assert!(lean_renderers("macos"));
+        assert!(!lean_renderers("windows"));
+    }
+
+    #[test]
+    fn linux_and_windows_run_the_network_in_the_browser_process_macos_apart() {
+        // Windows: a separate network service's first socket took ~2.3 s to open in 2 of 3
+        // fresh launches, and the first page waited on it (r7 trace: 8 of 12 slow, 0 of 12 in
+        // process). macOS: the browser process, a tool's peak memory there, ~5% larger.
+        assert!(network_in_process("linux"));
+        assert!(network_in_process("windows"));
+        assert!(!network_in_process("macos"));
+    }
+
+    #[test]
+    fn a_launched_browser_on_linux_or_windows_has_the_network_in_its_own_process() {
         for headless in [true, false] {
-            assert_eq!(features_off(&launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW)).contains(&"SpareRendererForSitePerProcess"), cfg!(target_os = "linux"));
+            let a = launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW);
+            assert_eq!(a.iter().any(|x| x == "--enable-features=NetworkServiceInProcess2"), cfg!(any(target_os = "linux", windows)));
         }
     }
 
     #[test]
-    fn a_headless_chrome_on_linux_rasters_on_one_thread() {
-        // Drawn in software, a small frame woke every raster thread (two on a 4-core runner).
-        // Linux only, where it is measured (CPU); a window to watch keeps Chrome's own count.
+    fn a_launched_browser_on_linux_or_macos_keeps_no_spare_renderer() {
+        // A renderer started ahead for a page that may never come, competing with the flow's
+        // own for the CPU (see lean_renderers).
+        for headless in [true, false] {
+            assert_eq!(features_off(&launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW)).contains(&"SpareRendererForSitePerProcess"), cfg!(any(target_os = "linux", target_os = "macos")));
+        }
+    }
+
+    #[test]
+    fn a_headless_chrome_on_linux_or_macos_rasters_on_one_thread() {
+        // Drawn in software, a small frame woke every raster thread (two on a 4-core runner);
+        // a window to watch keeps Chrome's own count.
         let threads = |headless| launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW).into_iter().filter(|x| x.starts_with("--num-raster-threads")).collect::<Vec<_>>();
-        assert_eq!(threads(true), if cfg!(target_os = "linux") { vec!["--num-raster-threads=1".to_string()] } else { vec![] });
+        assert_eq!(threads(true), if cfg!(any(target_os = "linux", target_os = "macos")) { vec!["--num-raster-threads=1".to_string()] } else { vec![] });
         assert!(threads(false).is_empty());
     }
 
