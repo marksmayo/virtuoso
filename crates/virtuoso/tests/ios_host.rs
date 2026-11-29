@@ -814,3 +814,29 @@ fn clearing_an_app_whose_data_folder_is_not_known_looks_it_up_beside_the_stop_an
         let _ = std::fs::remove_file(std::env::temp_dir().join(format!("virtuoso-ios-{note}-{udid}-{app}")));
     }
 }
+
+#[test]
+fn clearing_an_apple_system_app_with_no_data_folder_stops_it_and_clears_nothing() {
+    // Apple's own apps (Settings) have no data container: simctl names none for them, on a
+    // real simulator as here. clearState still stops the app, and clears no folder: it neither
+    // fails (iOS 26's Settings flows clear its state) nor clears the working folder's.
+    let _one = serial();
+    let (mut d, _) = device("clear-system", Duration::ZERO, ok);
+    let udid = d.id();
+    let app = "com.apple.Preferences";
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(work.path().join("Documents")).unwrap();
+    std::fs::write(work.path().join("Documents").join("keep"), "kept").unwrap();
+    let was = std::env::current_dir().unwrap();
+    std::env::set_current_dir(work.path()).unwrap();
+    let n = simctl_runs();
+    let r = d.clear_state(app);
+    std::env::set_current_dir(was).unwrap();
+    r.unwrap();
+    assert_eq!(simctl_runs(), n + 3, "the data folder's lookup, the stop, and the bundle's lookup");
+    assert!(work.path().join("Documents").join("keep").exists(), "the working folder's Documents was cleared");
+    assert_eq!(virtuoso::ios::remembered_container(&udid, app), None, "no folder is remembered");
+    for note in ["container", "bundle"] {
+        let _ = std::fs::remove_file(std::env::temp_dir().join(format!("virtuoso-ios-{note}-{udid}-{app}")));
+    }
+}
