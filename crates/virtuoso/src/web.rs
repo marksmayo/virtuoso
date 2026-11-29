@@ -1020,6 +1020,10 @@ const SETTLE_POLL: Duration = Duration::from_millis(10);
 /// tracker's own wait for a tab the page opens).
 const OPENED_WAIT: Duration = Duration::from_secs(5);
 
+/// Clears the tracker's mark for a tab the page opened (see web_tracker.js), once that tab has
+/// been taken up and closed. A page with no tracker is left as it is.
+const CLEAR_OPENED: &str = "window.__virtuoso && (window.__virtuoso.opened = 0), 0";
+
 /// What Chrome keeps of a finger's drag before it scrolls (measured: a 300 px drag moved an
 /// emulated phone's list 285 px).
 const TOUCH_SLOP: i32 = 15;
@@ -2011,6 +2015,10 @@ impl Device for WebDevice {
                     self.browser.cdp.call(None, "Target.closeTarget", json!({"targetId": p.target}))?;
                 }
                 self.page = self.under.pop();
+                // The opener counted the tab it opened as work pending for up to 5 s, so a settle
+                // would wait for the browser to tell of it. It was told of, and is now closed: the
+                // mark has done its job, and a settle back here does not wait out the rest of it.
+                self.evaluate(CLEAR_OPENED)?;
                 return Ok(());
             }
             if self.under.is_empty() {
