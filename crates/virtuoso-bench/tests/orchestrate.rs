@@ -112,6 +112,92 @@ fn virtuoso_builds_with_different_agents_are_refused() {
     assert!(m.contains("00aa") && m.contains("11bb"), "{m}");
 }
 
+#[test]
+fn only_ios_refuses_virtuoso_builds_with_different_agents() {
+    // On Android each run whose agent is not the one last on the device is primed by an
+    // unrecorded run of its own first (`execute`): an A/B of an agent change can run there.
+    use virtuoso_bench::orchestrate::agent_mismatch_refused;
+    use virtuoso_bench::tools::Platform;
+    assert!(agent_mismatch_refused(Platform::Ios));
+    assert!(!agent_mismatch_refused(Platform::Android));
+    assert!(!agent_mismatch_refused(Platform::Web));
+}
+
+#[test]
+fn an_android_run_whose_agent_is_not_on_the_device_is_primed_by_an_unrecorded_run_first() {
+    // An A/B of an agent change: each build deletes the other's agent and pushes its own. The
+    // push and the agent's first start belong to no recorded run, as in a field run, where the
+    // warm-up installs it: a run that finds another build's agent last on the device has an
+    // unrecorded run of its own first. A run after its own build's, as the alternation's second
+    // of a pair, finds its agent already there.
+    use virtuoso_bench::orchestrate::{execute, Plan, AB_BASE};
+    let echo = |s: &str| if cfg!(windows) { vec!["cmd".into(), "/c".into(), format!("echo {s}")] } else { vec!["sh".into(), "-c".into(), format!("echo '{s}'")] };
+    let mut pr = tool(Some("."), &[]);
+    pr.name = "virtuoso".into();
+    pr.version_argv = echo("virtuoso 0.1.0 (agent aaaa)");
+    pr.test_argv = echo("step");
+    pr.flows_dir = ".".into();
+    let mut base = pr.clone();
+    base.name = AB_BASE.into();
+    base.version_argv = echo("virtuoso 0.1.0 (agent bbbb)");
+    let d = tempfile::tempdir().unwrap();
+    let tools = [pr, base];
+    let plan = Plan {
+        serial: "no-such-device",
+        platform: virtuoso_bench::tools::Platform::Android,
+        web_android_browser: None,
+        tools: &tools,
+        known: &tools,
+        scenarios: &["app/x".to_string()],
+        iterations: 2,
+        // An A/B job records no version runs (run-android.sh): the agent is still read.
+        version_runs: 0,
+        progress: &|_| {},
+        checkpoint: &|_| {},
+        outputs: Some(d.path()),
+    };
+    let runs = execute(&plan).unwrap();
+    assert_eq!(runs.len(), 4, "only the recorded runs: no version runs either");
+    let out = |name: &str| d.path().join("app_x").join(name).exists();
+    // Warm-ups: virtuoso, base. Round 0: virtuoso (base's agent last: primed), base (primed).
+    // Round 1, base first: its agent is last (no prime), then virtuoso (primed).
+    for name in ["virtuoso-0-prime.txt", "virtuoso-base-0-prime.txt", "virtuoso-1-prime.txt"] {
+        assert!(out(name), "{name}");
+    }
+    assert!(!out("virtuoso-base-1-prime.txt"), "its own agent was last on the device");
+}
+
+#[test]
+fn builds_with_the_same_agent_are_never_primed() {
+    use virtuoso_bench::orchestrate::{execute, Plan, AB_BASE};
+    let echo = |s: &str| if cfg!(windows) { vec!["cmd".into(), "/c".into(), format!("echo {s}")] } else { vec!["sh".into(), "-c".into(), format!("echo '{s}'")] };
+    let mut pr = tool(Some("."), &[]);
+    pr.name = "virtuoso".into();
+    pr.version_argv = echo("virtuoso 0.1.0 (agent aaaa)");
+    pr.test_argv = echo("step");
+    pr.flows_dir = ".".into();
+    let mut base = pr.clone();
+    base.name = AB_BASE.into();
+    let d = tempfile::tempdir().unwrap();
+    let tools = [pr, base];
+    let plan = Plan {
+        serial: "no-such-device",
+        platform: virtuoso_bench::tools::Platform::Android,
+        web_android_browser: None,
+        tools: &tools,
+        known: &tools,
+        scenarios: &["app/x".to_string()],
+        iterations: 2,
+        version_runs: 1,
+        progress: &|_| {},
+        checkpoint: &|_| {},
+        outputs: Some(d.path()),
+    };
+    execute(&plan).unwrap();
+    let primed = std::fs::read_dir(d.path().join("app_x")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains("prime")).count();
+    assert_eq!(primed, 0);
+}
+
 fn tool(app_flows: Option<&str>, skips: &[&str]) -> virtuoso_bench::orchestrate::Tool {
     virtuoso_bench::orchestrate::Tool {
         name: "t".into(),
@@ -181,6 +267,22 @@ fn a_tool_is_not_run_on_what_it_has_no_test_for() {
     use virtuoso_bench::orchestrate::invocation;
     assert!(invocation(&tool(Some("/app/flows"), &["invalid"]), "invalid").is_none());
     assert!(invocation(&tool(None, &[]), "app/chat").is_none());
+}
+
+#[test]
+fn the_reset_waits_for_the_systems_services_before_anything_else() {
+    // On the Windows runner's emulator the system server restarted under the runs ("Can't find
+    // service: settings", 4 of 11 launches in 46095709019): every tool's next run failed in a
+    // few hundred ms. The reset, before any run's timer, waits for the services every tool's
+    // launch needs, at most a minute, and then goes on as before.
+    use virtuoso_bench::orchestrate::reset_script;
+    let script = reset_script(&[]);
+    let wait = script.find("service check").expect("the reset checks the services");
+    assert!(wait < script.find("pm clear").unwrap(), "the services are waited for first: {script}");
+    for s in ["activity", "package", "settings", "window"] {
+        assert!(script.contains(&format!("service check {s}")), "{s}: {script}");
+    }
+    assert!(script.contains("-lt 60"), "the wait is capped: {script}");
 }
 
 #[test]
@@ -292,6 +394,23 @@ fn the_ios_reset_stops_and_clears_the_benchmark_apps_settings_included() {
     assert!(s.contains("\"$S\" ui UDID-1 appearance light"), "{s}");
     assert!(s.contains("[ \"$(\"$S\" ui UDID-1 appearance)\" = light ] ||"), "{s}");
     assert!(!s.contains("SpringBoard"), "a run that passed leaves the home screen alone: {s}");
+}
+
+#[test]
+fn the_ios_reset_undoes_the_simulator_preferences_a_tool_wrote() {
+    // maestro-runner 1.1.29 (pkg/driver/devicelab_ios_legacy/simprefs.go) writes Reduce Motion
+    // on and password AutoFill off into the simulator, and leaves them there: every tool run
+    // after it in a job inherited them (virtuoso failed app/profile 5 of 5 under Reduce Motion,
+    // passed when speedrun ran before it). Each key goes back to the simulator's default, absent.
+    use virtuoso_bench::orchestrate::{ios_reset_script, IOS_TOOL_PREFS};
+    assert_eq!(IOS_TOOL_PREFS, [("com.apple.Accessibility", "ReduceMotionEnabled"), ("com.apple.WebUI", "AutoFillPasswords")]);
+    let s = ios_reset_script("UDID-1");
+    for (domain, key) in IOS_TOOL_PREFS {
+        assert!(s.contains(&format!("\"$S\" spawn UDID-1 defaults delete {domain} {key} 2>/dev/null")), "{domain} {key}: {s}");
+    }
+    // Before the apps' clearing is waited for, so the next launch of any app reads the default.
+    let delete = s.find("defaults delete").unwrap();
+    assert!(delete < s.find("wait;").unwrap(), "{s}");
 }
 
 #[test]
@@ -424,10 +543,11 @@ fn on_ios_every_run_after_a_failure_starts_on_a_rebooted_simulator() {
 fn the_ios_reset_clears_the_apps_at_once_from_remembered_containers() {
     // The three apps are independent: each is stopped and cleared in the background, all
     // waited for. An app's data folder is remembered between resets (a reinstall moves it:
-    // a remembered folder that is gone is looked up again).
-    use virtuoso_bench::orchestrate::ios_reset_script;
+    // a remembered folder that is gone is looked up again). The preferences a tool left go back
+    // to their defaults beside them.
+    use virtuoso_bench::orchestrate::{ios_reset_script, IOS_TOOL_PREFS};
     let s = ios_reset_script("UDID-1");
-    assert_eq!(s.matches(" ) & ").count(), 3, "{s}");
+    assert_eq!(s.matches(" ) & ").count(), 3 + IOS_TOOL_PREFS.len(), "{s}");
     let wait = s.find("wait;").expect("waits for all three");
     assert!(wait < s.find("appearance light").unwrap(), "{s}");
     assert!(s.contains("virtuoso-bench-container-UDID-1-dev.speedrun.bench"), "{s}");
@@ -647,4 +767,119 @@ fn the_plan_runs_both_builds_in_turn_when_an_ab_base_is_given() {
     // In either order of the tools.
     let steps = schedule(Platform::Web, &[AB_BASE, "virtuoso"], 2);
     assert_eq!(steps, vec![Step::Warmup(0), Step::Warmup(1), Step::Run(0, 0), Step::Run(1, 0), Step::Run(1, 1), Step::Run(0, 1)]);
+}
+
+#[test]
+fn the_agent_memory_breakdown_is_taken_at_each_new_peak_and_kept_per_run() {
+    // VIRTUOSO_BENCH_AGENT_MEMINFO: the sampler takes `dumpsys meminfo` of the agent at its
+    // first sample and again each time it grows 1 MB past the last one taken, and the run's
+    // last (its peak) is kept beside its outputs.
+    use virtuoso_bench::orchestrate::{meminfo_file, worth_a_breakdown};
+    assert!(worth_a_breakdown(None, 130_000.0), "the first sample");
+    assert!(!worth_a_breakdown(Some(130_000.0), 130_900.0), "under a megabyte more");
+    assert!(worth_a_breakdown(Some(130_000.0), 131_100.0), "a megabyte more");
+    assert!(!worth_a_breakdown(Some(130_000.0), 120_000.0), "less");
+    let f = meminfo_file(std::path::Path::new("outputs"), "app/drag", "virtuoso-3");
+    assert_eq!(f, std::path::Path::new("outputs").join("meminfo").join("app_drag-virtuoso-3.txt"));
+}
+
+#[test]
+fn an_agent_activity_manager_does_not_know_is_broken_down_from_its_own_mappings() {
+    // virtuoso's and speedrun's agents are app_process processes the shell starts, not apps:
+    // `dumpsys meminfo <name>` answers "No process found" for them (run 46139460683, every dump).
+    // The breakdown then falls back to the process's own mappings in /proc, by mapping name.
+    use virtuoso_bench::orchestrate::breakdown_command;
+    let c = breakdown_command("virtuoso-agent");
+    assert!(c.contains("dumpsys meminfo virtuoso-agent"), "{c}");
+    assert!(c.contains("No process found"), "{c}");
+    assert!(c.contains("pidof virtuoso-agent"), "{c}");
+    assert!(c.contains("/proc/$p/smaps_rollup") && c.contains("/proc/$p/smaps"), "{c}");
+}
+
+#[test]
+fn a_sample_keeps_the_peak_and_breaks_the_memory_down_at_new_peaks_when_asked() {
+    use std::sync::{Arc, Mutex};
+    use virtuoso_bench::orchestrate::Sample;
+    let rss = Arc::new(Mutex::new(130_000u32));
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (r, a) = (rss.clone(), asked.clone());
+    let shell = move |cmd: &str| {
+        a.lock().unwrap().push(cmd.to_string());
+        Some(if cmd.starts_with("ps") { format!("RSS NAME\n{} virtuoso-agent\n", r.lock().unwrap()) } else { "** MEMINFO **".to_string() })
+    };
+    let mut s = Sample { names: vec!["virtuoso-agent".into()], breakdown: true, taken: None, peak: Arc::new(Mutex::new(None)), dump: Arc::new(Mutex::new(None)) };
+    s.once(&shell);
+    assert_eq!(*s.peak.lock().unwrap(), Some(130_000.0));
+    assert!(s.dump.lock().unwrap().as_deref().unwrap().starts_with("virtuoso-agent at 130000 KB RSS\n** MEMINFO **"));
+    *rss.lock().unwrap() = 130_500;
+    s.once(&shell);
+    assert_eq!(asked.lock().unwrap().iter().filter(|c| c.contains("dumpsys meminfo")).count(), 1, "under a megabyte more: no new breakdown");
+    *rss.lock().unwrap() = 132_000;
+    s.once(&shell);
+    assert_eq!(asked.lock().unwrap().iter().filter(|c| c.as_str() == virtuoso_bench::orchestrate::breakdown_command("virtuoso-agent")).count(), 2);
+    assert!(s.dump.lock().unwrap().as_deref().unwrap().starts_with("virtuoso-agent at 132000 KB"));
+    // Without one asked for (field runs): ps only.
+    let mut off = Sample { names: vec!["virtuoso-agent".into()], breakdown: false, taken: None, peak: Arc::new(Mutex::new(None)), dump: Arc::new(Mutex::new(None)) };
+    let n = asked.lock().unwrap().len();
+    off.once(&shell);
+    assert_eq!(asked.lock().unwrap()[n..], ["ps -A -o RSS,NAME".to_string()]);
+    assert!(off.dump.lock().unwrap().is_none());
+    // An agent not running: nothing.
+    *rss.lock().unwrap() = 0;
+    let mut gone = Sample { names: vec!["speedrun-agent".into()], breakdown: true, taken: None, peak: Arc::new(Mutex::new(None)), dump: Arc::new(Mutex::new(None)) };
+    gone.once(&shell);
+    assert_eq!(*gone.peak.lock().unwrap(), None);
+}
+
+#[test]
+fn a_breakdown_the_device_did_not_answer_keeps_the_peak_and_is_asked_for_again() {
+    use std::sync::{Arc, Mutex};
+    use virtuoso_bench::orchestrate::Sample;
+    let asked = Arc::new(Mutex::new(0));
+    let a = asked.clone();
+    let shell = move |cmd: &str| {
+        if cmd.starts_with("ps") {
+            return Some("RSS NAME\n130000 virtuoso-agent\n".to_string());
+        }
+        *a.lock().unwrap() += 1;
+        None
+    };
+    let mut s = Sample { names: vec!["virtuoso-agent".into()], breakdown: true, taken: None, peak: Arc::new(Mutex::new(None)), dump: Arc::new(Mutex::new(None)) };
+    s.once(&shell);
+    s.once(&shell);
+    assert_eq!(*s.peak.lock().unwrap(), Some(130_000.0));
+    assert!(s.dump.lock().unwrap().is_none());
+    assert_eq!(*asked.lock().unwrap(), 2, "none taken: the next sample asks again");
+}
+
+#[test]
+fn a_breakdown_is_asked_for_by_a_non_empty_setting() {
+    use std::ffi::OsStr;
+    use virtuoso_bench::orchestrate::meminfo_wanted;
+    assert!(meminfo_wanted(Some(OsStr::new("1"))));
+    assert!(!meminfo_wanted(Some(OsStr::new(""))));
+    assert!(!meminfo_wanted(None));
+}
+
+#[test]
+fn a_sampler_with_no_device_to_ask_finishes_with_no_peak_and_no_breakdown() {
+    use virtuoso_bench::orchestrate::AgentSampler;
+    let s = AgentSampler::start("virtuoso-no-such-device", vec!["virtuoso-agent".into()], true);
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    assert_eq!(s.finish_with_breakdown(), (None, None));
+    let s = AgentSampler::start("virtuoso-no-such-device", vec!["virtuoso-agent".into()], false);
+    assert_eq!(s.finish(), None);
+}
+
+#[test]
+fn a_runs_breakdown_is_written_beside_its_outputs() {
+    use virtuoso_bench::orchestrate::keep_breakdown;
+    let dir = std::env::temp_dir().join(format!("vb-meminfo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    keep_breakdown(Some(&dir), "app/drag", "virtuoso-0", Some("** MEMINFO **".into()));
+    assert_eq!(std::fs::read_to_string(dir.join("meminfo").join("app_drag-virtuoso-0.txt")).unwrap(), "** MEMINFO **");
+    keep_breakdown(Some(&dir), "launch", "virtuoso-0", None);
+    assert!(!dir.join("meminfo").join("launch-virtuoso-0.txt").exists(), "none taken");
+    keep_breakdown(None, "launch", "virtuoso-1", Some("x".into()));
+    let _ = std::fs::remove_dir_all(&dir);
 }

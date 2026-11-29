@@ -250,7 +250,7 @@ final class Server {
                 input.key(num(r, "code"));
                 break;
             case "type":
-                o.put("skipped", input.type((String) r.get("text")));
+                o.put("skipped", input.type((String) r.get("text"), bool(r, "resume")));
                 break;
             case "erase":
                 o.put("deleted", input.erase(num(r, "count")));
@@ -260,7 +260,7 @@ final class Server {
                 break;
             case "settle":
                 if (bool(r, "trace")) settle.trace = true;
-                settle.waitSettled(num(r, "quiet"), num(r, "nochange"), num(r, "timeout"), bool(r, "focus"), (String) r.get("until"), o);
+                settle.waitSettled(num(r, "quiet"), num(r, "nochange"), num(r, "timeout"), bool(r, "focus"), (String) r.get("until"), (String) r.get("link"), o);
                 // read: the screen it settled on, for the host's next lookup (a request saved).
                 if (bool(r, "read")) {
                     o.put("seq", settle.seq());

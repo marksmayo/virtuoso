@@ -8,7 +8,7 @@ use crate::screen::{Element, Rect, ScreenTree};
 use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub struct WebDevice {
@@ -55,12 +55,17 @@ pub struct WebDevice {
     spare: Option<String>,
     /// Chrome was launched by virtuoso (not attached to): its tabs are all the flow's.
     launched: bool,
+    /// The flow's tabs open in a browser context of their own (a Chrome virtuoso launched, on a
+    /// system `flow_contexts` names).
+    contexts: bool,
+    /// That context (as Playwright and e2e run a test): made by the first page, kept by a plain
+    /// launch, dropped for a new one by a clearState launch; it goes with the browser.
+    context: Option<String>,
+    /// The permissions the flow set in its context (see `set_permission`).
+    granted: Vec<Value>,
     /// A Chrome virtuoso launched (a new profile) that no page has been to yet: no site has
     /// stored anything in it.
     been_nowhere: bool,
-    /// When the last input went to the page: the settle after it can't find the page quiet
-    /// before its quiet's length has passed since.
-    input_at: Option<Instant>,
     /// The next step starts with a lookup: a settle brings the screen it held still on back.
     next_reads: bool,
     /// The round trip the last screen read handed out was the settle's still screen at: while
@@ -69,10 +74,29 @@ pub struct WebDevice {
     /// The last read (`last`): how many waits on Chrome there had been, and when. A look
     /// straight after it, with nothing sent since, is that read (see `screen`).
     read_at: Option<(u64, Instant)>,
+    /// A tab the page opened on Firefox, still on the blank document it starts with (its session,
+    /// and when it opened): not still until its page has loaded (see `opened_tab_loading`).
+    opening: Option<(String, Instant)>,
+    /// A Firefox virtuoso launched: where, and whether headless (a stuck one is started afresh).
+    firefox: Option<(PathBuf, bool)>,
+    /// A wait's last look (`screen_after_change`): the round trip it was, the page's change
+    /// count as it was read, and whether the page had changed since the look before.
+    watch: Option<(u64, u64, bool)>,
     /// How the last Launch app went, and whether its `launch:` line is still to be printed
     /// (until its settle is seen, the next launch, or the close).
     launch_split: Option<LaunchSplit>,
     launch_untold: bool,
+    /// Whether the first input after a navigation waits until the page takes input (see
+    /// `confirm_input_delivery`), and whether that is still to be done for the page open.
+    confirm_input: bool,
+    unconfirmed: bool,
+    /// Whether a scroll's drag can leave the page moving (Chrome on a phone kept one flinging
+    /// after the drag), so what it found is waited for still first (see `scroll_still`): on a
+    /// device, or switched on (`wait_out_scrolls`).
+    wait_scrolls: bool,
+    /// The page's count of scrolls as the screen was read after a scroll's drag, while that
+    /// drag's page is still to be seen still.
+    scroll_base: Option<f64>,
 }
 
 /// What a scroll's drag brought back with it: as of round trip `at`.
@@ -89,6 +113,15 @@ struct Recording {
     frames: std::path::PathBuf,
     count: u32,
     started: Instant,
+}
+
+/// Whether a Chrome virtuoso launched runs the flow in a browser context of its own, on this
+/// system (`std::env::consts::OS`). On Windows, a new profile's first page waited ~730 ms for
+/// its cookie store to load from disk (round 4's trace), and a context's store is in memory: a
+/// flow ran 763 ms sooner there (12 of 12 paired runs). On Linux the same was slower on every
+/// measure (#109), and macOS was not measured: both keep the profile's default context.
+pub fn flow_contexts(os: &str) -> bool {
+    os == "windows"
 }
 
 /// A flow's permission name as the browser's (`None`: the web has no such permission).
@@ -165,6 +198,63 @@ fn navigate_again(error: &str, tries: u32) -> Option<Duration> {
 /// How long a page has to load before `launchApp` gives up on it.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a Firefox tab has to have a document in it before a navigation there gives up.
+const TAB_READY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Whether Firefox refused a call on a tab because the tab had no document in it yet. Firefox
+/// waits 100 ms for one, then says "DiscardedBrowsingContextError: BrowsingContext does no longer
+/// exist" though the tab is there: on a busy machine a new tab's content process can take
+/// seconds to start. (A tab really gone is "not found" by its id.)
+pub fn tab_not_ready(error: &str) -> bool {
+    error.contains("DiscardedBrowsingContextError: BrowsingContext does no longer exist")
+}
+
+/// `call` made until the tab it is on is ready for it (see `tab_not_ready`), a pause between
+/// tries, until `wait` is up: its answer.
+pub fn when_tab_ready<T>(wait: Duration, pause: Duration, mut call: impl FnMut() -> Result<T>) -> Result<T> {
+    let start = Instant::now();
+    loop {
+        match call() {
+            Err(e) if tab_not_ready(&e.to_string()) => {
+                if start.elapsed() >= wait {
+                    return Err(e.context(format!("the tab was still not ready after {:?}", start.elapsed())));
+                }
+                std::thread::sleep(pause);
+            }
+            r => return r,
+        }
+    }
+}
+
+/// Whether `e`, a launch's failure, says the browser is stuck: a new tab that never had a
+/// document in it, a tab whose own browser is gone from under it, or a call never answered.
+/// (A stuck Firefox on a Windows runner was met each of these ways.)
+pub fn browser_stuck(e: &anyhow::Error) -> bool {
+    e.chain().map(|c| c.to_string()).any(|m| tab_not_ready(&m) || m.contains("browser is null") || (m.starts_with("Chrome did not answer ") && m.contains(" within ")))
+}
+
+/// `launch(false)`'s answer, or, should the browser be stuck (see `browser_stuck`), once more
+/// `launch(true)`'s: the launch again in a browser started afresh. Once at most: stuck again,
+/// it says so.
+pub fn with_one_restart<T>(mut launch: impl FnMut(bool) -> Result<T>) -> Result<T> {
+    match launch(false) {
+        Err(e) if browser_stuck(&e) => launch(true).map_err(|e| if browser_stuck(&e) { e.context("the browser was stuck again after a restart: a new tab of its had no document in it either") } else { e }),
+        r => r,
+    }
+}
+
+/// A Firefox's start, made once more should it be stuck from its start (see `browser_stuck`:
+/// seen on Windows runners, its session's subscribe never answered). The stuck one is gone
+/// by then: its failed start dropped it, its processes stopped, ahead of the second start.
+fn start_firefox<B>(mut start: impl FnMut() -> Result<B>) -> Result<B> {
+    with_one_restart(|again| {
+        if again {
+            eprintln!("the browser was stuck at its start: started afresh");
+        }
+        start()
+    })
+}
+
 /// `scheme://host[:port]` of a URL, what a site's storage is kept under.
 pub fn origin(url: &str) -> Result<String> {
     let (scheme, rest) = url.split_once("://").ok_or_else(|| anyhow!("not a URL: {url}"))?;
@@ -179,6 +269,36 @@ impl WebDevice {
     /// A Chrome of its own, headless or not.
     pub fn launch(path: &Path, headless: bool) -> Result<WebDevice> {
         WebDevice::on(Browser::launch(path, headless)?, true)
+    }
+
+    /// A Firefox of its own, headless or not, driven over WebDriver BiDi.
+    pub fn launch_firefox(path: &Path, headless: bool) -> Result<WebDevice> {
+        WebDevice::launch_firefox_as(path, headless, None)
+    }
+
+    /// A Firefox of its own as `phone` if any: launched with the phone's touch (the whole
+    /// browser's, set at its start), and every tab given the phone's screen and user agent.
+    pub fn launch_firefox_as(path: &Path, headless: bool, phone: Option<Phone>) -> Result<WebDevice> {
+        let mut d = start_firefox(|| WebDevice::on(Browser::firefox_as(path, headless, phone.as_ref())?, true))?;
+        d.firefox = Some((path.to_path_buf(), headless));
+        if let Some(p) = phone {
+            d.emulate(p)?;
+        }
+        Ok(d)
+    }
+
+    /// The Firefox virtuoso launched, stopped and started afresh: no tab of the old one is kept.
+    /// A phone it was emulating is the new one's from its start (its touch is set at launch).
+    #[doc(hidden)]
+    pub fn restart_browser(&mut self) -> Result<()> {
+        let Some((path, headless)) = self.firefox.clone() else { bail!("only a Firefox virtuoso launched is restarted") };
+        // The stuck one stopped first: its processes would hold back the new one's start.
+        self.browser.end_firefox();
+        let mut fresh = WebDevice::launch_firefox_as(&path, headless, self.phone.take())?;
+        // What the flow set on the device, kept for the new browser's tabs.
+        (fresh.viewport, fresh.batched_drags, fresh.next_types, fresh.next_reads) = (self.viewport, self.batched_drags, self.next_types, self.next_reads);
+        *self = fresh;
+        Ok(())
     }
 
     /// A Chrome of its own, emulating `phone` if any. Headless, its window is the phone's size:
@@ -205,14 +325,28 @@ impl WebDevice {
         };
         let infos = targets["targetInfos"].as_array().map(Vec::as_slice).unwrap_or_default();
         let known = infos.iter().filter_map(|t| t["targetId"].as_str().map(String::from)).collect();
-        let spare = infos.iter().find(|t| launched && t["type"] == "page" && t["url"] == "about:blank").and_then(|t| t["targetId"].as_str().map(String::from));
-        Ok(WebDevice { browser, page: None, last_navigation: None, under: Vec::new(), dialog: None, last: None, known, worlds: Default::default(), viewport: None, phone: None, android: None, view: (0.0, 0.0, false), ahead: None, recording: None, typed: false, next_types: false, spare, launched, been_nowhere: launched, batched_drags: true, input_at: None, next_reads: false, settled_read: None, read_at: None, launch_split: None, launch_untold: false })
+        // (Not Firefox's: on a slow machine it discards its first tab's context early, and a
+        // page opened there was gone. A tab of the flow's own is opened instead.)
+        let spare = infos.iter().find(|t| launched && !browser.is_firefox() && t["type"] == "page" && t["url"] == "about:blank").and_then(|t| t["targetId"].as_str().map(String::from));
+        // A context per flow is Chrome's (see `flow_contexts`): Firefox's first page stall was
+        // never measured, nor its contexts driven.
+        let contexts = launched && !browser.is_firefox() && flow_contexts(std::env::consts::OS);
+        Ok(WebDevice { browser, page: None, last_navigation: None, under: Vec::new(), dialog: None, last: None, known, worlds: Default::default(), viewport: None, phone: None, android: None, view: (0.0, 0.0, false), ahead: None, recording: None, typed: false, next_types: false, spare, launched, contexts, context: None, granted: Vec::new(), been_nowhere: launched, batched_drags: true, next_reads: false, settled_read: None, read_at: None, watch: None, launch_split: None, launch_untold: false, confirm_input: false, unconfirmed: false, opening: None, firefox: None, wait_scrolls: false, scroll_base: None })
     }
 
     /// Whether a drag target's swipe goes in batched sends (the default off an Android device).
     #[doc(hidden)]
     pub fn set_batched_drags(&mut self, on: bool) {
         self.batched_drags = on;
+    }
+
+    /// Whether what a scroll's drag found is waited for still first, as on a device (see
+    /// `scroll_still`), for a desktop page. (Not inlined into the tests that call it: its lines
+    /// count as theirs.)
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn wait_out_scrolls(&mut self, on: bool) {
+        self.wait_scrolls = on;
     }
 
     /// The Chrome already running at `ws_url`.
@@ -240,6 +374,13 @@ impl WebDevice {
         self.page_calls(&[(method, params)])
     }
 
+    /// Whether the flow's tabs open in a browser context of their own, in a Chrome virtuoso
+    /// launched (by default on the systems `flow_contexts` names), before its first launch: the
+    /// tests run that way on every system.
+    pub fn use_flow_contexts(&mut self, on: bool) {
+        self.contexts = self.launched && on;
+    }
+
     /// Calls on the page sent at once (see `Cdp::calls`): the last one's result.
     /// How many times this device has waited on Chrome: each call, or batch of calls, is one.
     pub fn round_trips(&self) -> u64 {
@@ -258,9 +399,6 @@ impl WebDevice {
         let session = self.page.as_ref().map(|p| p.session.clone()).ok_or_else(|| anyhow!("no page is open: launchApp first"))?;
         let opening = |e: &Value| e["method"] == "Page.javascriptDialogOpening" && e["sessionId"] == session.as_str();
         let answer = self.browser.cdp.calls(Some(&session), calls, &opening)?;
-        if calls.iter().any(|(m, _)| m.starts_with("Input.")) {
-            self.input_at = Some(Instant::now());
-        }
         match answer {
             crate::chrome::Answer::Reply(v) => Ok(v),
             crate::chrome::Answer::Stopped(e) => {
@@ -320,13 +458,27 @@ impl WebDevice {
                 ];
                 calls.extend(self.screen_calls());
                 self.browser.cdp.calls(Some(session.as_str()), &calls, &|_| false)?;
+                // Firefox tells of the tab while it is still on its blank first document, its
+                // page not yet answered: a read there is of nothing.
+                if self.browser.is_firefox() && p["targetInfo"]["url"] == "about:blank" {
+                    self.opening = Some((session.clone(), Instant::now()));
+                }
                 if let Some(old) = self.page.replace(Page { target, session }) {
                     self.under.push(old);
                 }
                 self.dialog = None;
             }
+            // The opened tab's page has loaded: the tracker made sure of in it (its preload
+            // script can have come after the page began).
+            "Page.loadEventFired" if self.opening.as_ref().is_some_and(|(s, _)| e["sessionId"] == s.as_str()) => {
+                let (session, _) = self.opening.take().expect("opening");
+                self.browser.cdp.call(Some(&session), "Runtime.evaluate", json!({"expression": TRACKER_JS}))?;
+            }
             "Target.detachedFromTarget" | "Target.targetDestroyed" => {
                 let gone = p["targetId"].as_str().or_else(|| p["sessionId"].as_str()).unwrap_or_default();
+                if self.opening.as_ref().is_some_and(|(s, _)| s == gone) {
+                    self.opening = None;
+                }
                 if self.page.as_ref().is_some_and(|pg| pg.target == gone || pg.session == gone) {
                     self.page = self.under.pop();
                     self.dialog = None;
@@ -418,15 +570,19 @@ impl WebDevice {
         // After the frames, two tasks: a page renders what a scroll brought in in a task of its
         // own after the scroll's frame (React's scheduler posts one), and a read in that frame
         // still had the rows of before.
-        let looks = format!("r({{state: window.__virtuoso ? window.__virtuoso.state() : null, screen: {}}})", *SCREEN_AS_JSON);
+        let looks = format!("r({{state: window.__virtuoso ? window.__virtuoso.state() : null, scrolls: window.__virtuoso ? window.__virtuoso.scrolls : null, screen: {}}})", *SCREEN_AS_JSON);
         let hops = format!("{{ const after = window.__virtuoso && __virtuoso.after || (f => setTimeout(f, 0)); after(() => after(() => {looks})); }}");
         let wait = (0..n).fold(hops, |inner, _| format!("requestAnimationFrame(() => {inner})"));
         let mut v = self.evaluate(&format!("new Promise(r => {wait})"))?;
         let at = self.round_trips();
         let mut take = |k: &str| v.as_object_mut().and_then(|o| o.remove(k));
         let state = take("state").unwrap_or(Value::Null);
+        let scrolls = take("scrolls").and_then(|v| v.as_f64());
         let screen = take("screen").map(screen_read).filter(Value::is_object);
         self.ahead = Some(Ahead { at, state: Some(state), screen, settled: false });
+        if self.wait_scrolls || self.android.is_some() {
+            self.scroll_base = scrolls;
+        }
         Ok(())
     }
 
@@ -467,6 +623,50 @@ impl WebDevice {
         Ok(())
     }
 
+    /// Before the first input after a navigation (with `confirm_input`): back once the page takes
+    /// input. Chrome on the emulator dropped every input for up to 4 s after a load, the page
+    /// visible, focused, hydrated and painted all the while (web-android-bench 46082418803), and
+    /// a flow's first taps and keys did nothing. A mouse move to the input's own point (screen
+    /// terms: placed as a mouse tap there is) goes until the page has seen one, again every
+    /// INPUT_LOOK, at most INPUT_CAP; a pixel aside each other time, so each is a move. A tap
+    /// moves there itself: the page sees nothing it would not have.
+    ///
+    /// The moves are seen by the page's own window: over a frame they go to the frame's
+    /// document, and the check waited out its cap (web-android-bench 46087583020: iframe_form's
+    /// first tap, 5.2 s). Over a frame it moves at the page's corner, as a key's check does.
+    ///
+    /// Whether it waited (the page had not taken the first move): what was found before may
+    /// have moved meanwhile (stale_dom's list rebuilds each second, and the tap went to a decoy).
+    fn confirm_input(&mut self, (x, y): (i32, i32)) -> Result<bool> {
+        if !std::mem::take(&mut self.unconfirmed) || self.dialog.is_some() {
+            return Ok(false);
+        }
+        // A mouse event is placed in the page's terms on a device (see `taps`), the screen's on
+        // the desktop; the page's own terms for the frame check.
+        let (dx, dy) = if self.android.is_some() { (self.view.0, self.view.1) } else { (0.0, 0.0) };
+        let (cx, cy) = (x as f64 + dx, y as f64 + dy);
+        let seen = format!(
+            "(() => {{ if (window.__virtuosoMoved === undefined) {{ window.__virtuosoMoved = 0; addEventListener('mousemove', () => {{ window.__virtuosoMoved++; }}, true); }} const e = document.elementFromPoint({cx}, {cy}); return [window.__virtuosoMoved, !!e && /^(IFRAME|FRAME|OBJECT|EMBED)$/.test(e.tagName)]; }})()"
+        );
+        let r = self.evaluate(&seen)?;
+        let before = r[0].as_i64().unwrap_or(0);
+        let (x, y) = if r[1] == json!(true) { KEYS_CHECKED_AT } else { (x, y) };
+        let look = format!(
+            "new Promise(r => {{ const end = performance.now() + {}; const look = () => window.__virtuosoMoved > {before} || performance.now() > end ? r(window.__virtuosoMoved > {before}) : setTimeout(look, 5); look(); }})",
+            INPUT_LOOK.as_millis()
+        );
+        let deadline = Instant::now() + INPUT_CAP;
+        let mut n = 0u32;
+        loop {
+            let px = x as f64 + dx + (n % 2) as f64;
+            self.page_call("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": px, "y": y as f64 + dy, "button": "none"}))?;
+            if self.evaluate(&look)? == json!(true) || Instant::now() >= deadline {
+                return Ok(n > 0);
+            }
+            n += 1;
+        }
+    }
+
     /// The dialog's answer: accepted or not, with a prompt's text.
     fn answer_dialog(&mut self, accept: bool) -> Result<()> {
         let Some(d) = self.dialog.take() else { return Ok(()) };
@@ -496,14 +696,30 @@ impl WebDevice {
         ScreenTree::new(elements, w, h)
     }
 
-    /// A fresh tab (the one a launched Chrome started with, the first time), attached to with a
-    /// session of its own, its page events on. Back with when it was attached to.
+    /// A fresh tab, attached to with a session of its own, its page events on. Where flows run in
+    /// a context of their own (see `flow_contexts`), in that context (made now, the first time),
+    /// the blank tab Chrome started with left open in the default one; elsewhere the tab a
+    /// launched Chrome started with, the first time. Back with when it was attached to.
     fn open_page(&mut self) -> Result<Instant> {
-        let target = match self.spare.take() {
-            Some(t) => t,
-            None => self.browser.cdp.call(None, "Target.createTarget", json!({"url": "about:blank"}))?["targetId"].as_str().unwrap_or_default().to_string(),
+        let target = match self.flow_context()? {
+            Some(context) => self.browser.cdp.call(None, "Target.createTarget", json!({"url": "about:blank", "browserContextId": context}))?["targetId"].as_str().unwrap_or_default().to_string(),
+            None => match self.spare.take() {
+                Some(t) => t,
+                None => self.browser.cdp.call(None, "Target.createTarget", json!({"url": "about:blank"}))?["targetId"].as_str().unwrap_or_default().to_string(),
+            },
         };
         self.known.insert(target.clone());
+        if self.browser.is_firefox() {
+            // Made in the background (in the foreground, made beside a first tab Firefox had
+            // discarded, it failed): brought to the front, or its frames are held back.
+            // (A tab just made can be not yet ready to: tried again shortly, a few times.)
+            for _ in 0..5 {
+                if self.browser.cdp.call(None, "browsingContext.activate", json!({"context": target})).is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         let session = self.browser.cdp.call(None, "Target.attachToTarget", json!({"targetId": target, "flatten": true}))?["sessionId"].as_str().unwrap_or_default().to_string();
         let attached = Instant::now();
         self.page = Some(Page { target, session });
@@ -514,21 +730,48 @@ impl WebDevice {
         Ok(attached)
     }
 
-    /// The screen every tab is given: the phone emulated (its size, scale, touch and user
-    /// agent), else the viewport an orientation asked for, else Chrome's own window.
-    fn screen_calls(&self) -> Vec<(&'static str, Value)> {
-        let mut calls = Vec::new();
-        let (w, h) = self.viewport.or(self.phone.as_ref().map(|p| (p.width, p.height))).unwrap_or_default();
-        match &self.phone {
-            Some(p) => {
-                calls.push(("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": p.scale, "mobile": true})));
-                calls.push(("Emulation.setTouchEmulationEnabled", json!({"enabled": true, "maxTouchPoints": 5})));
-                calls.push(("Emulation.setUserAgentOverride", json!({"userAgent": p.user_agent, "platform": "Linux armv81"})));
-            }
-            None if self.viewport.is_some() => calls.push(("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": 0, "mobile": false}))),
-            None => {}
+    /// The flow's browser context where flows run in one (a Chrome virtuoso launched, on a system
+    /// `flow_contexts` names), made the first time it is needed (a page, a permission), with the
+    /// permissions the flow set so far given to it (a clearState launch's new context keeps
+    /// them, as clearing a site's data does); none elsewhere.
+    fn flow_context(&mut self) -> Result<Option<String>> {
+        if !self.contexts {
+            return Ok(None);
         }
-        calls
+        if let Some(c) = &self.context {
+            return Ok(Some(c.clone()));
+        }
+        let c = self.browser.cdp.call(None, "Target.createBrowserContext", json!({}))?["browserContextId"].as_str().unwrap_or_default().to_string();
+        self.context = Some(c.clone());
+        for mut p in self.granted.clone() {
+            p["browserContextId"] = json!(c);
+            self.browser.cdp.call(None, "Browser.setPermission", p)?;
+        }
+        Ok(Some(c))
+    }
+
+    /// A permission set for the flow's sites (`Browser.setPermission`'s parameters), in its
+    /// context when it has one, and kept for a context made after.
+    fn set_permission(&mut self, params: Value) -> Result<()> {
+        let mut call = params.clone();
+        if let Some(c) = self.flow_context()? {
+            call["browserContextId"] = json!(c);
+            self.granted.push(params);
+        }
+        self.browser.cdp.call(None, "Browser.setPermission", call)?;
+        Ok(())
+    }
+
+    /// The screen every tab is given (see `screen_calls`).
+    fn screen_calls(&self) -> Vec<(&'static str, Value)> {
+        screen_calls(self.phone.as_ref(), self.viewport, self.browser.is_firefox())
+    }
+
+    /// Whether the first input after each navigation first makes sure the page takes input: a
+    /// pointer move to its point, sent again until the page has seen one. On for Chrome on an
+    /// Android device.
+    pub fn confirm_input_delivery(&mut self, on: bool) {
+        self.confirm_input = on;
     }
 
     /// Every tab from now on (and the one open) emulates `phone`.
@@ -541,6 +784,41 @@ impl WebDevice {
         Ok(())
     }
 
+    /// `launchApp` in this browser as it is.
+    fn launch_once(&mut self, app: &str, opts: &LaunchOptions) -> Result<()> {
+        // A launch before whose settle went unseen is told now.
+        self.tell_launch();
+        let began = Instant::now();
+        // On a device, a page this machine serves is reached through an adb reverse of its port.
+        if let (Some(link), Some(port)) = (&mut self.android, local_port(app)) {
+            link.reverse(port)?;
+        }
+        let mut attached = None;
+        if opts.stop_app || self.page.is_none() {
+            self.stop_app(app)?;
+            // clearState in a context a page has been to: dropped, and the page opened in a new
+            // one, where no site has stored anything.
+            if opts.clear_state && !self.been_nowhere {
+                if let Some(c) = self.context.take() {
+                    self.browser.cdp.call(None, "Target.disposeBrowserContext", json!({"browserContextId": c}))?;
+                    self.been_nowhere = true;
+                }
+            }
+            attached = Some(self.open_page()?);
+            if opts.clear_state {
+                self.clear_state(app)?;
+            }
+        }
+        let navigating = Instant::now();
+        self.navigate(app)?;
+        // `navigate` keeps its navigation's times as it goes.
+        let navigation = self.last_navigation.clone().expect("the navigation's times");
+        let (attach, setup) = (attached.map(|a| a - began), attached.map(|a| navigating - a));
+        self.launch_split = Some(LaunchSplit { attach, setup, navigation, settle: None });
+        self.launch_untold = true;
+        Ok(())
+    }
+
     /// The page goes to `url`; back once it has loaded. A navigation aborted (net::ERR_ABORTED:
     /// on a slow machine the tab Chrome started with can still be loading its own blank page,
     /// which cuts the flow's short) goes again, up to NAVIGATE_TRIES in all; one the machine had
@@ -548,7 +826,16 @@ impl WebDevice {
     /// document already open (its URL but for the fragment) loads nothing: there at once. A
     /// dialog the page opens as it loads holds its load until answered: back with it open.
     fn navigate(&mut self, url: &str) -> Result<()> {
+        // A Firefox tab can have no document in it yet (a busy machine's new tab, its content
+        // process still starting): Firefox refuses the navigation before making it, and it is
+        // asked for again in the same tab once there is one. (A fresh tab instead waits on a
+        // process of its own: seen on a busy Windows runner, tab after tab.)
+        when_tab_ready(TAB_READY_TIMEOUT, Duration::from_millis(50), || self.navigate_once(url))
+    }
+
+    fn navigate_once(&mut self, url: &str) -> Result<()> {
         self.been_nowhere = false;
+        self.unconfirmed = self.confirm_input;
         let start = Instant::now();
         let r = self.navigate_timed(url, start);
         if let Some(n) = &self.last_navigation {
@@ -603,6 +890,15 @@ impl WebDevice {
 
 /// A navigation that took this long or more is told of on the error output, its times split.
 const SLOW_NAVIGATION: Duration = Duration::from_millis(1500);
+
+/// How long a check that the page takes input waits for it to see a move before sending another,
+/// and the longest the check goes on (then the input goes as it would have).
+const INPUT_LOOK: Duration = Duration::from_millis(50);
+const INPUT_CAP: Duration = Duration::from_secs(5);
+
+/// Where a key that is the first input after a navigation checks the page takes input: a key
+/// has no point of its own, and the page's corner is the least likely to hover anything.
+const KEYS_CHECKED_AT: (i32, i32) = (0, 0);
 
 /// How a page's navigation went: how many times it was asked for (an aborted one is asked
 /// again), how long Chrome took to answer the last ask (it answers once the response has
@@ -720,6 +1016,10 @@ const TRACKER_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/web_tracker.js"
 /// tracker not there yet.
 const SETTLE_POLL: Duration = Duration::from_millis(10);
 
+/// How long a tab a page opened has to load its page before a settle reads it as it is (the
+/// tracker's own wait for a tab the page opens).
+const OPENED_WAIT: Duration = Duration::from_secs(5);
+
 /// What Chrome keeps of a finger's drag before it scrolls (measured: a 300 px drag moved an
 /// emulated phone's list 285 px).
 const TOUCH_SLOP: i32 = 15;
@@ -738,11 +1038,34 @@ pub fn web_quiet(on_device: bool) -> Duration {
     Duration::from_millis(if on_device { 100 } else { 10 })
 }
 
+/// The longest a page a scroll's drag left moving is waited for still: a fling Chrome keeps
+/// going is over well within it.
+const SCROLL_STILL_CAP: Duration = Duration::from_millis(1500);
+
+/// How long without a scroll a page a drag left moving is taken to be still: longer than a busy
+/// emulator's dropped frames (a few at 16 ms), short beside the tap it holds back.
+const SCROLL_STILL_FOR: Duration = Duration::from_millis(150);
+
 /// How many frames a scroll's drag waits before the screen is read: one in a desktop Chrome,
 /// where the scroll has landed by then (with none, a table was read still moving), two in
 /// Chrome on a device (an emulator's, slower by far).
 pub fn scroll_frames(on_device: bool) -> u32 {
     if on_device { 2 } else { 1 }
+}
+
+/// A compressed swipe of `ms` on a page `age` old: how long the page is given first, and how
+/// much of the swipe is then in its past (`lead`: the swipe's press is dated that long ago). All
+/// of it on a page older than the swipe is long (and 5 ms more, kept clear of the page's
+/// beginning: an event is not dated before its page); else all the page's age but those 5 ms.
+pub fn swipe_lead(ms: u64, age: Duration) -> (Duration, Duration) {
+    let clear = Duration::from_millis(5);
+    (clear.saturating_sub(age), age.saturating_sub(clear).min(Duration::from_millis(ms)))
+}
+
+/// When move `i` of a swipe's `steps` is due, from the moment its press goes: its time in the
+/// swipe, less what of the swipe is already past.
+pub fn swipe_due(ms: u64, steps: i32, i: i32, lead: Duration) -> Duration {
+    Duration::from_millis(ms * i as u64 / steps as u64).saturating_sub(lead)
 }
 
 /// How long a long press holds on the web: as asked, but no more than 520 ms. A page takes a
@@ -778,6 +1101,26 @@ fn until_expression(quiet: Duration, up_to: Duration, with_screen: bool) -> Stri
         quiet.as_millis(),
         up_to.as_millis(),
         SETTLE_POLL.as_millis()
+    )
+}
+
+/// The expression a wait's look waits in the page with (the tracker's `next`), answering
+/// `[changes, changed, screen]`: the page's change count, whether it changed while waited on,
+/// and the screen as read then. `after` is the look before, when nothing has gone to Chrome
+/// since: its change count, and whether the page had changed then (it is then looked at no
+/// sooner than `SAME_LOOK` on: its changes are not what the wait is for). With none, the page
+/// is given a poll's time (or a change) first. Null before the tracker is there.
+pub fn next_expression(wait: Duration, after: Option<(u64, bool)>) -> String {
+    let ms = |d: Duration| d.as_millis();
+    let (cap, since, floor) = match after {
+        Some((seq, changed)) => (wait.min(SAME_LOOK), seq.to_string(), if changed { wait.min(SAME_LOOK) } else { Duration::ZERO }),
+        None => (wait.min(SETTLE_POLL), "null".to_string(), wait.min(SETTLE_POLL)),
+    };
+    format!(
+        "window.__virtuoso && __virtuoso.next ? (() => {{ const v = __virtuoso, was = {since} === null ? v.seq : {since}; return v.next({}, was, {}).then(() => [v.seq, v.seq !== was, {}]); }})() : null",
+        ms(cap),
+        ms(floor),
+        SCREEN_AS_JSON.as_str()
     )
 }
 
@@ -841,6 +1184,18 @@ pub fn key_event(key: Key) -> Option<(&'static str, &'static str, u32, &'static 
 }
 
 impl WebDevice {
+    /// A screen read (the screen script's answer) as the tree, kept as the last read.
+    fn read(&mut self, mut v: Value) -> Result<ScreenTree> {
+        let view = &v["view"];
+        self.view = (view[0].as_f64().unwrap_or(0.0), view[1].as_f64().unwrap_or(0.0), view[2].as_bool().unwrap_or(false));
+        self.add_other_origin_frames(&mut v)?;
+        let origin = v["origin"].as_str().unwrap_or_default().to_string();
+        let tree = tree_from(v, &origin)?;
+        self.last = Some(tree.clone());
+        self.read_at = Some((self.round_trips(), Instant::now()));
+        Ok(tree)
+    }
+
     /// The mouse moved to a point and pressed there: together, one wait on Chrome.
     fn move_and_press(&mut self, x: i32, y: i32) -> Result<()> {
         let m = "Input.dispatchMouseEvent";
@@ -898,11 +1253,32 @@ fn mouse_params(kind: &str, x: i32, y: i32, clicks: u32) -> Value {
     p
 }
 
+/// The screen every tab is given: the phone emulated (its size, scale, touch and user agent,
+/// Firefox for Android's in Firefox), else the viewport an orientation asked for, else the
+/// browser's own window.
+fn screen_calls(phone: Option<&Phone>, viewport: Option<(i32, i32)>, firefox: bool) -> Vec<(&'static str, Value)> {
+    let mut calls = Vec::new();
+    let (w, h) = viewport.or(phone.map(|p| (p.width, p.height))).unwrap_or_default();
+    match phone {
+        Some(p) => {
+            let agent = if firefox { p.firefox_user_agent } else { p.user_agent };
+            calls.push(("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": p.scale, "mobile": true})));
+            calls.push(("Emulation.setTouchEmulationEnabled", json!({"enabled": true, "maxTouchPoints": 5})));
+            calls.push(("Emulation.setUserAgentOverride", json!({"userAgent": agent, "platform": "Linux armv81"})));
+        }
+        None if viewport.is_some() => calls.push(("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": 0, "mobile": false}))),
+        None => {}
+    }
+    calls
+}
+
 /// What `--device` names on the web.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     /// The Chrome installed where virtuoso looks (or VIRTUOSO_CHROME).
     Chrome,
+    /// The Firefox installed where virtuoso looks (or VIRTUOSO_FIREFOX), over WebDriver BiDi.
+    Firefox,
     /// A browser already running, by its WebSocket.
     Attach(String),
     /// A Chrome at this path.
@@ -914,6 +1290,8 @@ pub enum Target {
 pub fn target(device: &str) -> Target {
     if device.eq_ignore_ascii_case("chrome") {
         Target::Chrome
+    } else if device.eq_ignore_ascii_case("firefox") {
+        Target::Firefox
     } else if device.eq_ignore_ascii_case("android") {
         Target::Android(None)
     } else if let Some(serial) = device.strip_prefix("android:") {
@@ -1044,6 +1422,8 @@ fn android_chrome(serial: Option<&str>) -> Result<WebDevice> {
     let mut d = when_listening(LOAD_TIMEOUT, &serial, &|| WebDevice::attach(&format!("ws://127.0.0.1:{port}/devtools/browser")))?;
     d.android = Some(link);
     d.batched_drags = false;
+    // Chrome there can drop input for seconds after a load (see `confirm_input`).
+    d.confirm_input = true;
     Ok(d)
 }
 
@@ -1055,6 +1435,8 @@ pub struct Phone {
     pub height: i32,
     pub scale: f64,
     pub user_agent: &'static str,
+    /// Its user agent in Firefox: Firefox for Android's (Chrome's would claim a Chrome).
+    pub firefox_user_agent: &'static str,
 }
 
 /// The phones `--emulate` knows, as Playwright's device list has them (the benchmark gives
@@ -1065,6 +1447,7 @@ const PHONES: &[Phone] = &[Phone {
     height: 839,
     scale: 2.625,
     user_agent: "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
+    firefox_user_agent: "Mozilla/5.0 (Android 14; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0",
 }];
 
 /// The phone named (`pixel-7`, or `Pixel 7` as it is written).
@@ -1080,9 +1463,15 @@ pub fn emulation(name: &str) -> Result<Phone> {
 pub fn connect(device: &str) -> Result<WebDevice> {
     let headless = std::env::var_os("VIRTUOSO_HEADED").is_none();
     let phone = std::env::var("VIRTUOSO_EMULATE").ok().filter(|s| !s.is_empty()).map(|n| emulation(&n)).transpose()?;
+    connect_as(device, headless, phone)
+}
+
+/// The browser `--device` names, headless or not, emulating `phone` if any.
+pub fn connect_as(device: &str, headless: bool, phone: Option<Phone>) -> Result<WebDevice> {
     let mut d = match target(device) {
         Target::Chrome => return WebDevice::launch_as(&crate::chrome::find_chrome()?, headless, phone),
         Target::Path(p) => return WebDevice::launch_as(Path::new(&p), headless, phone),
+        Target::Firefox => return WebDevice::launch_firefox_as(&crate::firefox::find_firefox()?, headless, phone),
         Target::Attach(url) => WebDevice::attach(&url)?,
         Target::Android(serial) => android_chrome(serial.as_deref())?,
     };
@@ -1099,6 +1488,8 @@ impl Device for WebDevice {
 
     fn close(&mut self) -> Option<crate::phases::Phases> {
         self.tell_launch();
+        // A flow's context needs no disposing: it is only ever made in a Chrome virtuoso
+        // launched, which goes, with its throwaway profile and every context in it, right now.
         self.browser.close()
     }
 
@@ -1134,17 +1525,47 @@ impl Device for WebDevice {
             if self.dialog.is_none() {
                 let mut v = v;
                 let mut v = screen_read(v.pointer_mut("/result/value").map(Value::take).unwrap_or(Value::Null));
-                let view = &v["view"];
-                self.view = (view[0].as_f64().unwrap_or(0.0), view[1].as_f64().unwrap_or(0.0), view[2].as_bool().unwrap_or(false));
-                self.add_other_origin_frames(&mut v)?;
-                let origin = v["origin"].as_str().unwrap_or_default().to_string();
-                let tree = tree_from(v, &origin)?;
-                self.last = Some(tree.clone());
-                self.read_at = Some((self.round_trips(), Instant::now()));
-                return Ok(tree);
+                // A Firefox tab between documents (one a page has just opened) has none to read:
+                // read again shortly, a little while. (Chrome's is taken up with its document.)
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while self.browser.is_firefox() && !v["nodes"].is_array() && Instant::now() < deadline && self.dialog.is_none() {
+                    std::thread::sleep(SETTLE_POLL);
+                    let r = self.page_call("Runtime.evaluate", json!({"expression": *SCREEN_AS_JSON, "returnByValue": true}))?;
+                    v = screen_read(r.pointer("/result/value").cloned().unwrap_or(Value::Null));
+                }
+                return self.read(v);
             }
         }
         Ok(self.screen_with_dialog())
+    }
+
+    /// A wait's next look: the page as its next change leaves it, waited for in the page (one
+    /// wait on Chrome), where a look every 10 ms read the page every 30 (`SAME_LOOK`) and saw a
+    /// change up to 30 ms late. As often as before where no change tells of what the wait is
+    /// for: a page with none (a field's value, a style's animation change no DOM) is read after
+    /// 30 ms, and so is one whose last change was not it (a ticker's page is not read at every
+    /// tick). The first look after a read of another kind is the old one.
+    fn screen_after_change(&mut self, current: ScreenTree, wait: Duration) -> Result<ScreenTree> {
+        drop(current);
+        self.pump()?;
+        let at = self.round_trips();
+        let watch = self.watch.take().filter(|w| w.0 == at);
+        // (A read a settle brought, still to be taken, is the look.)
+        let held = self.ahead.as_ref().is_some_and(|a| a.screen.is_some() && a.at == at);
+        if self.dialog.is_none() && !held && !self.launch_untold {
+            let v = self.page_call("Runtime.evaluate", json!({"expression": next_expression(wait, watch.map(|w| (w.1, w.2))), "returnByValue": true, "awaitPromise": true}));
+            if let Ok(Value::Array(mut look)) = v.and_then(evaluated) {
+                if let (Some(seq), Some(changed), true) = (look[0].as_u64(), look[1].as_bool(), look.len() == 3) {
+                    let tree = self.read(screen_read(look[2].take()))?;
+                    self.watch = Some((self.round_trips(), seq, changed));
+                    return Ok(tree);
+                }
+            }
+            // A dialog opened, the page gone to another, or no tracker in it: the old look.
+
+        }
+        std::thread::sleep(wait.min(SETTLE_POLL));
+        self.screen()
     }
 
     /// Read whatever was read a moment ago: a wait's next look, a tap's check that nothing moved.
@@ -1190,6 +1611,7 @@ impl Device for WebDevice {
     /// Clicks with a rising click count: two make a double click.
     fn taps(&mut self, x: i32, y: i32, count: u32, interval: Duration) -> Result<()> {
         self.typed = false;
+        self.confirm_input((x, y))?;
         if self.android.is_some() && count <= 1 {
             // Chrome on Android, with a field being typed into: a mouse press takes its focus and
             // the page shifts as the focus goes (the toolbar the field brought back goes again),
@@ -1234,8 +1656,10 @@ impl Device for WebDevice {
         // one wait a click, where each alone was a round trip.
         let m = "Input.dispatchMouseEvent";
         let mut batch = vec![(m, mouse_params("mouseMoved", x, y, 0))];
+        // Firefox counts a double click's clicks within one sequence of actions: one send.
+        let together = self.browser.is_firefox();
         for n in 1..=count.max(1) {
-            if n > 1 {
+            if n > 1 && !together {
                 self.page_calls(&batch)?;
                 batch.clear();
                 std::thread::sleep(interval);
@@ -1254,6 +1678,7 @@ impl Device for WebDevice {
 
     fn long_press(&mut self, x: i32, y: i32, ms: u64) -> Result<()> {
         self.typed = false;
+        self.confirm_input((x, y))?;
         self.move_and_press(x, y)?;
         std::thread::sleep(web_long_press(Duration::from_millis(ms)));
         self.mouse("mouseReleased", x, y, 1)
@@ -1264,9 +1689,18 @@ impl Device for WebDevice {
     /// cancelled, the touch is cancelled where it is. Back once the scroll has landed.
     fn swipe(&mut self, from: (i32, i32), to: (i32, i32), ms: u64, end: Lift) -> Result<()> {
         self.typed = false;
+        // Its start: what a drag's first touch would have hovered, had it been a mouse's.
+        self.confirm_input(from)?;
         let touch = |kind: &str, at: Option<(i32, i32)>| json!({"type": kind, "touchPoints": at.map(|(x, y)| vec![json!({"x": x, "y": y})]).unwrap_or_default()});
         let t = "Input.dispatchTouchEvent";
-        if end == Lift::Cancel {
+        // Firefox: a touch reaches the page's handlers but scrolls nothing, and its times are
+        // Firefox's own. What takes drags is swiped in real time (below); the rest is scrolled
+        // as a scroll's drag is, by script. (Some(whether it takes drags) on Firefox.)
+        let firefox_drag = if self.browser.is_firefox() && end != Lift::Cancel { Some(self.takes_drags(from)?.is_some()) } else { None };
+        // A swipe takes its time (a scroll's drag, cancelled, need not): a script's scroll is
+        // over at once, so the rest is waited.
+        let began = Instant::now();
+        if end == Lift::Cancel || firefox_drag == Some(false) {
             // A scroll's drag (scrollUntilVisible, scroll) only has to scroll: one move does as
             // far, and its start, move and cancel go together (Chrome takes them in order), one
             // wait for the three where each alone is a ~45 ms round trip.
@@ -1303,6 +1737,9 @@ impl Device for WebDevice {
                 }
                 self.page_calls(&calls)?;
             }
+            if firefox_drag == Some(false) {
+                std::thread::sleep(Duration::from_millis(ms).saturating_sub(began.elapsed()));
+            }
             return self.land(scroll_frames(self.android.is_some()));
         }
         // A swipe: three moves, in its time, are a swipe to scrollers and drag libraries alike.
@@ -1314,12 +1751,18 @@ impl Device for WebDevice {
         // card, a slider's knob) scrolls nothing, so nothing has to be given the swipe's time to
         // move: its events carry the times of a swipe that long, begun that long ago. Each goes
         // once the page has handled the one before (see below), and the lift's answer is waited
-        // for. A page not yet as old as the swipe is long is given the rest of
-        // that first: an event cannot have happened before its page began (Chrome moves its
-        // time up to then).
-        if let Some(age) = self.takes_drags(from)? {
-            std::thread::sleep(Duration::from_millis(ms + 5).saturating_sub(age));
-            let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or_default() - ms as f64 / 1000.0;
+        // for. On a page not yet as old as the swipe is long, the swipe began as long ago as
+        // the page allows (an event cannot have happened before its page began: Chrome moves
+        // its time up to then), and each of its events goes once its time has come, none ahead
+        // of it: the press and the moves already due are handled while the page ages, where the
+        // page was first given the rest of the swipe's time with nothing sent (kanban_board's
+        // first swipe: 334 ms on a Linux runner, 650-756 on a macOS one).
+        let drag_age = if firefox_drag.is_some() { None } else { self.takes_drags(from)? };
+        if let Some(age) = drag_age {
+            let (wait, lead) = swipe_lead(ms, age);
+            std::thread::sleep(wait);
+            let start = Instant::now();
+            let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or_default() - lead.as_secs_f64();
             let at_time = |mut event: Value, i: i32| {
                 event["timestamp"] = json!(began + ms as f64 / 1000.0 * i as f64 / STEPS as f64);
                 event
@@ -1335,13 +1778,14 @@ impl Device for WebDevice {
                 let k = if what == "downs" { 0 } else { 1 };
                 json!({"expression": format!("window.__virtuoso ? __virtuoso.handled('{what}', __virtuoso.from[{k}] + {n}, 200) : null"), "awaitPromise": true})
             };
-            // The moves go together, once the press has been handled, and the lift once a move
-            // has: Chrome hands the page the moves of one frame as one pointermove (its coalesced
-            // events the rest), as it does a quick finger's.
-            let gated = |s: &mut Self, events: Vec<Value>, what: &str| -> Result<()> {
+            // The moves due together go together, once the press has been handled, and the lift
+            // once a move has: Chrome hands the page the moves of one frame as one pointermove
+            // (its coalesced events the rest), as it does a quick finger's. Moves that go later
+            // (a young page's) are counted from what the page had had before them (`again`).
+            let gated = |s: &mut Self, events: Vec<Value>, what: &str, again: bool| -> Result<()> {
                 if calls {
                     let mut batch = Vec::new();
-                    if what == "downs" {
+                    if what == "downs" || again {
                         batch.push(("Runtime.evaluate", base.clone()));
                     }
                     batch.extend(events.into_iter().map(|e| (t, e)));
@@ -1356,9 +1800,19 @@ impl Device for WebDevice {
                 }
                 Ok(())
             };
-            gated(self, vec![at_time(touch("touchStart", Some(from)), 0)], "downs")?;
-            let moves = (1..=STEPS).map(|i| at_time(touch("touchMove", Some((from.0 + (to.0 - from.0) * i / STEPS, from.1 + (to.1 - from.1) * i / STEPS))), i)).collect();
-            gated(self, moves, "moves")?;
+            gated(self, vec![at_time(touch("touchStart", Some(from)), 0)], "downs", false)?;
+            let mut i = 1;
+            while i <= STEPS {
+                let again = i > 1;
+                std::thread::sleep((start + swipe_due(ms, STEPS, i, lead)).saturating_duration_since(Instant::now()));
+                let now = Instant::now();
+                let mut moves = Vec::new();
+                while i <= STEPS && (moves.is_empty() || start + swipe_due(ms, STEPS, i, lead) <= now) {
+                    moves.push(at_time(touch("touchMove", Some((from.0 + (to.0 - from.0) * i / STEPS, from.1 + (to.1 - from.1) * i / STEPS))), i));
+                    i += 1;
+                }
+                gated(self, moves, "moves", again)?;
+            }
             if end == Lift::Still {
                 std::thread::sleep(Duration::from_millis(120));
                 self.page_post(t, touch("touchMove", Some(to)))?;
@@ -1389,6 +1843,27 @@ impl Device for WebDevice {
     /// Press, hold, move in steps, release: what follows the pointer follows it.
     fn drag(&mut self, from: (i32, i32), to: (i32, i32), hold_ms: u64, move_ms: u64) -> Result<()> {
         self.typed = false;
+        if self.browser.is_firefox() {
+            // Firefox starts no HTML5 drag and drop from WebDriver's input: a draggable element's
+            // drag is its drag events, sent in the page (with one DataTransfer, as a browser's).
+            let js = format!("({HTML5_DRAG_JS})({}, {}, {}, {})", from.0, from.1, to.0, to.1);
+            if self.evaluate(&js)? == json!(true) {
+                return Ok(());
+            }
+            // Anything else follows the pointer: the press, the hold, the move over its time and
+            // the release, in one sequence of actions.
+            let context = self.page.as_ref().map(|p| p.session.clone()).ok_or_else(|| anyhow!("no page is open: launchApp first"))?;
+            let actions = json!([
+                {"type": "pointerMove", "x": from.0, "y": from.1, "duration": 0},
+                {"type": "pointerDown", "button": 0},
+                {"type": "pause", "duration": hold_ms},
+                {"type": "pointerMove", "x": from.0 + (to.0 - from.0) / 10, "y": from.1 + (to.1 - from.1) / 10, "duration": 0},
+                {"type": "pointerMove", "x": to.0, "y": to.1, "duration": move_ms},
+                {"type": "pointerUp", "button": 0},
+            ]);
+            self.browser.cdp.call(None, "input.performActions", json!({"context": context, "actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": actions}]}))?;
+            return Ok(());
+        }
         const STEPS: i32 = 10;
         self.move_and_press(from.0, from.1)?;
         std::thread::sleep(Duration::from_millis(hold_ms));
@@ -1430,6 +1905,7 @@ impl Device for WebDevice {
             return Ok(());
         }
         let Some((k, code, vk, text)) = key_event(key) else { bail!("the {key:?} key is not on the web") };
+        self.confirm_input(KEYS_CHECKED_AT)?;
         self.key(k, code, vk, text)
     }
 
@@ -1440,6 +1916,7 @@ impl Device for WebDevice {
             d.typed.push_str(text);
             return Ok(());
         }
+        self.confirm_input(KEYS_CHECKED_AT)?;
         // A key at a time, as a keyboard types (and Maestro's web inputText): a page that moves
         // the focus as each character lands (a code split into boxes) sees each one. All of them
         // in one send, one wait: Chrome hands the page each key in turn, once its handlers have
@@ -1466,6 +1943,7 @@ impl Device for WebDevice {
             }
             return Ok(());
         }
+        self.confirm_input(KEYS_CHECKED_AT)?;
         // Each Backspace's down and up, all in one send (Chrome takes them in turn).
         let k = "Input.dispatchKeyEvent";
         let key = |kind: &str| json!({"type": kind, "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8, "nativeVirtualKeyCode": 8});
@@ -1486,9 +1964,15 @@ impl Device for WebDevice {
 
     /// A screen a settle held still on, with nothing sent to Chrome since: tapped at once.
     /// Otherwise read afresh for the caller to check.
+    /// A check that the page takes input that had to wait has it read afresh too: the element
+    /// may have moved while it waited (see `confirm_input`).
     fn tap_if_unchanged(&mut self, screen: &ScreenTree, x: i32, y: i32) -> Result<Option<ScreenTree>> {
         let _ = screen;
-        if self.settled_read.take() == Some(self.round_trips()) {
+        let held = self.settled_read.take() == Some(self.round_trips());
+        if self.confirm_input((x, y))? {
+            return Ok(Some(self.fresh_screen()?));
+        }
+        if held {
             self.tap(x, y)?;
             return Ok(None);
         }
@@ -1514,6 +1998,21 @@ impl Device for WebDevice {
         Duration::ZERO
     }
 
+    /// Once the page's scrolls have stopped (no scroll for SCROLL_STILL_FOR and two of its
+    /// frames, or SCROLL_STILL_CAP on): whether there were any since the screen was read after
+    /// the drag. One round trip, and only after a drag that could leave the page moving
+    /// (`wait_scrolls`). Frames alone were not enough: a coast that dropped frames (headless-shell
+    /// on a Linux runner, 8dd83a4) went two without a scroll and was taken for still.
+    fn scroll_still(&mut self) -> Result<bool> {
+        let Some(base) = self.scroll_base.take() else { return Ok(false) };
+        let js = format!(
+            "new Promise(r => {{ const v = window.__virtuoso; if (!v) return r(false); const end = performance.now() + {cap}; let seen = v.scrolls, calm = 0, last = performance.now();              const f = () => {{ const now = performance.now(); if (v.scrolls !== seen) {{ seen = v.scrolls; calm = 0; last = now; }} else calm++;                if ((calm >= 2 && now - last >= {quiet}) || now > end) r(v.scrolls !== {base}); else requestAnimationFrame(f); }};              requestAnimationFrame(f); }})",
+            cap = SCROLL_STILL_CAP.as_millis(),
+            quiet = SCROLL_STILL_FOR.as_millis()
+        );
+        Ok(self.evaluate(&js)?.as_bool().unwrap_or(false))
+    }
+
     /// Back once the page has been still for `no_change` (see `still`), or at `timeout`.
     /// Typing with typing or a lookup next waits for no quiet: Chrome hands the page its keys in
     /// order, each handled before the next, so only the work they started (requests, timers,
@@ -1531,11 +2030,21 @@ impl Device for WebDevice {
                 // The page is held by its dialog: the screen will not change until it is answered.
                 return Ok(Settled { changed: true, timed_out: false });
             }
-            // Just after input the page can't have been quiet long enough: the first look waits
-            // until it may have been.
-            if let Some(due) = self.input_at.take().map(|at| at + no_change) {
-                std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            // A tab just opened still on its blank first document is not still: its page is
+            // waited for (as the page that opened it would have waited, up to OPENED_WAIT).
+            if self.opening.as_ref().is_some_and(|(_, at)| at.elapsed() < OPENED_WAIT) && Instant::now() < deadline {
+                changed = true;
+                let left = deadline.saturating_duration_since(Instant::now()).min(SETTLE_POLL * 10);
+                if let Some(e) = self.browser.cdp.next_event(left)? {
+                    self.on_event(&e)?;
+                }
+                continue;
             }
+            self.opening = None;
+            // No sleep on the host first, just after input: the page measures the quiet from the
+            // input as it reached it (its listeners mark every press, key and click), and waits
+            // the rest out itself. A host sleep oversleeps on a busy machine (a 10 ms one took
+            // 45-65 ms on the CI Mac), and a tap there took ~72 ms against ~16 ms elsewhere.
             // The page waits until it is still itself (`until`), one round trip a stretch of up
             // to UNTIL_STRETCH, bringing the screen it held still on when a lookup is next. A
             // read during a navigation can find no page context: the page is not still yet.
@@ -1598,7 +2107,7 @@ impl Device for WebDevice {
 
     fn set_location(&mut self, lat: f64, lon: f64) -> Result<()> {
         let origin = self.evaluate("location.origin")?;
-        self.browser.cdp.call(None, "Browser.setPermission", json!({"permission": {"name": "geolocation"}, "setting": "granted", "origin": origin}))?;
+        self.set_permission(json!({"permission": {"name": "geolocation"}, "setting": "granted", "origin": origin}))?;
         self.page_call("Emulation.setGeolocationOverride", json!({"latitude": lat, "longitude": lon, "accuracy": 1}))?;
         Ok(())
     }
@@ -1614,7 +2123,7 @@ impl Device for WebDevice {
             };
             let names: Vec<&str> = if name == "all" { vec!["geolocation", "camera", "microphone", "notifications", "clipboard-read", "midi"] } else { permission_name(name).into_iter().collect() };
             for n in names {
-                self.browser.cdp.call(None, "Browser.setPermission", json!({"permission": {"name": n}, "setting": setting, "origin": origin}))?;
+                self.set_permission(json!({"permission": {"name": n}, "setting": setting, "origin": origin}))?;
             }
         }
         Ok(())
@@ -1672,29 +2181,16 @@ impl Device for WebDevice {
     }
 
     fn launch_app(&mut self, app: &str, opts: &LaunchOptions) -> Result<()> {
-        // A launch before whose settle went unseen is told now.
-        self.tell_launch();
-        let began = Instant::now();
-        // On a device, a page this machine serves is reached through an adb reverse of its port.
-        if let (Some(link), Some(port)) = (&mut self.android, local_port(app)) {
-            link.reverse(port)?;
-        }
-        let mut attached = None;
-        if opts.stop_app || self.page.is_none() {
-            self.stop_app(app)?;
-            attached = Some(self.open_page()?);
-            if opts.clear_state {
-                self.clear_state(app)?;
+        // A Firefox stuck (see `browser_stuck`: seen on Windows runners, where a new tab never
+        // had a document in it however long it was waited for, nor did the next) is started
+        // afresh, and the launch made once more there.
+        with_one_restart(|again| {
+            if again {
+                eprintln!("the browser was stuck: restarted");
+                self.restart_browser()?;
             }
-        }
-        let navigating = Instant::now();
-        self.navigate(app)?;
-        // `navigate` keeps its navigation's times as it goes.
-        let navigation = self.last_navigation.clone().expect("the navigation's times");
-        let (attach, setup) = (attached.map(|a| a - began), attached.map(|a| navigating - a));
-        self.launch_split = Some(LaunchSplit { attach, setup, navigation, settle: None });
-        self.launch_untold = true;
-        Ok(())
+            self.launch_once(app, opts)
+        })
     }
 
     fn stop_app(&mut self, _app: &str) -> Result<()> {
@@ -1725,14 +2221,150 @@ impl Device for WebDevice {
         if self.been_nowhere {
             return Ok(());
         }
+        if self.browser.is_firefox() {
+            // WebDriver BiDi clears cookies alone: the rest of what the site stored is cleared
+            // from a page of its own origin (a path the site has no page for), before the flow's
+            // page loads.
+            self.navigate(&format!("{origin}/.virtuoso-clear-state"))?;
+            self.evaluate(CLEAR_SITE_JS)?;
+        }
         self.page_call("Storage.clearDataForOrigin", json!({"origin": origin, "storageTypes": "all"}))?;
         Ok(())
     }
 }
 
+/// A draggable element's HTML5 drag and drop, from (fx, fy) to (tx, ty), as its events: true if
+/// something draggable was there to drag.
+const HTML5_DRAG_JS: &str = "(fx, fy, tx, ty) => { const at = document.elementFromPoint(fx, fy); const src = at && at.closest('[draggable=\"true\"]'); if (!src) return false; const to = document.elementFromPoint(tx, ty) || document.body; const dt = new DataTransfer(); const fire = (el, type, x, y) => el.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, composed: true, dataTransfer: dt, clientX: x, clientY: y})); fire(src, 'dragstart', fx, fy); fire(to, 'dragenter', tx, ty); fire(to, 'dragover', tx, ty); fire(to, 'drop', tx, ty); fire(src, 'dragend', tx, ty); return true; }";
+
+/// What a site keeps in the browser besides cookies, cleared from one of its own pages.
+const CLEAR_SITE_JS: &str = "(async () => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} if (self.indexedDB && indexedDB.databases) for (const d of await indexedDB.databases()) await new Promise(r => { const q = indexedDB.deleteDatabase(d.name); q.onsuccess = q.onerror = q.onblocked = () => r(); }); if (self.caches) for (const k of await caches.keys()) await caches.delete(k); })()";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What Firefox says when a call on a tab finds no document in it within its own 100 ms
+    /// (a busy machine's new tab, its content process still starting): the tab is not gone.
+    const NOT_READY: &str = "could not open http://127.0.0.1:1/x: no such frame: DiscardedBrowsingContextError: BrowsingContext does no longer exist";
+
+    #[test]
+    fn a_tab_firefox_has_no_document_in_yet_is_not_ready_and_one_it_cannot_find_is_gone() {
+        assert!(tab_not_ready(NOT_READY));
+        assert!(!tab_not_ready("no such frame: Browsing context with id 7 not found"));
+        assert!(!tab_not_ready("no such frame: DiscardedBrowsingContextError: Unable to find a BrowsingContext for id \"7\""));
+        assert!(!tab_not_ready("could not open http://x/: net::ERR_CONNECTION_REFUSED"));
+    }
+
+    /// A launch in a stuck browser: when_tab_ready's answer for a tab that never had a document.
+    fn stuck() -> anyhow::Error {
+        anyhow!("{NOT_READY}").context("the tab was still not ready after 5s")
+    }
+
+    #[test]
+    fn a_browser_is_stuck_when_a_tab_it_made_never_had_a_document_in_it() {
+        assert!(browser_stuck(&stuck()));
+        assert!(browser_stuck(&anyhow!("{NOT_READY}")));
+        // The same stuck browser, met by other calls of a launch: a new tab's own browser gone
+        // from under it, and a call it never answers.
+        assert!(browser_stuck(&anyhow!("Emulation.setDeviceMetricsOverride: unknown error: TypeError: can't access property \"clientHeight\", browser is null")));
+        assert!(browser_stuck(&anyhow!("Chrome did not answer Page.navigate within 30s")));
+        assert!(!browser_stuck(&anyhow!("could not open http://x/: net::ERR_CONNECTION_REFUSED")));
+        assert!(!browser_stuck(&anyhow!("http://x/ did not finish loading within 30s")));
+    }
+
+    #[test]
+    fn a_launch_in_a_stuck_browser_is_made_again_once_in_a_browser_started_afresh() {
+        let mut calls = Vec::new();
+        let r = with_one_restart(|again| {
+            calls.push(again);
+            if again { Ok("launched") } else { Err(stuck()) }
+        });
+        assert_eq!(r.unwrap(), "launched");
+        assert_eq!(calls, [false, true], "the second launch is the one after a restart");
+    }
+
+    #[test]
+    fn a_firefox_stuck_at_its_start_is_started_once_more() {
+        // Seen on Windows runners: a Firefox that never answered its session's subscribe. The
+        // first start's failure drops it (its processes stopped) before the second start.
+        let mut starts = 0;
+        let r = start_firefox(|| {
+            starts += 1;
+            if starts == 1 { bail!("Chrome did not answer session.subscribe within 30s") } else { Ok("started") }
+        });
+        assert_eq!(r.unwrap(), "started");
+        assert_eq!(starts, 2);
+        // Failing some other way (no Firefox there): once, as it is.
+        let mut starts = 0;
+        let r: Result<()> = start_firefox(|| {
+            starts += 1;
+            bail!("Firefox did not open its WebDriver BiDi port within 30s")
+        });
+        assert_eq!(r.unwrap_err().to_string(), "Firefox did not open its WebDriver BiDi port within 30s");
+        assert_eq!(starts, 1);
+    }
+
+    #[test]
+    fn a_launch_that_works_or_fails_otherwise_is_made_once() {
+        let mut calls = 0;
+        assert_eq!(with_one_restart(|_| { calls += 1; Ok(7) }).unwrap(), 7);
+        let r: Result<()> = with_one_restart(|_| { calls += 1; bail!("could not open http://x/: net::ERR_CONNECTION_REFUSED") });
+        assert!(r.unwrap_err().to_string().contains("REFUSED"));
+        assert_eq!(calls, 2, "one call each");
+    }
+
+    #[test]
+    fn a_browser_stuck_again_after_its_restart_says_so_and_is_not_restarted_again() {
+        let mut calls = Vec::new();
+        let r: Result<()> = with_one_restart(|again| {
+            calls.push(again);
+            Err(stuck())
+        });
+        let e = format!("{:#}", r.unwrap_err());
+        assert!(e.contains("stuck again after a restart") && e.contains("DiscardedBrowsingContextError"), "{e}");
+        assert_eq!(calls, [false, true], "one restart at most");
+        // The restarted browser failing some other way: that failure, as it is.
+        let r: Result<()> = with_one_restart(|again| if again { bail!("Firefox did not open its WebDriver BiDi port within 30s") } else { Err(stuck()) });
+        assert_eq!(r.unwrap_err().to_string(), "Firefox did not open its WebDriver BiDi port within 30s");
+    }
+
+    #[test]
+    fn a_call_on_a_tab_not_yet_ready_is_made_again_on_that_tab_until_it_is() {
+        let mut tries = 0;
+        let r = when_tab_ready(Duration::from_secs(5), Duration::ZERO, || {
+            tries += 1;
+            if tries < 4 {
+                bail!("{NOT_READY}")
+            }
+            Ok(tries)
+        });
+        assert_eq!(r.unwrap(), 4);
+    }
+
+    #[test]
+    fn any_other_failure_is_the_calls_answer_at_once() {
+        let mut tries = 0;
+        let r: Result<()> = when_tab_ready(Duration::from_secs(5), Duration::ZERO, || {
+            tries += 1;
+            bail!("could not open http://x/: net::ERR_CONNECTION_REFUSED")
+        });
+        assert!(r.unwrap_err().to_string().contains("REFUSED"));
+        assert_eq!(tries, 1);
+    }
+
+    #[test]
+    fn a_tab_never_ready_fails_once_the_wait_is_up_saying_how_long_it_waited() {
+        let start = Instant::now();
+        let mut tries = 0;
+        let r: Result<()> = when_tab_ready(Duration::from_millis(60), Duration::from_millis(10), || {
+            tries += 1;
+            bail!("{NOT_READY}")
+        });
+        let e = format!("{:#}", r.unwrap_err());
+        assert!(e.contains("DiscardedBrowsingContextError") && e.contains("not ready"), "{e}");
+        assert!(tries > 1 && start.elapsed() >= Duration::from_millis(60), "{tries} tries in {:?}", start.elapsed());
+    }
 
     #[test]
     fn a_navigation_tells_how_often_it_was_asked_when_it_was_answered_and_when_it_loaded() {
@@ -1740,6 +2372,45 @@ mod tests {
         assert_eq!(n.describe("http://x/"), "http://x/ answered in 12.0 ms (1 try), loaded 340.5 ms after");
         let n = Navigation { tries: 3, answered: Duration::from_millis(40), loaded: None };
         assert_eq!(n.describe("http://x/"), "http://x/ answered in 40.0 ms (3 tries), not loaded");
+    }
+
+    #[test]
+    fn a_waits_look_waits_for_a_change_its_cap_and_its_floor_as_the_look_before_went() {
+        let ms = Duration::from_millis;
+        let call = |wait, after| {
+            let e = next_expression(ms(wait), after);
+            let args = e.split("v.next(").nth(1).unwrap().split(')').next().unwrap().to_string();
+            (e.contains("was = null === null ? v.seq : null"), args)
+        };
+        // After a read of another kind: a poll's 10 ms (or less, at the wait's end), then the read.
+        assert_eq!(call(200, None), (true, "10, was, 10".to_string()));
+        assert_eq!(call(4, None), (true, "4, was, 4".to_string()));
+        // After a look at a page that had not changed: its next change at once, or 30 ms.
+        assert_eq!(call(200, Some((7, false))), (false, "30, was, 0".to_string()));
+        assert!(next_expression(ms(200), Some((7, false))).contains("was = 7 === null ? v.seq : 7"));
+        // After one that had (and not to what the wait is for): no sooner than 30 ms on.
+        assert_eq!(call(200, Some((7, true))), (false, "30, was, 30".to_string()));
+        assert_eq!(call(12, Some((7, true))), (false, "12, was, 12".to_string()));
+    }
+
+    #[test]
+    fn a_swipes_events_whose_times_have_come_go_at_once_on_a_young_page() {
+        let ms = |n| Duration::from_millis(n);
+        // A page older than the swipe is long: the whole swipe is in its past, as before.
+        assert_eq!(swipe_lead(400, ms(405)), (Duration::ZERO, ms(400)));
+        assert_eq!(swipe_lead(400, ms(9000)), (Duration::ZERO, ms(400)));
+        // A younger one: all of its age but the 5 ms kept clear of its beginning.
+        assert_eq!(swipe_lead(400, ms(105)), (Duration::ZERO, ms(100)));
+        assert_eq!(swipe_lead(400, ms(404)), (Duration::ZERO, ms(399)));
+        // One just begun is given those 5 ms first.
+        assert_eq!(swipe_lead(400, ms(2)), (ms(3), Duration::ZERO));
+        assert_eq!(swipe_lead(400, ms(5)), (Duration::ZERO, Duration::ZERO));
+        // When each of a swipe's three moves is due, from its press: at once what is past.
+        let due = |lead| (1..=3).map(|i| swipe_due(400, 3, i, ms(lead)).as_millis()).collect::<Vec<_>>();
+        assert_eq!(due(400), [0, 0, 0]);
+        assert_eq!(due(100), [33, 166, 300]);
+        assert_eq!(due(0), [133, 266, 400]);
+        assert_eq!(due(200), [0, 66, 200]);
     }
 
     #[test]
@@ -1794,6 +2465,31 @@ mod tests {
         assert!(ua.contains(&format!("Chrome/{major}.0.0.0")), "the Pixel 7 user agent names Chrome {major} (pinned {pinned}): {ua}");
         let phones = std::fs::read_to_string(root.join("bench").join("web").join("phones.json")).unwrap();
         assert!(phones.contains(ua), "bench/web/phones.json gives the other tools the same user agent: {ua}");
+    }
+
+    #[test]
+    fn a_phone_firefox_emulates_names_firefox_for_android_of_the_version_the_tests_pin() {
+        // Firefox as a phone is Firefox for Android, not Chrome dressed as it: its own user agent,
+        // naming the Firefox the web tests run.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let workflow = std::fs::read_to_string(root.join(".github").join("workflows").join("web.yml")).unwrap();
+        let pinned = workflow.lines().find_map(|l| l.trim().strip_prefix("firefox-version: ")).expect("firefox-version").trim_matches('"').to_string();
+        let major = pinned.split('.').next().unwrap();
+        let ua = emulation("pixel-7").unwrap().firefox_user_agent;
+        assert_eq!(ua, format!("Mozilla/5.0 (Android 14; Mobile; rv:{major}.0) Gecko/{major}.0 Firefox/{major}.0"));
+    }
+
+    #[test]
+    fn a_phone_in_firefox_is_given_firefox_for_androids_user_agent_and_in_chrome_chromes() {
+        let p = emulation("pixel-7").unwrap();
+        let agent = |firefox| screen_calls(Some(&p), None, firefox).into_iter().find(|(m, _)| *m == "Emulation.setUserAgentOverride").map(|(_, v)| v["userAgent"].clone());
+        assert_eq!(agent(true), Some(json!(p.firefox_user_agent)));
+        assert_eq!(agent(false), Some(json!(p.user_agent)));
+        // Its size and scale either way; a desktop's viewport has neither touch nor a user agent.
+        let size = &screen_calls(Some(&p), None, true)[0];
+        assert_eq!(size, &("Emulation.setDeviceMetricsOverride", json!({"width": 412, "height": 839, "deviceScaleFactor": 2.625, "mobile": true})));
+        assert_eq!(screen_calls(None, Some((800, 600)), true).len(), 1);
+        assert!(screen_calls(None, None, false).is_empty());
     }
 
     #[test]
@@ -1897,6 +2593,12 @@ mod tests {
         assert_eq!(target("Chrome"), Target::Chrome);
         assert_eq!(target("ws://127.0.0.1:9222/devtools/browser/x"), Target::Attach("ws://127.0.0.1:9222/devtools/browser/x".into()));
         assert_eq!(target("/opt/chrome/chrome"), Target::Path("/opt/chrome/chrome".into()));
+    }
+
+    #[test]
+    fn firefox_names_the_firefox_installed_where_virtuoso_looks() {
+        assert_eq!(target("firefox"), Target::Firefox);
+        assert_eq!(target("Firefox"), Target::Firefox);
     }
 
     #[test]
