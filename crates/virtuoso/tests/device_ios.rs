@@ -335,6 +335,22 @@ fn hide_keyboard_closes_one_only_a_touch_beside_the_field_closes() {
 }
 
 #[test]
+fn hide_keyboard_closes_a_keyboard_a_touch_beside_closes_at_once_with_a_plain_tap() {
+    // The Wizard's keyboard closes on a touch beside the field that barely moves (React
+    // Native's keyboardShouldPersistTaps="never"); a plain tap there through testmanagerd is
+    // that touch, tried first: no drag before it (~1 s), no XCTest press (~0.9 s).
+    let Some(mut d) = device() else { return };
+    let keyboard = email_keyboard(&mut d, "Wizard");
+    let start = std::time::Instant::now();
+    d.hide_keyboard().unwrap();
+    let took = start.elapsed();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "wizard-tap"));
+    eprintln!("hideKeyboard (first, Wizard) took {took:?}");
+    assert!(took < Duration::from_millis(1200), "the first hide took {took:?}");
+}
+
+#[test]
 fn hide_keyboard_tries_first_what_put_the_app_s_keyboard_away_last_time() {
     // Only a touch beside the field closes the fixture's Wizard keyboard (React Native's
     // default), and hideKeyboard tries a drag and the keyboard's keys before it: ~4 s the first
