@@ -84,9 +84,10 @@ chromium || { echo "the browser build did not install"; exit 1; }
 # emulator's Vulkan off aborted at every start) fails every tool's every run, and Playwright waits
 # 900 s for each. No DevTools socket within 90 s and the job ends here, saying so.
 browser_starts() {
-  # Firefox for Android has no DevTools socket: up once its process is.
+  # Firefox for Android has no DevTools socket: up once its process is. (Its VIEW intent takes
+  # http and https only, not about:blank: started from its launcher instead.)
   if [ -n "${FIREFOX_APK:-}" ]; then
-    adb shell am start -W -a android.intent.action.VIEW -d about:blank -p "$browser" --ez performancetest true > /dev/null 2>&1
+    adb shell monkey -p "$browser" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
     for _ in $(seq 45); do
       adb shell pidof "$browser" > /dev/null 2>&1 && { adb shell am force-stop "$browser"; return 0; }
       sleep 2
@@ -101,7 +102,7 @@ browser_starts() {
   adb shell am force-stop "$browser" > /dev/null 2>&1
   return 1
 }
-browser_starts || { echo "$browser did not start: no DevTools socket within 90 s (logcat in outputs/browser-start.log)"; mkdir -p outputs; adb logcat -d > outputs/browser-start.log 2>&1; exit 1; }
+browser_starts || { echo "$browser did not start: no DevTools socket (Firefox: no process) within 90 s (logcat in outputs/browser-start.log)"; mkdir -p outputs; adb logcat -d > outputs/browser-start.log 2>&1; exit 1; }
 echo "$browser:$(adb shell dumpsys package "$browser" | grep -m1 versionName | tr -d ' \r')"
 no_keyboard
 echo "input methods left: $(adb shell ime list -s 2>/dev/null | tr -d '\r' | tr '\n' ' ')"
