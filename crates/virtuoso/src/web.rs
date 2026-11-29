@@ -1793,8 +1793,17 @@ impl Device for WebDevice {
     fn long_press(&mut self, x: i32, y: i32, ms: u64) -> Result<()> {
         self.typed = false;
         self.confirm_input((x, y))?;
+        let hold = web_long_press(Duration::from_millis(ms));
+        if self.browser.is_firefox() {
+            // The move, the press, the hold and the release as one sequence of actions: the hold
+            // timed by Firefox, not by a host's sleep (which, on a busy machine, oversleeps).
+            let m = "Input.dispatchMouseEvent";
+            let pause = json!({"type": "pause", "duration": hold.as_millis() as u64});
+            self.page_calls(&[(m, mouse_params("mouseMoved", x, y, 0)), (m, mouse_params("mousePressed", x, y, 1)), (m, pause), (m, mouse_params("mouseReleased", x, y, 1))])?;
+            return Ok(());
+        }
         self.move_and_press(x, y)?;
-        std::thread::sleep(web_long_press(Duration::from_millis(ms)));
+        std::thread::sleep(hold);
         self.mouse("mouseReleased", x, y, 1)
     }
 
@@ -1938,6 +1947,24 @@ impl Device for WebDevice {
             }
             // The settle that follows waits for what the drop sets going (its frames and tasks).
             return Ok(());
+        }
+        if firefox_drag == Some(true) {
+            // Firefox: the press, the moves and the lift as one sequence of actions, the gaps
+            // between them pauses Firefox times (each move at the time a host would have posted
+            // it, the lift at the swipe's end), not a host's sleeps: one wait, where the host
+            // posted each and slept between them (and a busy machine's sleeps oversleep).
+            let pause = |d: Duration| (t, json!({"type": "pause", "duration": d.as_millis() as u64}));
+            let mut calls = vec![(t, touch("touchStart", Some(from)))];
+            for i in 1..=STEPS {
+                let at = (from.0 + (to.0 - from.0) * i / STEPS, from.1 + (to.1 - from.1) * i / STEPS);
+                calls.extend([(t, touch("touchMove", Some(at))), pause(step)]);
+            }
+            if end == Lift::Still {
+                calls.extend([pause(Duration::from_millis(120)), (t, touch("touchMove", Some(to)))]);
+            }
+            calls.push((t, touch("touchEnd", None)));
+            self.page_calls(&calls)?;
+            return self.frames(2);
         }
         let start = Instant::now();
         self.page_post(t, touch("touchStart", Some(from)))?;

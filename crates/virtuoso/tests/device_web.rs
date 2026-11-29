@@ -1272,7 +1272,13 @@ fn a_long_press_holds_the_button_down() {
     let (x, y) = centre(&mut d, "b");
     let before = d.round_trips();
     d.long_press(x, y, 600).unwrap();
-    assert_eq!(d.round_trips() - before, 2, "the move and the press go together, then the release");
+    // Firefox: the move, the press, the hold and the release as one sequence of actions, the
+    // hold timed by Firefox (a host's sleep, on a busy machine, oversleeps).
+    if on_firefox() {
+        assert_eq!(d.round_trips() - before, 1, "the move, the press, the hold and the release together");
+    } else {
+        assert_eq!(d.round_trips() - before, 2, "the move and the press go together, then the release");
+    }
     let held = d.evaluate("window.held").unwrap().as_f64().unwrap();
     // Past the 500 ms a page takes for a long press (held 520, see web_long_press).
     assert!(held >= 505.0, "held {held} ms");
@@ -2802,6 +2808,26 @@ fn a_swipe_on_a_drag_target_is_its_whole_time_to_the_page_and_a_fraction_of_it_t
         d.evaluate("knob.style.left = knob.style.top = '20px'").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
+}
+
+#[test]
+fn a_swipe_on_a_drag_target_on_firefox_is_its_own_length_to_the_page() {
+    // Firefox swipes a drag target in real time: its press, its moves and its lift as one
+    // sequence of actions with pauses between them, timed by Firefox, so the page sees a swipe
+    // as long as asked (the host posting each move and sleeping saw 350-360 ms of a 400 ms one,
+    // and a busy machine's sleeps oversleep).
+    use virtuoso::device::Lift;
+    if !on_firefox() {
+        return;
+    }
+    let Some(mut d) = opened("drag.html") else { return };
+    let (x, y) = centre(&mut d, "knob");
+    d.swipe((x, y), (x + 200, y + 100), 400, Lift::Fling).unwrap();
+    d.settle(virtuoso::web::web_quiet(false), std::time::Duration::from_secs(5)).unwrap();
+    assert_eq!(out(&mut d), "Knob at 220,120");
+    let lasted = num(&mut d, "seen.up - seen.down");
+    assert!((390.0..=460.0).contains(&lasted), "the page saw a swipe of {lasted} ms");
+    assert_eq!(num(&mut d, "seen.moves"), 3.0, "its three moves");
 }
 
 /// The text of `out` on a read.

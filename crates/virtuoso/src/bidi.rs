@@ -102,7 +102,12 @@ pub fn remote_to_json(v: &Value) -> Value {
 /// A pointer's actions for one CDP mouse or touch event. `at` is where the pointer is: a press
 /// or release where it already is goes without a move (a move between a double click's clicks
 /// makes them two single ones).
-fn pointer_actions(kind: &str, x: Option<i64>, y: Option<i64>, at: &mut Option<(i64, i64)>) -> Vec<Value> {
+fn pointer_actions(kind: &str, x: Option<i64>, y: Option<i64>, at: &mut Option<(i64, i64)>, pause_ms: Option<u64>) -> Vec<Value> {
+    // virtuoso's own (not CDP's): a pause in the pointer's sequence, timed by Firefox, sent with
+    // its events (one sequence of actions, a hold or a swipe's gaps not a host's sleep).
+    if kind == "pause" {
+        return vec![json!({"type": "pause", "duration": pause_ms.unwrap_or(0)})];
+    }
     let to = (x.unwrap_or(0), y.unwrap_or(0));
     let mut moved = |force: bool| {
         let go = force || *at != Some(to);
@@ -176,12 +181,12 @@ pub fn plan(method: &str, params: &Value, session: Option<&str>, worlds: &mut Ha
             cmd("browsingContext.handleUserPrompt", p, Reply::Empty)
         }
         "Input.dispatchMouseEvent" => {
-            let actions = pointer_actions(params["type"].as_str().unwrap_or_default(), round(&params["x"]), round(&params["y"]), &mut pointers.mouse);
+            let actions = pointer_actions(params["type"].as_str().unwrap_or_default(), round(&params["x"]), round(&params["y"]), &mut pointers.mouse, params["duration"].as_u64());
             cmd("input.performActions", json!({"context": ctx, "actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": actions}]}), Reply::Empty)
         }
         "Input.dispatchTouchEvent" => {
             let at = &params["touchPoints"][0];
-            let actions = pointer_actions(params["type"].as_str().unwrap_or_default(), round(&at["x"]), round(&at["y"]), &mut pointers.touch);
+            let actions = pointer_actions(params["type"].as_str().unwrap_or_default(), round(&at["x"]), round(&at["y"]), &mut pointers.touch, params["duration"].as_u64());
             cmd("input.performActions", json!({"context": ctx, "actions": [{"type": "pointer", "id": "touch", "parameters": {"pointerType": "touch"}, "actions": actions}]}), Reply::Empty)
         }
         "Input.dispatchKeyEvent" => {
@@ -476,6 +481,22 @@ mod tests {
         assert_eq!(sent["params"]["actions"][0]["actions"].as_array().unwrap().len(), 4, "move, down, up, down: {sent}");
         let ids: Vec<Value> = (0..3).map(|_| serde_json::from_str::<Value>(&b.recv_text(Duration::ZERO).unwrap().unwrap()).unwrap()["id"].clone()).collect();
         assert_eq!(ids, [json!(1), json!(2), json!(3)]);
+    }
+
+    #[test]
+    fn a_pause_between_a_pointers_events_goes_in_its_sequence_timed_by_firefox() {
+        let fake = Fake { sent: vec![], incoming: VecDeque::from([r#"{"type":"success","id":3,"result":{}}"#.to_string()]) };
+        let mut b = Bidi::new(fake);
+        let down = r#"{"id":1,"method":"Input.dispatchTouchEvent","params":{"type":"touchStart","touchPoints":[{"x":5,"y":6}]},"sessionId":"tab-1"}"#;
+        let pause = r#"{"id":2,"method":"Input.dispatchTouchEvent","params":{"type":"pause","duration":133},"sessionId":"tab-1"}"#;
+        let up = r#"{"id":3,"method":"Input.dispatchTouchEvent","params":{"type":"touchEnd","touchPoints":[]},"sessionId":"tab-1"}"#;
+        b.send_texts(&[down, pause, up]).unwrap();
+        assert_eq!(b.inner.sent.len(), 1, "{:?}", b.inner.sent);
+        let sent: Value = serde_json::from_str(&b.inner.sent[0]).unwrap();
+        assert_eq!(
+            sent["params"]["actions"][0]["actions"],
+            json!([{"type": "pointerMove", "x": 5, "y": 6, "duration": 0}, {"type": "pointerDown", "button": 0}, {"type": "pause", "duration": 133}, {"type": "pointerUp", "button": 0}])
+        );
     }
 
     #[test]
