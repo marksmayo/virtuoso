@@ -588,24 +588,23 @@ final class Handler {
         let touch = upright && Touch.available
         let origin = a.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
         let drag = { () -> Bool in
-            // From the keyboard as last seen, just above it.
+            // From the keyboard as last seen: the plain tap tried before (#164) can leave it
+            // another height (its predictions bar), and a drag from where it began then starts
+            // on the keyboard itself, which dismisses nothing.
             let k = shown?.frame ?? f
-            let along = { (x: CGFloat) -> Bool in
-                let top = CGPoint(x: x, y: k.minY - 30), bottom = CGPoint(x: x, y: k.maxY - 5)
-                // Touch.drag ends slowly, at the keyboard's bottom edge: interactive dismissal takes it.
-                if !(touch && (try? Touch.drag(from: top, to: bottom)) == true) {
-                    origin.withOffset(CGVector(dx: top.x, dy: top.y)).press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: bottom.x, dy: bottom.y)))
-                }
-                // UIKit's dismissal on a drag acts during the drag itself.
-                return self.gone(a, kb, shown: &shown, quiet: 0.35, was: k)
+            let top = CGPoint(x: k.midX, y: k.minY - 30), bottom = CGPoint(x: k.midX, y: k.maxY - 5)
+            let xctest = {
+                origin.withOffset(CGVector(dx: top.x, dy: top.y)).press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: bottom.x, dy: bottom.y)))
             }
-            if along(k.midX) { return true }
-            // A drag that began on something that takes touches (a button filling the middle of a
-            // scroll view, the fixture's Middle screen) scrolls nothing: again where the scroll
-            // view itself is, near its right edge (not the left's: a drag from there goes back).
-            guard let (s, _) = try? Snap.take(a, pid: self.pid(of: a), full: false),
-                  let x = Handler.dragX(in: s, y: k.minY - 30, from: k.midX) else { return false }
-            return along(x)
+            // Touch.drag ends slowly, at the keyboard's bottom edge: interactive dismissal takes it.
+            let sent = touch && (try? Touch.drag(from: top, to: bottom)) == true
+            if !sent { xctest() }
+            // UIKit's dismissal on a drag acts during the drag itself.
+            if self.gone(a, kb, shown: &shown, quiet: 0.35, was: k) { return true }
+            // testmanagerd's drag right after its tap was seen to move nothing: XCTest's then.
+            guard sent else { return false }
+            xctest()
+            return self.gone(a, kb, shown: &shown, quiet: 0.35, was: shown?.frame ?? k)
         }
         let keys = { () -> Bool in
             // Its keys from the last look at it (an `exists` query each was a snapshot each): the
@@ -690,24 +689,6 @@ final class Handler {
     /// right edge's margin last (not the left's: a drag from there goes back). None when none is:
     /// the touch is not made. The right edge's margin went sideways onto a full-width button and
     /// pressed it, and the middle, taken when no spot was free, was that button too.
-    /// Where across the screen a drag at height `y` begins on nothing that takes touches, when
-    /// the one from `from` began on something that does: near the right edge. None when none is.
-    static func dragX(in s: XCUIElementSnapshot, y: CGFloat, from: CGFloat) -> CGFloat? {
-        var pressable: [CGRect] = []
-        func collect(_ e: XCUIElementSnapshot) {
-            let t = e.elementType
-            if t == .keyboard { return }
-            if t != .application, Handler.has(t, Handler.isTappable) || (t == .other && !e.identifier.isEmpty) {
-                pressable.append(e.frame)
-            }
-            for c in e.children { collect(c) }
-        }
-        collect(s)
-        func free(_ x: CGFloat) -> Bool { !pressable.contains(where: { $0.insetBy(dx: -4, dy: -4).contains(CGPoint(x: x, y: y)) }) }
-        guard !free(from) else { return nil }
-        return [s.frame.maxX - 10, s.frame.maxX - 16].first(where: free)
-    }
-
     static func freeSpot(in s: XCUIElementSnapshot, keyboardTop: CGFloat) -> CGVector? {
         let screen = s.frame
         guard screen.width > 0, screen.height > 0 else { return CGVector(dx: 0.5, dy: 0.5) }
