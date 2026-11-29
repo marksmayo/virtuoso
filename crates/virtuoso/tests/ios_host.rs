@@ -716,3 +716,21 @@ fn clearing_an_apps_data_stops_it_by_simctl_unless_it_is_known_to_have_no_proces
         let _ = std::fs::remove_file(std::env::temp_dir().join(format!("virtuoso-ios-{note}-{udid}-{app}")));
     }
 }
+
+#[test]
+fn clearing_an_app_whose_data_folder_is_not_known_looks_it_up_beside_the_stop_and_a_blank_answer_clears_nothing() {
+    // No data folder remembered: simctl is asked for it while the app stops. The stand-in
+    // simctl answers nothing, which names no folder: the clear fails rather than clear the
+    // folders of that name wherever it runs.
+    let _one = serial();
+    let (mut d, _) = device("clear-lookup", Duration::ZERO, ok);
+    let udid = d.id();
+    let app = "dev.virtuoso.host.clear-lookup";
+    let n = simctl_runs();
+    let err = d.clear_state(app).unwrap_err();
+    assert!(err.to_string().contains("no data folder"), "{err}");
+    assert_eq!(simctl_runs(), n + 3, "the data folder's lookup, the stop, and the bundle's lookup");
+    for note in ["container", "bundle"] {
+        let _ = std::fs::remove_file(std::env::temp_dir().join(format!("virtuoso-ios-{note}-{udid}-{app}")));
+    }
+}

@@ -11,7 +11,7 @@
 use crate::agent::AgentClient;
 use crate::device::{Act, Device, Key, LaunchOptions, Lift, Orientation, Settled};
 use crate::screen::{ScreenReply, ScreenTree};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -274,12 +274,9 @@ fn stop_for_clear(udid: &str, app: &str) {
     // The process table names files as they are: the folders without their symlinks.
     let sim_data = simulator_data(udid);
     let (sim_data, bundle) = (sim_data.canonicalize().unwrap_or(sim_data), bundle.canonicalize().ok());
-    if must_stop(&sim_data, bundle.as_deref(), process_paths().as_deref()) {
-        return stop();
-    }
-    if tracing() {
-        println!("    [ios] {app} has no process: not stopped");
-    }
+    // (Not stopped only where the process table is read, a Mac: one statement.)
+    let stop_it = must_stop(&sim_data, bundle.as_deref(), process_paths().as_deref());
+    if stop_it { stop() } else if tracing() { println!("    [ios] {app} has no process: not stopped") }
 }
 
 /// A simulator's own data folder, where it keeps its permission grants among the rest.
@@ -1653,6 +1650,8 @@ fn look_up_while_stopping(udid: &str, app: &str) -> Result<PathBuf> {
     std::thread::scope(|s| {
         let data = s.spawn(|| -> Result<PathBuf> {
             let d = PathBuf::from(run_simctl(&["get_app_container", udid, app, "data"])?.trim());
+            // A blank answer names no folder: its Documents would be the working folder's.
+            ensure!(d.is_absolute(), "simctl named no data folder for {app}");
             remember_container(udid, app, &d);
             Ok(d)
         });
