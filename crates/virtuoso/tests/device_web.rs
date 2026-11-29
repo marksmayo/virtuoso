@@ -1707,6 +1707,25 @@ fn after_a_scrolls_drag_that_left_the_page_moving_the_wait_ends_once_it_is_still
     assert_eq!(d.evaluate("scrollY").unwrap().as_f64().unwrap(), at, "still moving when it said it was still");
 }
 
+/// As COASTING, but its frames drop as a busy emulator's do: it moves for five frames, then
+/// none for three (about 50 ms), over and over for 800 ms.
+const COASTING_IN_FITS: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:60000px">Tall</div>
+<script>addEventListener('scroll', () => { const end = performance.now() + 800; let n = 0; (function f() { if (n++ % 8 < 5) scrollBy(0, 10); if (performance.now() < end) requestAnimationFrame(f); else window.coasted = true })() }, {once: true})</script></body></html>"#;
+
+#[test]
+fn a_page_whose_coast_drops_a_few_frames_is_waited_for_until_it_has_stopped() {
+    // Headless-shell on a Linux runner came back mid-coast (8dd83a4): a few frames without a
+    // scroll are a dropped frame's pause, not the page at rest.
+    use virtuoso::device::Lift;
+    let Some(mut d) = device() else { return };
+    d.wait_out_scrolls(true);
+    let url = serve(COASTING_IN_FITS);
+    launch(&mut d, &url, false);
+    d.swipe((200, 400), (200, 200), 50, Lift::Cancel).unwrap();
+    assert!(d.scroll_still().unwrap(), "the page moved on after the screen was read");
+    assert_eq!(d.evaluate("window.coasted === true").unwrap(), serde_json::json!(true), "back while the page was still coasting");
+}
+
 #[test]
 fn after_a_scrolls_drag_that_landed_the_wait_says_it_did_not_move() {
     use virtuoso::device::Lift;

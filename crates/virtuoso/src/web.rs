@@ -1030,6 +1030,10 @@ pub fn web_quiet(on_device: bool) -> Duration {
 /// going is over well within it.
 const SCROLL_STILL_CAP: Duration = Duration::from_millis(1500);
 
+/// How long without a scroll a page a drag left moving is taken to be still: longer than a busy
+/// emulator's dropped frames (a few at 16 ms), short beside the tap it holds back.
+const SCROLL_STILL_FOR: Duration = Duration::from_millis(150);
+
 /// How many frames a scroll's drag waits before the screen is read: one in a desktop Chrome,
 /// where the scroll has landed by then (with none, a table was read still moving), two in
 /// Chrome on a device (an emulator's, slower by far).
@@ -1982,14 +1986,17 @@ impl Device for WebDevice {
         Duration::ZERO
     }
 
-    /// Once the page's scrolls have stopped (no scroll in two of its frames, or SCROLL_STILL_CAP
-    /// on): whether there were any since the screen was read after the drag. One round trip,
-    /// and only after a drag that could leave the page moving (`wait_scrolls`).
+    /// Once the page's scrolls have stopped (no scroll for SCROLL_STILL_FOR and two of its
+    /// frames, or SCROLL_STILL_CAP on): whether there were any since the screen was read after
+    /// the drag. One round trip, and only after a drag that could leave the page moving
+    /// (`wait_scrolls`). Frames alone were not enough: a coast that dropped frames (headless-shell
+    /// on a Linux runner, 8dd83a4) went two without a scroll and was taken for still.
     fn scroll_still(&mut self) -> Result<bool> {
         let Some(base) = self.scroll_base.take() else { return Ok(false) };
         let js = format!(
-            "new Promise(r => {{ const v = window.__virtuoso; if (!v) return r(false); const end = performance.now() + {cap}; let seen = v.scrolls, calm = 0;              const f = () => {{ if (v.scrolls !== seen) {{ seen = v.scrolls; calm = 0; }} else calm++;                if (calm >= 2 || performance.now() > end) r(v.scrolls !== {base}); else requestAnimationFrame(f); }};              requestAnimationFrame(f); }})",
-            cap = SCROLL_STILL_CAP.as_millis()
+            "new Promise(r => {{ const v = window.__virtuoso; if (!v) return r(false); const end = performance.now() + {cap}; let seen = v.scrolls, calm = 0, last = performance.now();              const f = () => {{ const now = performance.now(); if (v.scrolls !== seen) {{ seen = v.scrolls; calm = 0; last = now; }} else calm++;                if ((calm >= 2 && now - last >= {quiet}) || now > end) r(v.scrolls !== {base}); else requestAnimationFrame(f); }};              requestAnimationFrame(f); }})",
+            cap = SCROLL_STILL_CAP.as_millis(),
+            quiet = SCROLL_STILL_FOR.as_millis()
         );
         Ok(self.evaluate(&js)?.as_bool().unwrap_or(false))
     }
