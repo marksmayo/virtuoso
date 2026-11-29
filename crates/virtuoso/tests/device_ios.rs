@@ -1366,23 +1366,25 @@ fn the_settle_after_hide_keyboard_starts_from_gones_last_read() {
     let Some(mut d) = device() else { return };
     let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
     let mut seen_change = Vec::new();
+    // (The Form screen's field, whose keyboard hideKeyboard puts away on every base; the Middle
+    // screen's has no free spot above it, a known gap.)
     for _ in 0..3 {
         fresh(&mut d, FIXTURE);
-        tap_on(&mut d, "Middle");
+        tap_on(&mut d, "Form");
         let s = d.screen().unwrap();
-        let (x, y) = s.elements.iter().find(|e| e.id == "middle-field").expect("the middle field").bounds.center();
+        let (x, y) = s.elements.iter().find(|e| e.id == "name-field").expect("the name field").bounds.center();
         d.tap(x, y).unwrap();
         settled(&mut d);
         let end = std::time::Instant::now() + Duration::from_secs(3);
         while !keyboard(&mut d) && std::time::Instant::now() < end {
             std::thread::sleep(Duration::from_millis(200));
         }
-        assert!(keyboard(&mut d), "the keyboard is up; on screen: {}", seen(&mut d, "middle-gone"));
+        assert!(keyboard(&mut d), "the keyboard is up; on screen: {}", seen(&mut d, "form-gone"));
         d.hide_keyboard().unwrap();
         let start = std::time::Instant::now();
         let r = d.settle(Duration::from_millis(100), Duration::from_secs(5)).unwrap();
         let took = start.elapsed();
-        assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "middle-gone-away"));
+        assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "form-gone-away"));
         seen_change.push((r.changed, took));
     }
     println!("settles after hideKeyboard (changed, took): {seen_change:?}");
