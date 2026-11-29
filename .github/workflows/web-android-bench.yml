@@ -134,6 +134,9 @@ jobs:
           echo "FIREFOX_APK=$apk" >> "$GITHUB_ENV"
           echo "VIRTUOSO_ANDROID_BROWSER=org.mozilla.firefox" >> "$GITHUB_ENV"
           echo "VIRTUOSO_BENCH_BROWSER=Firefox $FIREFOX_ANDROID for Android on a Pixel 7 emulator (API 36, Google APIs)" >> "$GITHUB_ENV"
+          # The emulator's software Vulkan off: Firefox draws with OpenGL ES, and with Vulkan on
+          # the emulator died within seconds of geckodriver starting Firefox (46258337776).
+          echo "EMULATOR_OPTIONS=$EMULATOR_OPTIONS -feature -Vulkan" >> "$GITHUB_ENV"
       - name: KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
