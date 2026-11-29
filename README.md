@@ -1033,6 +1033,446 @@ Not measured: maestro, which reads the page through Android's accessibility tree
 </details>
 <!-- benchmark-web-phone:end -->
 
+<!-- benchmark-firefox:start -->
+Each of the 126 performance events is a medal event. A performance metric is an event of its own on each platform and host (Firefox (Linux runner), Firefox (Windows runner), Firefox (macOS runner)), so a tool that wins on one and not another shows it. Written by `virtuoso-bench readme`, from GitHub Actions runs.
+
+**Performance**
+
+| Tool | 🥇 | 🥈 | 🥉 | Total |
+|---|---:|---:|---:|---:|
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 84 | 31 | 5 | 120 |
+| [playwright](https://github.com/microsoft/playwright) | 55 | 52 | 7 | 114 |
+| [e2e](https://github.com/tester-army/e2e) | 9 | 7 | 10 | 26 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 3 | 9 | 67 | 79 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 3 | 9 | 63 | 75 |
+| [cypress](https://github.com/cypress-io/cypress) | 3 | 6 | 10 | 19 |
+
+### Firefox (Linux runner)
+
+![Firefox (Linux runner)](docs/bench/firefox-linux-runner.svg)
+
+Firefox 161.0 (Playwright and e2e on Playwright's own Firefox build), headless, 1280 x 800; GitHub Linux runner.
+
+Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chrome DevTools Protocol).
+
+| Tool | 🥇 | 🥈 | 🥉 | Total |
+|---|---:|---:|---:|---:|
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 37 | 1 | 3 | 41 |
+| [playwright](https://github.com/microsoft/playwright) | 4 | 30 | 3 | 37 |
+| [e2e](https://github.com/tester-army/e2e) | 3 | 2 | 3 | 8 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 1 | 5 | 22 | 28 |
+| [cypress](https://github.com/cypress-io/cypress) | 1 | 2 | 3 | 6 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 0 | 3 | 20 | 23 |
+
+![Firefox (Linux runner): every scenario](docs/bench/firefox-linux-runner-scenarios.svg)
+
+<details><summary>Every metric's scores</summary>
+
+| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+|---|---:|---:|---:|---:|---:|---:|
+| Install size | **2.9 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 73.6 MB |
+| CLI start (--version) | **1 ms** | 294 ms | 112 ms | 77 ms | 22 ms | 24 ms |
+| Peak host memory | 442.5 MB | **371.6 MB** | 494.5 MB | 516.7 MB | 516.2 MB | **375.1 MB** |
+| Host CPU time, whole suite | 133.50 s | **96.68 s** | 223.75 s | 169.77 s | 343.17 s | 155.06 s |
+| Runs passed | **100%** | 97% | 97% | 97% | 97% | **100%** |
+| Run-to-run variation | 2.8% (SD 58 ms) | 3.8% (SD 98 ms) | 4.0% (SD 106 ms) | 4.1% (SD 112 ms) | **1.3%** (SD 81 ms) | 1.8% (SD 70 ms) |
+| aria_hidden_flow | **1.82 s** | 2.37 s | 2.47 s | 2.50 s | 5.91 s | 3.87 s |
+| async_states | **3.72 s** | 3.95 s | 4.26 s | 4.35 s | 7.70 s | 5.27 s |
+| cart_totals | **1.85 s** | 2.25 s | 2.48 s | 2.50 s | 5.46 s | 3.55 s |
+| checkout_review | **2.08 s** | 2.69 s | 2.75 s | 2.76 s | 6.88 s | 4.26 s |
+| context_menu_trap | **1.70 s** | 2.08 s | 2.49 s | 2.55 s | 5.35 s | 3.39 s |
+| control_inventory | **2.38 s** | 3.14 s | 3.40 s | 3.73 s | 6.54 s | 4.10 s |
+| date_picker | **1.85 s** | 2.50 s | 2.67 s | 2.95 s | 6.16 s | 3.98 s |
+| debounced_search | **2.96 s** | 3.37 s | 3.49 s | 3.52 s | 6.75 s | 4.53 s |
+| deferred_dialog | **2.76 s** | 3.41 s | 3.26 s | 3.41 s | — | 4.62 s |
+| div_soup | **2.19 s** | 3.01 s | 3.59 s | 3.44 s | 7.37 s | 4.63 s |
+| filter_deep_link | **1.69 s** | 1.72 s | 2.15 s | 2.10 s | 5.22 s | 3.25 s |
+| gift_card_purchase | **1.86 s** | 1.99 s | 2.57 s | 2.39 s | 5.18 s | 3.15 s |
+| iframe_form | **1.78 s** | 2.31 s | 2.42 s | 2.28 s | 5.73 s | 3.89 s |
+| infinite_scroll | **3.83 s** | 4.35 s | 4.58 s | 4.62 s | 7.88 s | 6.25 s |
+| kanban_board | 2.81 s | **2.35 s** | 2.58 s | 3.41 s | 5.84 s | 3.55 s |
+| login_form | **2.20 s** | 2.79 s | 3.11 s | 2.81 s | 7.29 s | 4.46 s |
+| lying_labels | **1.71 s** | 2.05 s | 2.22 s | 2.25 s | 5.39 s | 3.38 s |
+| native_dialogs | **1.68 s** | 2.04 s | 2.41 s | 2.41 s | 5.02 s | 3.15 s |
+| new_tab_flow | 6.82 s | **2.47 s** | **2.51 s** | 2.70 s | 5.86 s | 3.85 s |
+| newsletter_signup | **1.78 s** | 2.13 s | 2.31 s | 2.26 s | 5.58 s | 3.51 s |
+| onboarding_wizard | **3.03 s** | 3.88 s | 3.90 s | 4.85 s | 9.08 s | 5.53 s |
+| order_history | **2.10 s** | 2.79 s | 2.82 s | 2.98 s | 7.04 s | 4.43 s |
+| otp_auto_advance | **2.05 s** | 2.83 s | 2.65 s | 2.67 s | 5.64 s | 3.66 s |
+| overlay_trap | **2.17 s** | 2.27 s | 2.64 s | 2.73 s | 5.65 s | 3.37 s |
+| playbook_cleanup | **1.94 s** | 2.38 s | 2.49 s | 2.81 s | 5.95 s | 4.14 s |
+| price_sorting | **1.64 s** | 1.95 s | 2.18 s | 2.18 s | 5.38 s | 3.38 s |
+| product_reviews | **1.66 s** | 2.00 s | 2.19 s | 2.16 s | 5.06 s | 3.18 s |
+| promo_storefront | **3.26 s** | 3.68 s | 3.92 s | 4.00 s | 8.18 s | 5.13 s |
+| saved_addresses | **1.64 s** | 2.01 s | 2.46 s | 2.61 s | 5.24 s | 3.34 s |
+| shadow_dom_form | **1.69 s** | 1.96 s | 2.40 s | 2.30 s | 5.22 s | 3.14 s |
+| stale_dom | **1.80 s** | 2.30 s | 2.50 s | 2.69 s | 5.82 s | 3.90 s |
+| sticky_chrome | **1.73 s** | 2.13 s | 2.26 s | 2.25 s | 5.45 s | 3.49 s |
+| virtualized_table | **5.25 s** | — | — | — | 17.63 s | 25.32 s |
+| wishlist | **2.16 s** | 2.89 s | 2.96 s | 3.40 s | 7.15 s | 4.59 s |
+| Whole app suite (sum) | **81.56 s** | — | — | — | — | 157.22 s |
+| App flows passed | **100%** | 97% | 97% | 97% | 97% | **100%** |
+
+</details>
+
+### Firefox (Windows runner)
+
+![Firefox (Windows runner)](docs/bench/firefox-windows-runner.svg)
+
+Firefox 161.0 (Playwright and e2e on Playwright's own Firefox build), headless, 1280 x 800; GitHub Windows runner.
+
+Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chrome DevTools Protocol).
+
+| Tool | 🥇 | 🥈 | 🥉 | Total |
+|---|---:|---:|---:|---:|
+| [playwright](https://github.com/microsoft/playwright) | 24 | 11 | 3 | 38 |
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 22 | 18 | 0 | 40 |
+| [e2e](https://github.com/tester-army/e2e) | 3 | 3 | 6 | 12 |
+| [cypress](https://github.com/cypress-io/cypress) | 0 | 4 | 3 | 7 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 0 | 1 | 29 | 30 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 0 | 1 | 25 | 26 |
+
+![Firefox (Windows runner): every scenario](docs/bench/firefox-windows-runner-scenarios.svg)
+
+<details><summary>Every metric's scores</summary>
+
+| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+|---|---:|---:|---:|---:|---:|---:|
+| Install size | **2.5 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 78.4 MB |
+| CLI start (--version) | **6 ms** | 332 ms | 186 ms | 131 ms | 43 ms | 43 ms |
+| Peak host memory | **6.6 MB** | 96.0 MB | 67.6 MB | 51.5 MB | 36.5 MB | 36.6 MB |
+| Host CPU time, whole suite | **168.92 s** | 185.42 s | 374.25 s | 365.00 s | 600.17 s | 287.27 s |
+| Runs passed | **100%** | 97% | 97% | 97% | 97% | **100%** |
+| Run-to-run variation | 12.7% (SD 883 ms) | 8.5% (SD 388 ms) | 9.6% (SD 569 ms) | 9.0% (SD 522 ms) | 6.6% (SD 981 ms) | **5.0%** (SD 335 ms) |
+| aria_hidden_flow | **3.56 s** | **3.56 s** | 4.70 s | 4.73 s | 9.11 s | 5.02 s |
+| async_states | 5.60 s | **4.98 s** | 6.59 s | 6.54 s | 12.42 s | 6.54 s |
+| cart_totals | **3.65 s** | **3.65 s** | 4.73 s | 4.82 s | 9.87 s | 5.22 s |
+| checkout_review | **3.62 s** | **3.58 s** | 4.66 s | 4.74 s | 11.04 s | 5.25 s |
+| context_menu_trap | **4.28 s** | 4.45 s | 6.16 s | 6.25 s | 12.41 s | 6.43 s |
+| control_inventory | **4.43 s** | 4.86 s | 6.06 s | 6.33 s | 13.35 s | 7.10 s |
+| date_picker | 4.01 s | **3.85 s** | 5.21 s | 5.23 s | 10.04 s | 5.58 s |
+| debounced_search | 4.85 s | **4.45 s** | 5.67 s | 5.73 s | 11.12 s | 6.17 s |
+| deferred_dialog | 4.63 s | **4.43 s** | 5.51 s | 5.62 s | — | 6.02 s |
+| div_soup | **3.65 s** | **3.66 s** | 5.17 s | 4.91 s | 11.06 s | 5.51 s |
+| filter_deep_link | 3.93 s | **3.35 s** | 4.99 s | 4.95 s | 11.96 s | 5.95 s |
+| gift_card_purchase | **3.70 s** | 4.04 s | 4.81 s | 4.78 s | 12.01 s | 6.14 s |
+| iframe_form | **3.57 s** | 3.78 s | 4.66 s | 4.62 s | 8.90 s | 5.28 s |
+| infinite_scroll | 5.79 s | **5.53 s** | 6.95 s | 6.82 s | 12.50 s | 7.82 s |
+| kanban_board | 4.48 s | **3.69 s** | 4.77 s | 5.37 s | 9.98 s | 5.39 s |
+| login_form | 3.90 s | **3.64 s** | 4.60 s | 4.59 s | 10.74 s | 5.36 s |
+| lying_labels | **3.81 s** | 4.06 s | 5.04 s | 5.17 s | 12.25 s | 6.10 s |
+| native_dialogs | 3.83 s | **3.58 s** | 4.73 s | 4.92 s | 11.79 s | 6.06 s |
+| new_tab_flow | 8.68 s | **3.79 s** | 4.90 s | 4.88 s | 9.48 s | 5.16 s |
+| newsletter_signup | 3.59 s | **3.35 s** | 4.66 s | 4.58 s | 10.01 s | 5.05 s |
+| onboarding_wizard | **4.49 s** | 5.49 s | 5.91 s | 7.13 s | 13.13 s | 7.75 s |
+| order_history | 3.69 s | **3.47 s** | 4.69 s | 4.65 s | 10.52 s | 5.36 s |
+| otp_auto_advance | 4.25 s | **4.14 s** | 5.60 s | 5.49 s | 12.49 s | 6.27 s |
+| overlay_trap | 4.12 s | **3.98 s** | 5.13 s | 5.01 s | 12.32 s | 6.10 s |
+| playbook_cleanup | **3.71 s** | 3.79 s | 5.93 s | 5.91 s | 9.54 s | 5.60 s |
+| price_sorting | 3.81 s | **3.06 s** | 4.94 s | 5.40 s | 10.14 s | 4.75 s |
+| product_reviews | 3.53 s | **3.20 s** | 4.69 s | 5.68 s | 9.48 s | 5.13 s |
+| promo_storefront | **4.75 s** | 5.08 s | 5.67 s | 5.67 s | 11.68 s | 5.90 s |
+| saved_addresses | **3.87 s** | **3.93 s** | 5.04 s | 4.89 s | 12.05 s | 6.03 s |
+| shadow_dom_form | **3.53 s** | 3.70 s | 4.65 s | 4.73 s | 12.00 s | 6.02 s |
+| stale_dom | 3.74 s | **3.54 s** | 4.82 s | 4.86 s | 9.31 s | 5.10 s |
+| sticky_chrome | 3.79 s | **3.17 s** | 4.83 s | 4.90 s | 10.26 s | 4.99 s |
+| virtualized_table | **7.57 s** | — | — | — | 22.40 s | 30.48 s |
+| wishlist | 3.67 s | **3.57 s** | 4.69 s | 4.84 s | 10.89 s | 5.39 s |
+| Whole app suite (sum) | **146.10 s** | — | — | — | — | 222.02 s |
+| App flows passed | **100%** | 97% | 97% | 97% | 97% | **100%** |
+
+</details>
+
+### Firefox (macOS runner)
+
+![Firefox (macOS runner)](docs/bench/firefox-macos-runner.svg)
+
+Firefox 161.0 (Playwright and e2e on Playwright's own Firefox build), headless, 1280 x 800; GitHub macOS runner.
+
+Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chrome DevTools Protocol).
+
+| Tool | 🥇 | 🥈 | 🥉 | Total |
+|---|---:|---:|---:|---:|
+| [playwright](https://github.com/microsoft/playwright) | 27 | 11 | 1 | 39 |
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 25 | 12 | 2 | 39 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 3 | 5 | 18 | 26 |
+| [e2e](https://github.com/tester-army/e2e) | 3 | 2 | 1 | 6 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 2 | 3 | 16 | 21 |
+| [cypress](https://github.com/cypress-io/cypress) | 2 | 0 | 4 | 6 |
+
+![Firefox (macOS runner): every scenario](docs/bench/firefox-macos-runner-scenarios.svg)
+
+<details><summary>Every metric's scores</summary>
+
+| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+|---|---:|---:|---:|---:|---:|---:|
+| Install size | **2.4 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 66.6 MB |
+| CLI start (--version) | **4 ms** | 303 ms | 120 ms | 84 ms | 36 ms | 35 ms |
+| Peak host memory | 593.4 MB | **465.8 MB** | 659.3 MB | 632.4 MB | 510.9 MB | **469.0 MB** |
+| Host CPU time, whole suite | **176.38 s** | 190.72 s | 420.33 s | 249.24 s | 449.44 s | 272.98 s |
+| Runs passed | **100%** | **98%** | **97%** | **99%** | **97%** | **100%** |
+| Run-to-run variation | 12.6% (SD 562 ms) | **11.0%** (SD 470 ms) | 12.0% (SD 614 ms) | 12.7% (SD 653 ms) | 12.7% (SD 1595 ms) | 11.4% (SD 789 ms) |
+| aria_hidden_flow | **3.87 s** | **3.92 s** | 5.22 s | 4.62 s | 13.01 s | 7.09 s |
+| async_states | 6.36 s | **5.85 s** | 6.88 s | 6.46 s | 16.23 s | 8.77 s |
+| cart_totals | 3.03 s | **2.80 s** | 3.62 s | 3.77 s | 7.83 s | 4.78 s |
+| checkout_review | **3.99 s** | **4.05 s** | 4.97 s | 5.14 s | 12.52 s | 6.85 s |
+| context_menu_trap | 6.14 s | **5.99 s** | 7.87 s | 6.67 s | 18.96 s | 10.36 s |
+| control_inventory | **6.46 s** | **6.54 s** | 7.60 s | 7.78 s | 16.97 s | 9.75 s |
+| date_picker | **3.93 s** | 4.52 s | 5.90 s | 5.13 s | 12.49 s | 7.60 s |
+| debounced_search | 5.23 s | **5.08 s** | 5.75 s | 5.87 s | 13.86 s | 7.39 s |
+| deferred_dialog | **3.72 s** | 4.02 s | 3.99 s | 4.70 s | — | 5.70 s |
+| div_soup | **3.90 s** | 4.31 s | 5.72 s | 4.84 s | 11.35 s | 6.91 s |
+| filter_deep_link | **4.97 s** | **4.94 s** | 7.18 s | 6.72 s | 17.90 s | 8.29 s |
+| gift_card_purchase | 5.20 s | **5.05 s** | 6.03 s | 6.11 s | 14.65 s | 7.55 s |
+| iframe_form | **3.48 s** | 3.96 s | 5.40 s | 4.30 s | 10.36 s | 6.60 s |
+| infinite_scroll | **5.81 s** | **5.77 s** | 6.90 s | 6.84 s | 14.48 s | 9.74 s |
+| kanban_board | 3.45 s | **2.55 s** | 2.76 s | 3.78 s | 7.47 s | 3.95 s |
+| login_form | 4.02 s | **3.52 s** | 4.69 s | 5.46 s | 11.57 s | 5.84 s |
+| lying_labels | **3.71 s** | 4.10 s | 4.68 s | 4.87 s | 12.29 s | 6.82 s |
+| native_dialogs | **4.71 s** | **4.76 s** | 5.68 s | 7.37 s | 14.92 s | 7.45 s |
+| new_tab_flow | 9.01 s | **4.14 s** | 5.13 s | 4.44 s | 12.56 s | 6.01 s |
+| newsletter_signup | 4.33 s | **3.84 s** | 5.28 s | 5.19 s | 12.97 s | 6.98 s |
+| onboarding_wizard | **3.43 s** | 4.16 s | 4.09 s | 5.34 s | 10.57 s | 5.95 s |
+| order_history | 3.81 s | **3.72 s** | 5.00 s | 4.33 s | 11.00 s | 6.13 s |
+| otp_auto_advance | **4.69 s** | 5.11 s | 5.16 s | 4.89 s | 11.89 s | 6.22 s |
+| overlay_trap | 4.55 s | **3.92 s** | 4.89 s | 4.42 s | 10.58 s | 6.23 s |
+| playbook_cleanup | **4.62 s** | 4.73 s | 6.17 s | 5.99 s | 13.85 s | 9.02 s |
+| price_sorting | **4.04 s** | **4.04 s** | 5.18 s | 4.20 s | 12.73 s | 6.94 s |
+| product_reviews | **2.31 s** | **2.33 s** | 2.76 s | 2.76 s | 6.44 s | 3.64 s |
+| promo_storefront | 3.95 s | **3.74 s** | 4.27 s | 4.42 s | 9.33 s | 5.38 s |
+| saved_addresses | **3.20 s** | 3.35 s | 4.41 s | 3.94 s | 10.49 s | 5.87 s |
+| shadow_dom_form | 3.29 s | **2.93 s** | 3.63 s | 3.39 s | 8.74 s | 5.19 s |
+| stale_dom | **3.41 s** | 3.71 s | 4.22 s | 4.58 s | 11.15 s | 6.46 s |
+| sticky_chrome | **3.26 s** | **3.26 s** | 4.52 s | 4.04 s | 10.57 s | 5.35 s |
+| virtualized_table | 5.95 s | — | — | **5.16 s** | 23.24 s | 26.50 s |
+| wishlist | 3.22 s | **2.85 s** | 4.05 s | 3.90 s | 8.66 s | 5.51 s |
+| Whole app suite (sum) | **149.06 s** | — | — | 171.38 s | — | 248.80 s |
+| App flows passed | **100%** | **98%** | **97%** | **99%** | **97%** | **100%** |
+
+</details>
+<!-- benchmark-firefox:end -->
+
+<!-- benchmark-firefox-phone:start -->
+Each of the 126 performance events is a medal event. A performance metric is an event of its own on each platform and host (Firefox as a Pixel 7 (Linux runner), Firefox as a Pixel 7 (Windows runner), Firefox as a Pixel 7 (macOS runner)), so a tool that wins on one and not another shows it. Written by `virtuoso-bench readme`, from GitHub Actions runs.
+
+**Performance**
+
+| Tool | 🥇 | 🥈 | 🥉 | Total |
+|---|---:|---:|---:|---:|
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 88 | 29 | 2 | 119 |
+| [playwright](https://github.com/microsoft/playwright) | 42 | 58 | 3 | 103 |
+| [e2e](https://github.com/tester-army/e2e) | 9 | 7 | 8 | 24 |
+| [cypress](https://github.com/cypress-io/cypress) | 4 | 6 | 10 | 20 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 3 | 13 | 66 | 82 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 3 | 11 | 53 | 67 |
+
+### Firefox as a Pixel 7 (Linux runner)
+
+![Firefox as a Pixel 7 (Linux runner)](docs/bench/firefox-as-a-pixel-7-linux-runner.svg)
+
+Firefox 161.0 (Playwright and e2e on Playwright's own Firefox build), headless, emulating a pixel-7; GitHub Linux runner.
+
+Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chrome DevTools Protocol).
+
+| Tool | 🥇 | 🥈 | 🥉 | Total |
+|---|---:|---:|---:|---:|
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 37 | 2 | 1 | 40 |
+| [playwright](https://github.com/microsoft/playwright) | 3 | 30 | 2 | 35 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 3 | 3 | 23 | 29 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 3 | 3 | 20 | 26 |
+| [e2e](https://github.com/tester-army/e2e) | 3 | 2 | 2 | 7 |
+| [cypress](https://github.com/cypress-io/cypress) | 3 | 1 | 2 | 6 |
+
+![Firefox as a Pixel 7 (Linux runner): every scenario](docs/bench/firefox-as-a-pixel-7-linux-runner-scenarios.svg)
+
+<details><summary>Every metric's scores</summary>
+
+| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+|---|---:|---:|---:|---:|---:|---:|
+| Install size | **2.9 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 73.6 MB |
+| CLI start (--version) | **2 ms** | 299 ms | 113 ms | 77 ms | 24 ms | 23 ms |
+| Peak host memory | 452.0 MB | **368.2 MB** | 510.5 MB | 501.7 MB | 516.1 MB | **370.5 MB** |
+| Host CPU time, whole suite | 161.35 s | **118.45 s** | 272.04 s | 198.43 s | 415.63 s | 193.46 s |
+| Runs passed | **100%** | 91% | **97%** | **99%** | **97%** | **100%** |
+| Run-to-run variation | 3.3% (SD 76 ms) | 1.8% (SD 52 ms) | 3.8% (SD 119 ms) | 2.9% (SD 89 ms) | **1.3%** (SD 91 ms) | 1.3% (SD 63 ms) |
+| aria_hidden_flow | **2.18 s** | 2.64 s | 3.08 s | 3.10 s | 6.54 s | 4.09 s |
+| async_states | **4.19 s** | 4.55 s | 4.82 s | 4.96 s | 9.29 s | 6.14 s |
+| cart_totals | **2.27 s** | 2.92 s | 3.04 s | 3.10 s | 7.38 s | 4.72 s |
+| checkout_review | **2.09 s** | 2.77 s | 3.12 s | 2.92 s | 6.96 s | 4.45 s |
+| context_menu_trap | **1.81 s** | 2.05 s | 2.65 s | 2.49 s | 5.39 s | 3.44 s |
+| control_inventory | **3.06 s** | — | 4.01 s | 4.49 s | 8.48 s | 5.58 s |
+| date_picker | **2.26 s** | 2.83 s | 3.25 s | 3.32 s | 6.97 s | 4.40 s |
+| debounced_search | **3.43 s** | 3.95 s | 4.18 s | 4.18 s | 8.37 s | 5.37 s |
+| deferred_dialog | **3.16 s** | 3.58 s | 3.86 s | 3.92 s | — | 5.60 s |
+| div_soup | **2.15 s** | 2.99 s | 3.64 s | 3.29 s | 7.36 s | 4.83 s |
+| filter_deep_link | **1.65 s** | 1.69 s | 2.13 s | 2.17 s | 5.11 s | 3.20 s |
+| gift_card_purchase | **2.29 s** | 2.78 s | 3.18 s | 3.19 s | 7.12 s | 4.54 s |
+| iframe_form | **2.16 s** | 2.72 s | 3.12 s | 2.85 s | 6.69 s | 4.35 s |
+| infinite_scroll | **4.35 s** | 4.96 s | 5.16 s | 5.02 s | 9.46 s | 7.26 s |
+| kanban_board | **3.16 s** | — | **3.10 s** | 3.96 s | 7.84 s | 4.91 s |
+| login_form | **2.19 s** | 2.82 s | 2.95 s | 3.19 s | 7.25 s | 4.59 s |
+| lying_labels | **1.71 s** | 1.99 s | 2.16 s | 2.42 s | 5.27 s | 3.33 s |
+| native_dialogs | **2.20 s** | 2.83 s | 3.19 s | 3.27 s | 6.83 s | 4.55 s |
+| new_tab_flow | 7.16 s | **2.76 s** | 3.22 s | 3.19 s | 6.66 s | 4.27 s |
+| newsletter_signup | **2.26 s** | 2.78 s | 2.98 s | 2.93 s | 7.15 s | 4.34 s |
+| onboarding_wizard | **3.77 s** | 4.72 s | 4.85 s | 5.59 s | 10.98 s | 7.31 s |
+| order_history | **2.11 s** | 2.78 s | 2.86 s | 2.94 s | 6.97 s | 4.56 s |
+| otp_auto_advance | **1.95 s** | 2.72 s | 2.54 s | 2.70 s | 5.35 s | 3.51 s |
+| overlay_trap | **2.68 s** | 2.88 s | 3.51 s | 3.31 s | 7.39 s | 4.53 s |
+| playbook_cleanup | **2.28 s** | 2.71 s | 3.40 s | 3.18 s | 6.76 s | 4.21 s |
+| price_sorting | **2.06 s** | 2.51 s | 2.83 s | 2.83 s | 6.90 s | 4.23 s |
+| product_reviews | **2.13 s** | 2.58 s | 2.95 s | 2.90 s | 7.25 s | 4.54 s |
+| promo_storefront | **3.36 s** | 3.74 s | 3.97 s | 4.05 s | 8.36 s | 5.38 s |
+| saved_addresses | **1.58 s** | 1.95 s | 2.17 s | 2.36 s | 5.02 s | 3.26 s |
+| shadow_dom_form | **2.14 s** | 2.73 s | 3.16 s | 2.90 s | 7.05 s | 4.48 s |
+| stale_dom | **2.16 s** | 2.69 s | 3.17 s | 3.18 s | 6.70 s | 4.19 s |
+| sticky_chrome | **2.17 s** | 2.76 s | 3.13 s | 2.87 s | 6.94 s | 4.40 s |
+| virtualized_table | 5.92 s | — | — | **5.66 s** | 21.95 s | 34.54 s |
+| wishlist | **2.18 s** | 2.94 s | 3.32 s | 3.26 s | 7.33 s | 4.77 s |
+| Whole app suite (sum) | **92.20 s** | — | — | 115.70 s | — | 187.86 s |
+| App flows passed | **100%** | 91% | **97%** | **99%** | **97%** | **100%** |
+
+</details>
+
+### Firefox as a Pixel 7 (Windows runner)
+
+![Firefox as a Pixel 7 (Windows runner)](docs/bench/firefox-as-a-pixel-7-windows-runner.svg)
+
+Firefox 161.0 (Playwright and e2e on Playwright's own Firefox build), headless, emulating a pixel-7; GitHub Windows runner.
+
+Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chrome DevTools Protocol).
+
+| Tool | 🥇 | 🥈 | 🥉 | Total |
+|---|---:|---:|---:|---:|
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 27 | 13 | 0 | 40 |
+| [playwright](https://github.com/microsoft/playwright) | 19 | 15 | 0 | 34 |
+| [e2e](https://github.com/tester-army/e2e) | 3 | 3 | 3 | 9 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 0 | 3 | 28 | 31 |
+| [cypress](https://github.com/cypress-io/cypress) | 0 | 3 | 4 | 7 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 0 | 1 | 15 | 16 |
+
+![Firefox as a Pixel 7 (Windows runner): every scenario](docs/bench/firefox-as-a-pixel-7-windows-runner-scenarios.svg)
+
+<details><summary>Every metric's scores</summary>
+
+| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+|---|---:|---:|---:|---:|---:|---:|
+| Install size | **2.5 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 78.4 MB |
+| CLI start (--version) | **5 ms** | 284 ms | 149 ms | 109 ms | 35 ms | 35 ms |
+| Peak host memory | **6.6 MB** | 95.6 MB | 67.6 MB | 51.4 MB | 36.5 MB | 36.6 MB |
+| Host CPU time, whole suite | **196.41 s** | 208.81 s | 414.94 s | 412.39 s | 667.28 s | 328.31 s |
+| Runs passed | **100%** | 91% | 97% | 97% | 97% | **100%** |
+| Run-to-run variation | 8.0% (SD 425 ms) | 3.7% (SD 147 ms) | 9.3% (SD 624 ms) | 11.3% (SD 810 ms) | 4.1% (SD 606 ms) | **2.5%** (SD 152 ms) |
+| aria_hidden_flow | **3.64 s** | 3.82 s | 4.70 s | 4.84 s | 12.25 s | 5.91 s |
+| async_states | **5.09 s** | **5.16 s** | 5.74 s | 5.87 s | 10.02 s | 6.27 s |
+| cart_totals | **3.74 s** | 3.89 s | 5.11 s | 4.95 s | 12.28 s | 6.16 s |
+| checkout_review | 4.25 s | **3.86 s** | 5.45 s | 5.75 s | 13.88 s | 6.38 s |
+| context_menu_trap | **4.14 s** | **4.22 s** | 5.51 s | 5.94 s | 12.25 s | 6.59 s |
+| control_inventory | **4.12 s** | — | 5.56 s | 5.77 s | 11.54 s | 6.16 s |
+| date_picker | **3.84 s** | 4.11 s | 5.05 s | 5.28 s | 12.53 s | 6.39 s |
+| debounced_search | **4.33 s** | **4.37 s** | 5.12 s | 5.17 s | 9.12 s | 5.58 s |
+| deferred_dialog | 4.76 s | **4.40 s** | 5.99 s | 5.89 s | — | 6.76 s |
+| div_soup | 4.52 s | **4.26 s** | 5.71 s | 5.99 s | 13.19 s | 6.80 s |
+| filter_deep_link | 3.73 s | **3.36 s** | 4.87 s | 5.00 s | 12.12 s | 5.96 s |
+| gift_card_purchase | 3.61 s | **3.43 s** | 4.80 s | 4.58 s | 10.53 s | 5.26 s |
+| iframe_form | **3.69 s** | 4.03 s | 4.92 s | 5.10 s | 12.23 s | 6.23 s |
+| infinite_scroll | **5.14 s** | **5.24 s** | 5.97 s | 5.81 s | 10.21 s | 7.23 s |
+| kanban_board | **4.60 s** | — | 4.95 s | 5.76 s | 12.53 s | 6.28 s |
+| login_form | 4.34 s | **4.18 s** | 5.49 s | 5.66 s | 12.83 s | 6.40 s |
+| lying_labels | **3.71 s** | 3.89 s | 4.94 s | 4.96 s | 12.31 s | 6.18 s |
+| native_dialogs | 3.60 s | **3.16 s** | 4.46 s | 4.60 s | 10.31 s | 5.18 s |
+| new_tab_flow | 8.61 s | **4.03 s** | 4.93 s | 4.89 s | 12.27 s | 6.20 s |
+| newsletter_signup | **3.02 s** | 3.30 s | 3.83 s | 3.97 s | 8.00 s | 4.70 s |
+| onboarding_wizard | **4.59 s** | 5.83 s | 6.89 s | 7.25 s | 15.70 s | 9.18 s |
+| order_history | 4.36 s | **4.04 s** | 5.30 s | 5.73 s | 12.91 s | 6.29 s |
+| otp_auto_advance | **3.93 s** | 4.21 s | 5.15 s | 5.50 s | 12.43 s | 6.18 s |
+| overlay_trap | 3.83 s | **3.55 s** | 4.94 s | 4.99 s | 10.77 s | 5.21 s |
+| playbook_cleanup | **3.90 s** | 4.06 s | 5.60 s | 5.47 s | 12.30 s | 6.56 s |
+| price_sorting | 3.03 s | **2.74 s** | 3.69 s | 3.97 s | 7.70 s | 4.39 s |
+| product_reviews | 3.66 s | **3.39 s** | 5.03 s | 5.00 s | 12.17 s | 5.86 s |
+| promo_storefront | 5.43 s | **5.09 s** | 6.96 s | 7.13 s | 13.71 s | 7.08 s |
+| saved_addresses | **3.79 s** | 4.01 s | 4.84 s | 4.95 s | 12.08 s | 6.00 s |
+| shadow_dom_form | 3.41 s | **3.16 s** | 4.29 s | 4.44 s | 10.10 s | 4.97 s |
+| stale_dom | **3.69 s** | 3.91 s | 4.82 s | 4.94 s | 12.16 s | 6.17 s |
+| sticky_chrome | **2.99 s** | 3.13 s | 3.80 s | 4.14 s | 8.03 s | 4.84 s |
+| virtualized_table | **8.03 s** | — | — | — | 26.00 s | 36.08 s |
+| wishlist | **4.22 s** | **4.17 s** | 5.77 s | 5.66 s | 12.94 s | 6.45 s |
+| Whole app suite (sum) | **145.32 s** | — | — | — | — | 237.89 s |
+| App flows passed | **100%** | 91% | 97% | 97% | 97% | **100%** |
+
+</details>
+
+### Firefox as a Pixel 7 (macOS runner)
+
+![Firefox as a Pixel 7 (macOS runner)](docs/bench/firefox-as-a-pixel-7-macos-runner.svg)
+
+Firefox 161.0 (Playwright and e2e on Playwright's own Firefox build), headless, emulating a pixel-7; GitHub macOS runner.
+
+Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chrome DevTools Protocol).
+
+| Tool | 🥇 | 🥈 | 🥉 | Total |
+|---|---:|---:|---:|---:|
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 24 | 14 | 1 | 39 |
+| [playwright](https://github.com/microsoft/playwright) | 20 | 13 | 1 | 34 |
+| [e2e](https://github.com/tester-army/e2e) | 3 | 2 | 3 | 8 |
+| [cypress](https://github.com/cypress-io/cypress) | 1 | 2 | 4 | 7 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 0 | 7 | 18 | 25 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 0 | 7 | 15 | 22 |
+
+![Firefox as a Pixel 7 (macOS runner): every scenario](docs/bench/firefox-as-a-pixel-7-macos-runner-scenarios.svg)
+
+<details><summary>Every metric's scores</summary>
+
+| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+|---|---:|---:|---:|---:|---:|---:|
+| Install size | **2.4 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 66.6 MB |
+| CLI start (--version) | **3 ms** | 289 ms | 117 ms | 88 ms | 31 ms | 36 ms |
+| Peak host memory | 600.8 MB | **462.6 MB** | 656.5 MB | 600.4 MB | 511.2 MB | **465.4 MB** |
+| Host CPU time, whole suite | **176.16 s** | 190.00 s | 261.21 s | 388.91 s | 438.01 s | 271.13 s |
+| Runs passed | **100%** | 92% | 97% | 98% | 97% | **100%** |
+| Run-to-run variation | 11.8% (SD 515 ms) | 12.2% (SD 498 ms) | 11.9% (SD 589 ms) | 10.4% (SD 498 ms) | **10.2%** (SD 1298 ms) | 11.1% (SD 751 ms) |
+| aria_hidden_flow | **3.60 s** | 3.68 s | 5.63 s | 4.57 s | 11.08 s | 6.85 s |
+| async_states | **3.94 s** | **3.97 s** | 4.28 s | 4.56 s | 8.01 s | 5.20 s |
+| cart_totals | 5.36 s | **4.93 s** | 6.26 s | 6.70 s | 16.97 s | 9.04 s |
+| checkout_review | **3.90 s** | 3.99 s | 4.45 s | 4.44 s | 11.09 s | 6.36 s |
+| context_menu_trap | 4.95 s | **3.90 s** | 6.09 s | 6.41 s | 15.56 s | 7.74 s |
+| control_inventory | **6.04 s** | — | 8.83 s | 7.18 s | 18.44 s | 9.10 s |
+| date_picker | **4.20 s** | 4.40 s | 4.79 s | 4.92 s | 11.13 s | 6.50 s |
+| debounced_search | **3.13 s** | 3.42 s | 3.38 s | 3.76 s | 6.93 s | 4.51 s |
+| deferred_dialog | 4.77 s | **4.63 s** | 5.41 s | 5.36 s | — | 7.82 s |
+| div_soup | 4.97 s | **4.20 s** | 5.73 s | 4.56 s | 12.24 s | 6.85 s |
+| filter_deep_link | 5.27 s | **4.61 s** | 5.88 s | 5.18 s | 14.68 s | 7.70 s |
+| gift_card_purchase | 5.08 s | **4.41 s** | 6.34 s | 5.90 s | 16.76 s | 8.14 s |
+| iframe_form | **3.45 s** | 4.21 s | 4.65 s | 4.54 s | 11.28 s | 6.38 s |
+| infinite_scroll | **3.84 s** | 4.23 s | 4.19 s | 4.19 s | 7.13 s | 5.66 s |
+| kanban_board | **4.30 s** | — | 4.49 s | 5.26 s | 10.82 s | 5.23 s |
+| login_form | 4.30 s | **3.93 s** | 4.46 s | 4.28 s | 10.81 s | 6.57 s |
+| lying_labels | 4.65 s | **4.12 s** | 5.19 s | 5.25 s | 13.13 s | 5.94 s |
+| native_dialogs | 4.91 s | **4.70 s** | 4.95 s | 5.28 s | 13.93 s | 7.03 s |
+| new_tab_flow | 9.05 s | **4.37 s** | 5.02 s | 4.96 s | 12.15 s | 6.76 s |
+| newsletter_signup | **1.75 s** | 1.88 s | 2.09 s | 2.20 s | 5.13 s | 2.97 s |
+| onboarding_wizard | **4.64 s** | 5.63 s | 5.29 s | 7.01 s | 15.37 s | 7.34 s |
+| order_history | **3.21 s** | 3.44 s | 4.29 s | 4.41 s | 10.44 s | 5.95 s |
+| otp_auto_advance | 4.25 s | **4.00 s** | 4.84 s | 5.30 s | 11.85 s | 5.81 s |
+| overlay_trap | 5.05 s | **4.60 s** | 5.00 s | 5.22 s | 13.95 s | 6.76 s |
+| playbook_cleanup | 4.69 s | **4.30 s** | 6.12 s | 5.82 s | 13.76 s | 7.19 s |
+| price_sorting | **1.68 s** | 1.86 s | 2.00 s | 2.05 s | 4.62 s | 3.01 s |
+| product_reviews | 2.99 s | **2.88 s** | 4.25 s | 3.72 s | 8.78 s | 5.07 s |
+| promo_storefront | **4.58 s** | **4.65 s** | 5.43 s | 4.75 s | 10.67 s | 6.30 s |
+| saved_addresses | 4.52 s | **4.16 s** | 4.75 s | 5.06 s | 13.44 s | 8.37 s |
+| shadow_dom_form | 4.50 s | **4.33 s** | 5.74 s | 5.07 s | 12.87 s | 6.74 s |
+| stale_dom | **3.21 s** | **3.15 s** | 3.98 s | 3.78 s | 9.26 s | 5.27 s |
+| sticky_chrome | **1.64 s** | 1.82 s | 1.95 s | 2.09 s | 4.65 s | 2.87 s |
+| virtualized_table | **8.34 s** | — | — | — | 31.29 s | 31.40 s |
+| wishlist | **2.49 s** | 2.57 s | 2.94 s | 2.98 s | 7.12 s | 4.07 s |
+| Whole app suite (sum) | **147.23 s** | — | — | — | — | 238.49 s |
+| App flows passed | **100%** | 92% | 97% | 98% | 97% | **100%** |
+
+</details>
+<!-- benchmark-firefox-phone:end -->
+
+
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The faker word lists in `crates/virtuoso/src/datafaker` come from
