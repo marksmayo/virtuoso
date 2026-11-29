@@ -793,6 +793,28 @@ fn the_wait_for_an_apple_apps_rows_is_bounded() {
     assert_eq!(ops(&log).iter().filter(|op| *op == "settle").count(), 1, "{:?}", ops(&log));
 }
 
+#[test]
+fn a_slow_launch_read_of_an_apple_app_is_still_followed_by_the_wait_for_its_rows() {
+    // On macos-26 the launch's read (the launch's wait with it) took 5-11 s: the rows' wait,
+    // timed from before that read, had no time left and made no settle at all (the trace's
+    // "rows: 0 settles"), so a row that came in later still moved the list. Its time starts
+    // once the read is in.
+    let _one = serial();
+    let n = std::sync::atomic::AtomicU64::new(0);
+    let (mut d, log) = device("rowsslow", Duration::ZERO, move |req| match req["op"].as_str() {
+        Some("screen") => {
+            std::thread::sleep(Duration::from_millis(3200));
+            rows(1, false, false, "General")
+        }
+        Some("settle") => rows(2, n.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0, false, "Ready for Apple Intelligence"),
+        _ => ok(req),
+    });
+    launched_app(&mut d, "com.apple.Preferences");
+    let s = d.screen_to_act_on().unwrap();
+    assert_eq!(ops(&log), vec!["info", "launched", "screen", "settle", "settle"]);
+    assert!(s.elements.iter().any(|e| e.text == "Ready for Apple Intelligence"), "{:?}", s.elements);
+}
+
 /// The times of the stand-in's screen reads, each answered with a new tree: `blank` one with
 /// nothing named in it (a React Native app before its first render), else one with a text.
 fn polled(name: &str, blank: bool) -> Vec<Duration> {

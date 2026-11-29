@@ -1177,14 +1177,17 @@ impl IosDevice {
 
     /// An Apple app just launched, looked at to act on: read (the launch's wait goes with it),
     /// then settled from that read until its rows held still for ROWS_QUIET (a settle that saw
-    /// no change), within ROWS_WAIT. iOS 26's Settings adds rows a moment after a cleared
-    /// launch, above General: a tap aimed by the launch's read lands on the row that came in.
+    /// no change), within ROWS_WAIT of the read coming in. iOS 26's Settings adds rows a moment
+    /// after a cleared launch, above General: a tap aimed by the launch's read lands on the row
+    /// that came in. (The wait is timed from the read, not before it: on macos-26 that read,
+    /// the launch's wait with it, took 5-11 s and left a wait timed from before it no settle.)
     fn rows_held_still(&mut self) -> Result<ScreenTree> {
         let start = Instant::now();
         let read = self.fresh_screen()?;
+        let read_in = Instant::now();
         let mut settles = 0;
         while settles < ROWS_SETTLES {
-            let Some(left) = ROWS_WAIT.checked_sub(start.elapsed()).filter(|l| !l.is_zero()) else { break };
+            let Some(left) = ROWS_WAIT.checked_sub(read_in.elapsed()).filter(|l| !l.is_zero()) else { break };
             let held = self.settled.borrow().last_seq();
             let body = self.call_raw(&settle_request(ROWS_QUIET, left, held, false, None))?;
             let s = self.settled_from(body)?;
