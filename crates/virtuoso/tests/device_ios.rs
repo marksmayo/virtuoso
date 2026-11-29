@@ -403,6 +403,29 @@ fn what_closed_one_field_s_keyboard_is_not_tried_first_for_another() {
 }
 
 #[test]
+fn hide_keyboard_puts_away_a_keyboard_only_a_drag_closes() {
+    // The Middle screen's keyboard closes with a drag and not with a touch beside the field:
+    // the plain tap tried first (#164) leaves it up, and the drag after it must still run.
+    let Some(mut d) = device() else { return };
+    let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Middle");
+    let s = d.screen().unwrap();
+    let (x, y) = s.elements.iter().find(|e| e.id == "middle-field").expect("the middle field").bounds.center();
+    d.tap(x, y).unwrap();
+    settled(&mut d);
+    let end = std::time::Instant::now() + Duration::from_secs(3);
+    while !keyboard(&mut d) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(keyboard(&mut d), "the keyboard is up; on screen: {}", seen(&mut d, "drag-only-up"));
+    d.hide_keyboard().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "drag-only-away"));
+    assert!(find(&d.screen().unwrap(), "Pressed 0").is_some(), "the middle button was pressed: {}", seen(&mut d, "drag-only-pressed"));
+}
+
+#[test]
 fn the_touch_beside_a_field_presses_nothing() {
     // Only a touch beside the field (or its Return, which submits) closes this keyboard, and a
     // button fills the screen's middle: the touch goes where nothing is pressed, before the
