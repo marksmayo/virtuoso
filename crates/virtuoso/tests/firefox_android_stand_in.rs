@@ -24,7 +24,7 @@ fn firefox_on_android_is_started_by_its_config_forwarded_on_the_same_port_and_dr
     std::fs::create_dir(&profile).unwrap();
     // The start shell (it writes the config with printf): a Firefox on the port it names.
     let script = format!(
-        "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$*\" in\n  *\"shell printf\"*)\n    port=$(echo \"$*\" | sed -n 's/.*--remote-debugging-port=\\([0-9]*\\).*/\\1/p')\n    '{ff}' --headless --remote-debugging-port=$port -no-remote -profile '{profile}' > /dev/null 2>&1 &\n    echo $! > '{pid}' ;;\nesac\nexit 0\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\ncase \"$*\" in\n  *\"shell printf\"*)\n    port=$(printf '%s\\n' \"$*\" | sed -n 's/.*--remote-debugging-port=\\([0-9]*\\).*/\\1/p')\n    '{ff}' --headless --remote-debugging-port=$port -no-remote -profile '{profile}' > /dev/null 2>&1 &\n    echo $! > '{pid}' ;;\nesac\nexit 0\n",
         log = log.display(),
         ff = firefox.display(),
         profile = profile.display(),
@@ -65,8 +65,9 @@ fn firefox_on_android_is_started_by_its_config_forwarded_on_the_same_port_and_dr
     }
     result.unwrap();
     let lines: Vec<&str> = calls.lines().collect();
-    let start = lines.iter().position(|c| c.starts_with("-s stand-in shell printf") || c.contains("shell printf")).unwrap_or_else(|| panic!("no start shell: {calls}"));
-    let port = lines[start].split("--remote-debugging-port=").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).unwrap().to_string();
+    // (The log keeps each call on one line: printf, as echo would turn the config's \n into lines.)
+    let start = lines.iter().position(|c| c.contains("shell printf")).unwrap_or_else(|| panic!("no start shell: {calls}"));
+    let port = lines[start].split("--remote-debugging-port=").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).unwrap_or_else(|| panic!("no port: {calls}")).to_string();
     // The agent's port forwarded to the same port here, and the page's port reversed.
     assert!(lines.iter().any(|c| c.ends_with(&format!("forward tcp:{port} tcp:{port}"))), "{calls}");
     assert!(lines.iter().any(|c| c.ends_with(&format!("reverse tcp:{page_port} tcp:{page_port}"))), "{calls}");
