@@ -4,7 +4,7 @@
 
 use crate::chrome::Cdp;
 use crate::websocket::WebSocket;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -138,22 +138,20 @@ pub fn start(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> 
         let root = crate::chrome::profiles_root(&crate::chrome::launch_temp());
         let _ = std::fs::create_dir_all(&root);
         let (profile, _) = crate::chrome::fresh_named(&root, "virtuoso-firefox", std::process::id(), &N)?;
-        if let Err(e) = std::fs::write(profile.join("user.js"), prefs(phone)) {
-            crate::chrome::closed(&profile);
-            let _ = std::fs::remove_dir_all(&profile);
-            return Err(e.into());
-        }
         let mut args: Vec<String> = Vec::new();
         if headless {
             args.push("--headless".into());
         }
         args.extend(["--no-remote".into(), "--profile".into(), profile.display().to_string(), "--remote-debugging-port=0".into(), "about:blank".into()]);
-        let mut child = match Command::new(path).args(&args).envs(launch_env()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn() {
+        let spawned = std::fs::write(profile.join("user.js"), prefs(phone))
+            .map_err(anyhow::Error::from)
+            .and_then(|_| Command::new(path).args(&args).envs(launch_env()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| anyhow!("could not start Firefox at {}: {e}", path.display())));
+        let mut child = match spawned {
             Ok(c) => c,
             Err(e) => {
                 crate::chrome::closed(&profile);
                 let _ = std::fs::remove_dir_all(&profile);
-                bail!("could not start Firefox at {}: {e}", path.display());
+                return Err(e);
             }
         };
         #[cfg(windows)]
@@ -240,6 +238,16 @@ impl Drop for FirefoxProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_firefox_that_cannot_be_started_leaves_no_profile_behind() {
+        let e = start(Path::new("/no/such/firefox"), true, None).err().expect("no Firefox there").to_string();
+        assert!(e.contains("could not start Firefox at"), "{e}");
+        let root = crate::chrome::profiles_root(&crate::chrome::launch_temp());
+        let mine = format!("virtuoso-firefox-{}-", std::process::id());
+        let left: Vec<String> = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with(&mine)).collect();
+        assert!(left.is_empty(), "left behind: {left:?}");
+    }
 
     #[test]
     fn firefox_starts_with_no_crash_reporter_and_a_desktops_window() {
