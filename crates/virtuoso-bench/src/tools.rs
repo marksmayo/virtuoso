@@ -385,6 +385,25 @@ pub fn web_on_android() -> bool {
 /// port's (bench/web/appium). Cypress cannot drive a device, nor e2e Chrome there: not in it. The flows' phone copies
 /// are the Pixel 7's, whose screen the device's is.
 pub fn web_android_tools(repo: &Path) -> Vec<Tool> {
+    web_android_tools_in(repo, Browser::from_env())
+}
+
+/// `web_android_tools` in the browser given. Firefox for Android (GeckoView): virtuoso over
+/// WebDriver BiDi (its browser is VIRTUOSO_ANDROID_BROWSER's) against Selenium through
+/// geckodriver's Android mode, told so (VIRTUOSO_BENCH_WEB_BROWSER). Playwright's and Puppeteer's
+/// Android support is Chrome's, and Maestro and Appium drive Chrome there.
+pub fn web_android_tools_in(repo: &Path, browser: Browser) -> Vec<Tool> {
+    let mut all = web_android_chrome_tools(repo);
+    if browser == Browser::Firefox {
+        all.retain(|t| t.name == "virtuoso" || t.name == "selenium");
+        for t in all.iter_mut().filter(|t| t.name == "selenium") {
+            t.env.push(("VIRTUOSO_BENCH_WEB_BROWSER".into(), browser.id().into()));
+        }
+    }
+    all
+}
+
+fn web_android_chrome_tools(repo: &Path) -> Vec<Tool> {
     let web = repo.join("bench").join("web");
     let on_device = ("VIRTUOSO_BENCH_ANDROID".to_string(), DEVICE.to_string());
     let maestro_home = PathBuf::from(env_or("MAESTRO_HOME", &repo.join("bench").join("tools").join(format!("maestro-{MAESTRO_VERSION}")).join("maestro").display().to_string()));

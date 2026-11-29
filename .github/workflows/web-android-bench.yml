@@ -28,6 +28,9 @@ on:
       chromium:
         description: "The Chromium build every tool drives: its x86_64 snapshot position (bench/ci/install-android-browser.sh; 1727419 is 158.0.8127.0); empty for the field's default, 1739839 (159.0.8154.0, the latest stable milestone); `chrome` for the image's own Chrome 133"
         default: ""
+      browser:
+        description: "chrome (the field above), or firefox: Firefox for Android (GeckoView, Mozilla's release, its size and signature checked), virtuoso against Selenium through geckodriver (bench/web/FIREFOX.md)"
+        default: chrome
       diagnose:
         description: "Non-empty: every 15 s keep the device's own screen and the window in focus (outputs/screens, memory.log), for a run that fails; not for a field's run"
         default: ""
@@ -67,6 +70,11 @@ jobs:
       BENCH_TOOLS: ${{ inputs.tools }}
       BENCH_DIAGNOSE: ${{ inputs.diagnose }}
       VIRTUOSO_BENCH_WEB_DEVICE: android
+      VIRTUOSO_BENCH_WEB_BROWSER: ${{ inputs.browser || 'chrome' }}
+      FIREFOX_ANDROID: "161.0"
+      FIREFOX_ANDROID_SIZE: "142701270"
+      # Mozilla Release Engineering's signing certificate (apksigner --print-certs), as firefox-android.yml.
+      MOZILLA_CERT_SHA256: a78b62a5165b4494b2fead9e76a280d22d937fee6251aece599446b2ea319b04
       EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -memory 4096 -noaudio -no-boot-anim -no-snapshot -no-metrics
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +105,7 @@ jobs:
       # image's Chrome is 133), unless the run asks for another position or for `chrome`. Its
       # version and package are added to the label (virtuoso-bench, from the device).
       - name: The Chromium build
+        if: env.VIRTUOSO_BENCH_WEB_BROWSER != 'firefox'
         env:
           CHROMIUM: ${{ inputs.chromium }}
         run: |
@@ -110,6 +119,21 @@ jobs:
           echo "CHROMIUM_APK=$dir/ChromePublic.apk" >> "$GITHUB_ENV"
           echo "VIRTUOSO_ANDROID_BROWSER=org.chromium.chrome" >> "$GITHUB_ENV"
           echo "VIRTUOSO_BENCH_BROWSER=Chromium $label" >> "$GITHUB_ENV"
+      # A Firefox field: Mozilla's release of Firefox for Android, checked before it is installed.
+      - name: Firefox for Android
+        if: env.VIRTUOSO_BENCH_WEB_BROWSER == 'firefox'
+        run: |
+          apk="$RUNNER_TEMP/fenix/fenix-$FIREFOX_ANDROID.apk"
+          mkdir -p "$(dirname "$apk")"
+          curl -sSfL -o "$apk" "https://ftp.mozilla.org/pub/fenix/releases/$FIREFOX_ANDROID/android/fenix-$FIREFOX_ANDROID-android-x86_64/fenix-$FIREFOX_ANDROID.multi.android-x86_64.apk"
+          [ "$(stat -c %s "$apk")" = "$FIREFOX_ANDROID_SIZE" ] || { echo "unexpected size"; exit 1; }
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$apksigner" verify --verbose --print-certs "$apk" > signer.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" signer.txt
+          grep -qi "certificate SHA-256 digest: $MOZILLA_CERT_SHA256" signer.txt
+          echo "FIREFOX_APK=$apk" >> "$GITHUB_ENV"
+          echo "VIRTUOSO_ANDROID_BROWSER=org.mozilla.firefox" >> "$GITHUB_ENV"
+          echo "VIRTUOSO_BENCH_BROWSER=Firefox $FIREFOX_ANDROID for Android on a Pixel 7 emulator (API 36, Google APIs)" >> "$GITHUB_ENV"
       - name: KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
