@@ -236,6 +236,18 @@ pub fn with_one_restart<T>(mut launch: impl FnMut(bool) -> Result<T>) -> Result<
     }
 }
 
+/// A Firefox's start, made once more should it be stuck from its start (see `browser_stuck`:
+/// seen on Windows runners, its session's subscribe never answered). The stuck one is gone
+/// by then: its failed start dropped it, its processes stopped, ahead of the second start.
+fn start_firefox<B>(mut start: impl FnMut() -> Result<B>) -> Result<B> {
+    with_one_restart(|again| {
+        if again {
+            eprintln!("the browser was stuck at its start: started afresh");
+        }
+        start()
+    })
+}
+
 /// `scheme://host[:port]` of a URL, what a site's storage is kept under.
 pub fn origin(url: &str) -> Result<String> {
     let (scheme, rest) = url.split_once("://").ok_or_else(|| anyhow!("not a URL: {url}"))?;
@@ -260,7 +272,7 @@ impl WebDevice {
     /// A Firefox of its own as `phone` if any: launched with the phone's touch (the whole
     /// browser's, set at its start), and every tab given the phone's screen and user agent.
     pub fn launch_firefox_as(path: &Path, headless: bool, phone: Option<Phone>) -> Result<WebDevice> {
-        let mut d = WebDevice::on(Browser::firefox_as(path, headless, phone.as_ref())?, true)?;
+        let mut d = start_firefox(|| WebDevice::on(Browser::firefox_as(path, headless, phone.as_ref())?, true))?;
         d.firefox = Some((path.to_path_buf(), headless));
         if let Some(p) = phone {
             d.emulate(p)?;
@@ -2227,6 +2239,27 @@ mod tests {
         });
         assert_eq!(r.unwrap(), "launched");
         assert_eq!(calls, [false, true], "the second launch is the one after a restart");
+    }
+
+    #[test]
+    fn a_firefox_stuck_at_its_start_is_started_once_more() {
+        // Seen on Windows runners: a Firefox that never answered its session's subscribe. The
+        // first start's failure drops it (its processes stopped) before the second start.
+        let mut starts = 0;
+        let r = start_firefox(|| {
+            starts += 1;
+            if starts == 1 { bail!("Chrome did not answer session.subscribe within 30s") } else { Ok("started") }
+        });
+        assert_eq!(r.unwrap(), "started");
+        assert_eq!(starts, 2);
+        // Failing some other way (no Firefox there): once, as it is.
+        let mut starts = 0;
+        let r: Result<()> = start_firefox(|| {
+            starts += 1;
+            bail!("Firefox did not open its WebDriver BiDi port within 30s")
+        });
+        assert_eq!(r.unwrap_err().to_string(), "Firefox did not open its WebDriver BiDi port within 30s");
+        assert_eq!(starts, 1);
     }
 
     #[test]
