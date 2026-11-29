@@ -72,6 +72,17 @@ fn what_simctl_cannot_set_goes_into_the_simulators_tcc_database() {
 }
 
 #[test]
+fn apples_own_apps_fill_their_rows_after_launch() {
+    // Settings' rows come from system services after it starts; a third-party app's flow
+    // waits for what it draws in its own lookups.
+    use virtuoso::ios::rows_come_after_launch;
+    assert!(rows_come_after_launch("com.apple.Preferences"));
+    assert!(rows_come_after_launch("com.apple.mobilesafari"));
+    assert!(!rows_come_after_launch("dev.e2e.benchmark"));
+    assert!(!rows_come_after_launch("com.applesauce.app"));
+}
+
+#[test]
 fn the_screen_a_settle_ended_on_stands_until_an_action_or_a_second() {
     use std::time::{Duration, Instant};
     use virtuoso::ios::SettledScreen;
