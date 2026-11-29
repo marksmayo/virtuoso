@@ -20,7 +20,7 @@ Cypress. Playwright and e2e cannot (below).
 
 | Tool | In Firefox? | How | As a Pixel 7 |
 |---|---|---|---|
-| virtuoso | yes, once its Firefox support lands (branch `f1-firefox`) | `--device firefox`: Firefox over WebDriver BiDi, `VIRTUOSO_FIREFOX` | its own `--emulate pixel-7` (`VIRTUOSO_EMULATE`), as far as its Firefox support goes |
+| virtuoso | yes (#68, #78) | `--device firefox`: Firefox over WebDriver BiDi, `VIRTUOSO_FIREFOX` | its own `--emulate pixel-7` (`VIRTUOSO_EMULATE`): screen, scale, user agent, and touch through Firefox's profile prefs (Firefox 161 has no BiDi touch override) |
 | Playwright | yes, **the pinned stock Firefox** | `firefox.launch({ channel: 'moz-firefox', executablePath })`, over WebDriver BiDi (its own patched build with `VIRTUOSO_BENCH_PLAYWRIGHT_FIREFOX=patched`) | viewport, scale, user agent; touch only on its patched build |
 | Puppeteer | yes | `puppeteer.launch({ browser: 'firefox', executablePath })`: stock Firefox over WebDriver BiDi | `page.emulate`: viewport, scale and user agent; its touch override is BiDi's `emulation.setTouchOverride`, which Firefox 161 does not have yet (Puppeteer skips it); `isMobile` has no BiDi counterpart |
 | Selenium | yes | geckodriver, stock Firefox; BiDi on to size the page | geckodriver has no mobile emulation: the viewport and scale over BiDi (`browsingContext.setViewport`), the user agent by Firefox's `general.useragent.override` preference; touch as Puppeteer's (none in 161) |
