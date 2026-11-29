@@ -1244,8 +1244,7 @@ impl<'a> Runner<'a> {
         // With a wheel: the rows in the box's subtree at the last landing, and that step, to see
         // a step that went past rows no landing had (see `wheel_step`).
         let wheel = self.dev.scrolls_any_distance() && matches!(dir.as_str(), "UP" | "DOWN");
-        let mut last: Option<(std::collections::HashSet<String>, i32)> = None;
-        let mut careful = false;
+        let mut wheeling = WheelSteps::default();
         let mut flings = true;
         // Whether this scroll has moved the page since it was last waited for still.
         let mut scrolled = false;
@@ -1389,7 +1388,7 @@ impl<'a> Runner<'a> {
             let end = if matches!(dir.as_str(), "UP" | "DOWN") { Lift::Cancel } else { Lift::Still };
             let quiet = self.dev.scroll_quiet();
             if wheel {
-                if let Some(step) = self.wheel_step(&screen, &sel, dir == "DOWN", &mut last, &mut careful) {
+                if let Some(step) = self.wheel_step(&screen, &sel, dir == "DOWN", &mut wheeling) {
                     // A wheel's delta is all that counts: from the box's middle, as far as the step.
                     let (x, y) = step.0;
                     self.dev.act_and_settle(Act::Swipe((x, y), (x, y - step.1), SCROLL_DRAG_MS, end), quiet, self.opts.settle_timeout)?;
@@ -1411,9 +1410,10 @@ impl<'a> Runner<'a> {
     /// drawn: as far as the page lets a scroll go and see everything. A target the page holds
     /// below or above the box is one exact step away. A landing with no row in common with the
     /// last one went past rows no landing had (a list that keeps fewer rows behind the scroll
-    /// than it did): the scroll goes back half that step, and from then on steps by the box
-    /// alone.
-    fn wheel_step(&mut self, screen: &ScreenTree, sel: &Selector, down: bool, last: &mut Option<(std::collections::HashSet<String>, i32)>, careful: &mut bool) -> Option<((i32, i32), i32)> {
+    /// than it did): the scroll goes back half that step, and from then on steps no further than
+    /// the longest step that landed with rows in common (the box alone, if none did, or if one
+    /// that long went past rows too).
+    fn wheel_step(&mut self, screen: &ScreenTree, sel: &Selector, down: bool, w: &mut WheelSteps) -> Option<((i32, i32), i32)> {
         let rect = screen.screen_rect();
         let (cx, cy) = (rect.width() / 2, rect.height() / 2);
         let (k, b) = screen
@@ -1430,12 +1430,17 @@ impl<'a> Runner<'a> {
             .collect();
         let at = (b.center().0, b.center().1);
         let texts: std::collections::HashSet<String> = rows.iter().map(|&j| screen.elements[j].text.clone()).filter(|t| !t.is_empty()).collect();
-        if let Some((seen, step)) = last.take() {
+        let tallest = rows.iter().map(|&j| screen.elements[j].bounds.height()).max().unwrap_or(0);
+        let floor = (b.height() - tallest - 4).max(b.height() / 2);
+        if let Some((seen, step, sized)) = w.last.take() {
             if !seen.is_empty() && !texts.is_empty() && seen.is_disjoint(&texts) {
-                *careful = true;
+                w.went_past(step.abs(), floor);
                 let back = -step / 2;
-                *last = Some((texts, back));
+                w.last = Some((texts, back, false));
                 return Some((at, back));
+            }
+            if sized {
+                w.landed(step.abs());
             }
         }
         // A target the page holds outside the box, either side (a step can land past it: it was
@@ -1446,17 +1451,59 @@ impl<'a> Runner<'a> {
         let named = rows.iter().find(|&&t| plain && crate::select::names_match(&screen.elements[t], sel)).map(|&t| screen.elements[t].bounds);
         let out_of_box = named.filter(|tb| tb.bottom > b.bottom || tb.top < b.top);
         if let Some(step) = out_of_box.map(|tb| tb.center().1 - b.center().1).filter(|&s| s != 0) {
-            *last = Some((texts, step));
+            w.last = Some((texts, step, false));
             return Some((at, step));
         }
-        let tallest = rows.iter().map(|&j| screen.elements[j].bounds.height()).max().unwrap_or(0);
         let below = rows.iter().map(|&j| screen.elements[j].bounds.bottom).max().unwrap_or(b.bottom).max(b.bottom) - b.bottom;
         let above = b.top - rows.iter().map(|&j| screen.elements[j].bounds.top).min().unwrap_or(b.top).min(b.top);
-        let kept = if *careful { 0 } else { below + above };
-        let step = (b.height() + kept - tallest - 4).max(b.height() / 2);
+        let step = w.step((b.height() + below + above - tallest - 4).max(b.height() / 2), floor);
         let step = if down { step } else { -step };
-        *last = Some((texts, step));
+        w.last = Some((texts, step, true));
         Some((at, step))
+    }
+}
+
+/// What a scroll's wheel steps learned: the last landing's rows and step (and whether that step
+/// was sized by the rows kept, not a step back or to a named target), and how far a step may go.
+#[derive(Default)]
+pub struct WheelSteps {
+    last: Option<(std::collections::HashSet<String>, i32, bool)>,
+    /// The longest sized step that landed with rows in common with the one before.
+    longest: i32,
+    /// Since a step went past rows: no step longer (0: the box alone).
+    cap: Option<i32>,
+    /// Whether a sized step landed since the last that went past rows.
+    landed_since: bool,
+}
+
+impl WheelSteps {
+    /// A sized step `step` long landed with rows in common.
+    pub fn landed(&mut self, step: i32) {
+        self.longest = self.longest.max(step);
+        self.landed_since = true;
+    }
+
+    /// A step `step` long went past rows no landing had (`floor`: the box alone). The first
+    /// time, no step longer than the longest that landed, if shorter. After that, when steps
+    /// landed in between, halfway from the cap to the box (a list that keeps a row or two fewer
+    /// now and then). With none landed since the last (two in a row), or none ever: the box alone.
+    pub fn went_past(&mut self, step: i32, floor: i32) {
+        self.cap = Some(match self.cap {
+            _ if !self.landed_since => 0,
+            None if self.longest < step => self.longest,
+            Some(cap) if cap > floor => (cap + floor) / 2,
+            _ => 0,
+        });
+        self.landed_since = false;
+    }
+
+    /// The step to take: `full` (the box and the rows kept), no longer than the cap, and never
+    /// shorter than `floor` (the box alone).
+    pub fn step(&self, full: i32, floor: i32) -> i32 {
+        match self.cap {
+            None => full,
+            Some(cap) => full.min(cap).max(floor),
+        }
     }
 }
 

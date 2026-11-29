@@ -350,6 +350,22 @@ fn hide_keyboard_reads_the_screen_for_a_free_spot_and_the_focused_field_once() {
 }
 
 #[test]
+fn hide_keyboard_closes_a_keyboard_a_touch_beside_closes_at_once_with_a_plain_tap() {
+    // The Wizard's keyboard closes on a touch beside the field that barely moves (React
+    // Native's keyboardShouldPersistTaps="never"); a plain tap there through testmanagerd is
+    // that touch, tried first: no drag before it (~1 s), no XCTest press (~0.9 s).
+    let Some(mut d) = device() else { return };
+    let keyboard = email_keyboard(&mut d, "Wizard");
+    let start = std::time::Instant::now();
+    d.hide_keyboard().unwrap();
+    let took = start.elapsed();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "wizard-tap"));
+    eprintln!("hideKeyboard (first, Wizard) took {took:?}");
+    assert!(took < Duration::from_millis(1200), "the first hide took {took:?}");
+}
+
+#[test]
 fn hide_keyboard_tries_first_what_put_the_app_s_keyboard_away_last_time() {
     // Only a touch beside the field closes the fixture's Wizard keyboard (React Native's
     // default), and hideKeyboard tries a drag and the keyboard's keys before it: ~4 s the first
@@ -1335,4 +1351,86 @@ fn prototype_fling_and_catch_the_benchmark_huge_list() {
     let r = run(&mut d, &last_way);
     let b = start.elapsed();
     println!("PROTOTYPE B fling-and-catch to row 512: {b:?} {:?}; {flings} flings, {reads} reads, mounted at {seen_at:?}, stopped at {caught:?}, the last of the way {:?}", r.status, b - caught);
+}
+
+#[test]
+fn the_first_read_after_a_launch_is_trimmed() {
+    // r4 M001: in P01's traced run (46045568454) 53 of 58 reads right after a launch were
+    // XCTest's whole snapshot (1.6-5.7 s): the trimmed request failed with the app's
+    // accessibility server not up yet (kAXErrorServerNotFound), asked a median of 22 ms after
+    // it came to the front, and the read fell back. The launch's wait now asks again every
+    // 25 ms while it fails that way (up to 2 s), so the read after it is a trimmed one.
+    let Some(mut d) = device() else { return };
+    let mut full = Vec::new();
+    for (k, app) in [FIXTURE, SETTINGS, FIXTURE, SETTINGS, FIXTURE].into_iter().enumerate() {
+        fresh(&mut d, app);
+        d.screen().unwrap();
+        if !d.trimmed() {
+            full.push(format!("launch {k} of {app}"));
+        }
+    }
+    assert!(full.is_empty(), "the first read after these launches was XCTest's whole snapshot: {full:?}");
+}
+
+#[test]
+fn three_failed_trimmed_reads_at_launch_do_not_turn_trimmed_reads_off() {
+    // r4 M002: three trimmed reads failing in a row turned trimmed reads off for the agent's
+    // life (one count across apps and launches): every read after was XCTest's whole snapshot,
+    // ~10x slower. Relaunched and read at once, five times over (the read right after a launch
+    // is the one that failed most), the reads after still fetch only what a screen uses.
+    // On an agent without the fix this can leave trimmed reads off for the tests after it.
+    let Some(mut d) = device() else { return };
+    for _ in 0..5 {
+        fresh(&mut d, SETTINGS);
+        d.screen().unwrap();
+    }
+    wait_for(&mut d, "General", 10).expect("Settings");
+    settled(&mut d);
+    d.fresh_screen().unwrap();
+    assert!(d.trimmed(), "trimmed reads are off after relaunches");
+}
+
+#[test]
+fn the_first_read_after_launch_makes_no_springboard_alert_query() {
+    // r4 M083: with no word from the accessibility client on what is in front (an app still
+    // registering), a read looked for a system alert with XCTest's query of SpringBoard's whole
+    // tree. Right after a launch whose wait saw the app answer, it is not looked for.
+    let Some(mut d) = device() else { return };
+    let mut queried = Vec::new();
+    for k in 0..5 {
+        fresh(&mut d, FIXTURE);
+        d.fresh_screen().unwrap();
+        let t = d.agent_trace().to_string();
+        if t.contains("alert quer") {
+            queried.push(format!("launch {k}: {t}"));
+        }
+    }
+    assert!(queried.is_empty(), "{queried:?}");
+}
+
+#[test]
+fn clearing_a_stopped_apps_data_starts_no_simctl() {
+    // clearState stops the app first. For an app with no process (a flow's first launch, the
+    // app stopped before it) `simctl terminate` was a process and a CoreSimulator round trip
+    // for nothing: the Mac's process table says the app does not run.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    // The first clear remembers where the app's data and its bundle are.
+    d.clear_state(FIXTURE).unwrap();
+    let n = virtuoso::ios::simctl_runs();
+    d.clear_state(FIXTURE).unwrap();
+    assert_eq!(virtuoso::ios::simctl_runs(), n, "a stopped app is not stopped again");
+}
+
+#[test]
+fn a_running_app_is_still_stopped_before_its_data_is_cleared() {
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    d.clear_state(FIXTURE).unwrap();
+    fresh(&mut d, FIXTURE);
+    // The launch waited for: the app has a process.
+    assert!(!d.screen().unwrap().elements.is_empty());
+    let n = virtuoso::ios::simctl_runs();
+    d.clear_state(FIXTURE).unwrap();
+    assert_eq!(virtuoso::ios::simctl_runs(), n + 1, "the running app is stopped by simctl");
 }

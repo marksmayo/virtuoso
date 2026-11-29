@@ -1682,12 +1682,14 @@ fn a_scrolls_drag_is_not_an_action_whose_timers_hold_its_settle() {
 }
 
 /// A tall page that goes on moving after a scroll reaches it, as Chrome on a phone kept a page
-/// flinging after a drag: its first scroll moves it on 10 px a frame for 800 ms, then marks itself
-/// done (`coasted`). Timed, not counted in frames: the CI Mac's headless Chrome ran 30 frames
-/// before the drag's screen was read, and the page was still by then. (virtuoso's desktop Chrome
-/// has no smooth scrolling of its own.)
+/// flinging after a drag: its first scroll moves it on 10 px a frame until 400 ms after the drag's
+/// screen was read (the page's first `state()` since: the landing reads it with the screen), then
+/// marks itself done (`coasted`). Tied to the read, not to a clock or a frame count: the CI Mac
+/// ran 30 frames before the read, and Firefox on a busy Windows runner read after an 800 ms coast
+/// had ended, each time with the page already still. (virtuoso's desktop Chrome has no smooth
+/// scrolling of its own.)
 const COASTING: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:60000px">Tall</div>
-<script>addEventListener('scroll', () => { const end = performance.now() + 800; (function f() { scrollBy(0, 10); if (performance.now() < end) requestAnimationFrame(f); else window.coasted = true })() }, {once: true})</script></body></html>"#;
+<script>addEventListener('scroll', () => { const begun = performance.now(); let read = null; const state = __virtuoso.state; __virtuoso.state = function () { read ??= performance.now(); return state.apply(this, arguments) }; const going = () => read === null ? performance.now() < begun + 5000 : performance.now() < read + 400; (function f() { scrollBy(0, 10); if (going()) requestAnimationFrame(f); else window.coasted = true })() }, {once: true})</script></body></html>"#;
 const TALL: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:6000px">Tall</div></body></html>"#;
 
 #[test]
@@ -1715,9 +1717,9 @@ fn after_a_scrolls_drag_that_left_the_page_moving_the_wait_ends_once_it_is_still
 }
 
 /// As COASTING, but its frames drop as a busy emulator's do: it moves for five frames, then
-/// none for three (about 50 ms), over and over for 800 ms.
+/// none for three (about 50 ms), over and over until 400 ms after the read.
 const COASTING_IN_FITS: &str = r#"<!doctype html><html><body style="margin:0"><div style="height:60000px">Tall</div>
-<script>addEventListener('scroll', () => { const end = performance.now() + 800; let n = 0; (function f() { if (n++ % 8 < 5) scrollBy(0, 10); if (performance.now() < end) requestAnimationFrame(f); else window.coasted = true })() }, {once: true})</script></body></html>"#;
+<script>addEventListener('scroll', () => { const begun = performance.now(); let read = null; const state = __virtuoso.state; __virtuoso.state = function () { read ??= performance.now(); return state.apply(this, arguments) }; const going = () => read === null ? performance.now() < begun + 5000 : performance.now() < read + 400; let n = 0; (function f() { if (n++ % 8 < 5) scrollBy(0, 10); if (going()) requestAnimationFrame(f); else window.coasted = true })() }, {once: true})</script></body></html>"#;
 
 #[test]
 fn a_page_whose_coast_drops_a_few_frames_is_waited_for_until_it_has_stopped() {
