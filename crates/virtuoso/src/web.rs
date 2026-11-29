@@ -1409,15 +1409,20 @@ fn when_listening<T>(timeout: Duration, serial: &str, attach: &dyn Fn() -> Resul
     }
 }
 
+/// The device a session drives: the serial named, else the first `devices` (adb's list) gives.
+fn device_serial(serial: Option<&str>, devices: impl FnOnce() -> Result<Vec<String>>) -> Result<String> {
+    match serial {
+        Some(s) => Ok(s.to_string()),
+        None => devices()?.into_iter().next().ok_or_else(|| anyhow!("no Android device: adb lists none")),
+    }
+}
+
 /// Chrome (or VIRTUOSO_ANDROID_BROWSER's browser) on the device `serial` (else the first adb
 /// lists): started fresh on a blank page (start_chrome), its DevTools socket forwarded to a port
 /// of this machine, and attached to.
 fn android_chrome(serial: Option<&str>) -> Result<WebDevice> {
     let pkg = android_browser(std::env::var("VIRTUOSO_ANDROID_BROWSER").ok().as_deref())?;
-    let serial = match serial {
-        Some(s) => s.to_string(),
-        None => crate::android::devices()?.into_iter().next().ok_or_else(|| anyhow!("no Android device: adb lists none"))?,
-    };
+    let serial = device_serial(serial, crate::android::devices)?;
     let adb = crate::android::Adb::new(&serial);
     let port = start_chrome(&pkg, &|args| adb.run(args))?;
     // From here a failure drops the link, which removes the forward.
@@ -1489,10 +1494,7 @@ fn firefox_android_url(port: u16) -> String {
 /// a blank page (start_firefox_android), and a WebDriver BiDi session opened on it once its remote
 /// agent listens.
 fn android_firefox(pkg: &str, serial: Option<&str>) -> Result<WebDevice> {
-    let serial = match serial {
-        Some(s) => s.to_string(),
-        None => crate::android::devices()?.into_iter().next().ok_or_else(|| anyhow!("no Android device: adb lists none"))?,
-    };
+    let serial = device_serial(serial, crate::android::devices)?;
     let adb = crate::android::Adb::new(&serial);
     let port = free_port()?;
     start_firefox_android(pkg, port, &|args| adb.run(args))?;
@@ -2841,6 +2843,15 @@ mod tests {
         let port = free_port().unwrap();
         assert!(std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).is_ok(), "{port} free");
         assert_eq!(firefox_android_url(9555), "ws://127.0.0.1:9555/session");
+    }
+
+    #[test]
+    fn the_android_device_is_the_serial_named_else_the_first_adb_lists() {
+        let none = || -> Result<Vec<String>> { panic!("adb not asked when a serial is named") };
+        assert_eq!(device_serial(Some("emulator-5556"), none).unwrap(), "emulator-5556");
+        assert_eq!(device_serial(None, || Ok(vec!["emulator-5554".into(), "x".into()])).unwrap(), "emulator-5554");
+        let e = device_serial(None, || Ok(vec![])).unwrap_err().to_string();
+        assert!(e.contains("no Android device"), "{e}");
     }
 
     #[test]
