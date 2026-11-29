@@ -146,7 +146,11 @@ final class Handler {
             coverSheet = true
             return (ok, nil)
         case "hideKeyboard":
-            hideKeyboard()
+            // probe (a diagnostic): a plain testmanagerd tap at the free spot is tried first, and
+            // how it went is sent back.
+            if let said = hideKeyboard(probe: r["probe"] as? Bool == true) {
+                return (["ok": true, "probe": said], nil)
+            }
             return (ok, nil)
         case "orientation":
             try orientation(r["value"] as? String ?? "")
@@ -536,7 +540,7 @@ final class Handler {
     /// Not optimized: Swift 6.3.3 (Xcode 26.6) crashes in its CopyPropagation pass on this
     /// function ("Found ownership error"); its time is the keyboard's, not its own code's.
     @_optimize(none)
-    private func hideKeyboard() {
+    private func hideKeyboard(probe: Bool = false) -> String? {
         let a = front()
         let kb = a.keyboards.firstMatch
         // The keyboard as the last look at the app found it: from a snapshot of only the
@@ -545,7 +549,7 @@ final class Handler {
         let look = keyboard(in: a)
         var shown = look.keyboard
         let field = appId + "|" + look.field
-        guard let f = (shown ?? (try? kb.snapshot()))?.frame else { return }
+        guard let f = (shown ?? (try? kb.snapshot()))?.frame else { return probe ? "no keyboard" : nil }
         // Touches through testmanagerd in screen points where they can be (an XCUICoordinate
         // gesture first looks the app up, and plays at XCTest's own pace); XCTest's otherwise.
         let touch = upright && Touch.available
@@ -609,15 +613,36 @@ final class Handler {
         // hideKeyboard before the flow's own tap on Submit), the touch only taking focus from the
         // field. Then the one that put this field's keyboard away last time first, the others
         // after it if it does not.
+        // The probe (R7-M-02, a diagnostic): a plain testmanagerd tap at the touch beside's free
+        // spot, before any of the ways, and whether it put the keyboard away. React Native was
+        // seen to ignore testmanagerd's swipes; a tap is what this asks about.
+        var said: String? = nil
+        if probe {
+            let started = Date()
+            let found = (try? Snap.take(a, pid: self.pid(of: a), full: false)).map { Handler.freeSpot(in: $0.0, keyboardTop: f.minY) }
+            if touch, let free = found, let spot = free {
+                let frame = a.frame
+                let p = CGPoint(x: frame.minX + frame.width * spot.dx, y: frame.minY + frame.height * spot.dy)
+                let sent = (try? Touch.taps(at: p, count: 1, interval: 0, hold: 0.05, wait: true)) != nil
+                let closed = sent && self.gone(a, kb, shown: &shown)
+                let ms = Int(Date().timeIntervalSince(started) * 1000)
+                let outcome = !sent ? "not sent" : closed ? "closed the keyboard" : "left the keyboard up"
+                said = "plain tap at \(Int(p.x)),\(Int(p.y)) for field \"\(look.field)\": \(outcome) in \(ms) ms"
+                if closed { return said }
+            } else {
+                said = "plain tap not tried: " + (!touch ? "no testmanagerd touches" : found == nil ? "no snapshot" : "no free spot")
+            }
+        }
         let ways = [drag, beside, keys]
         let last = hideWays[field]
-        if let last = last, ways[last]() { return }
+        if let last = last, ways[last]() { return said.map { $0 + "; then way \(last) (last that worked)" } }
         for (i, way) in ways.enumerated() where i != last {
             if way() {
                 hideWays[field] = i
-                return
+                return said.map { $0 + "; then way \(i)" }
             }
         }
+        return said.map { $0 + "; no way put it away" }
     }
 
     /// The touch beside's moves from its spot, as fractions of the app's frame: sideways, then up.

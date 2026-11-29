@@ -634,3 +634,12 @@ fn a_grant_whose_stores_were_rewritten_stands_while_the_apps_own_permissions_are
     forget_grant(&udid, "com.app");
     assert!(!grant_stands_by_content(&udid, "com.app", &all, Some("kTCCServiceAll|2;loc=4")), "setPermissions since");
 }
+
+use virtuoso::ios::hide_keyboard_request;
+
+#[test]
+fn a_hide_keyboard_request_asks_for_the_tap_probe_only_when_switched_on() {
+    // VIRTUOSO_IOS_HIDEKB_PROBE: the agent tries a plain testmanagerd tap first and says how it went.
+    assert_eq!(hide_keyboard_request(false), serde_json::json!({"op": "hideKeyboard"}));
+    assert_eq!(hide_keyboard_request(true), serde_json::json!({"op": "hideKeyboard", "probe": true}));
+}

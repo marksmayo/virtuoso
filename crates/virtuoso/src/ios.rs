@@ -836,6 +836,31 @@ fn action_request(act: Act) -> Result<Value> {
     })
 }
 
+/// A hideKeyboard request. `probe` (VIRTUOSO_IOS_HIDEKB_PROBE, a diagnostic): the agent first
+/// tries a plain testmanagerd tap at the free spot beside the field, and says whether it put the
+/// keyboard away and how long that took, before its usual ways.
+#[doc(hidden)]
+pub fn hide_keyboard_request(probe: bool) -> Value {
+    let mut req = json!({"op": "hideKeyboard"});
+    if probe {
+        req["probe"] = json!(true);
+    }
+    req
+}
+
+/// VIRTUOSO_IOS_HIDEKB_PROBE, read once.
+fn hide_keyboard_probe() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VIRTUOSO_IOS_HIDEKB_PROBE").is_some())
+}
+
+/// The probe's line, when the agent sent one: on stderr, for the run's log.
+fn tell_probe(acted: &Value) {
+    if let Some(p) = acted["probe"].as_str() {
+        eprintln!("hideKeyboard probe: {p}");
+    }
+}
+
 /// A settle; `held` is the screen the host holds (its read's number): ending on it, the agent
 /// sends no tree. `focus`: typing comes next, which waits for a focused field itself, so the
 /// settle ends once a field has the keyboard (the keyboard sliding in is not waited out).
@@ -1343,14 +1368,18 @@ impl Device for IosDevice {
     }
 
     fn hide_keyboard(&mut self) -> Result<()> {
-        self.call(json!({"op": "hideKeyboard"})).map(|_| ())
+        let acted = self.call(hide_keyboard_request(hide_keyboard_probe()))?;
+        tell_probe(&acted);
+        Ok(())
     }
 
     /// The settle goes in the same write: the keyboard's own animation out is waited for before
     /// the next step, which then starts on the screen it held still on (a tap goes straight in,
     /// with no fresh read and no rest for a screen still moving).
     fn hide_keyboard_and_settle(&mut self, no_change: Duration, timeout: Duration) -> Result<()> {
-        self.request_and_settle(&json!({"op": "hideKeyboard"}), no_change, timeout).map(|_| ())
+        let (acted, _) = self.request_and_settle(&hide_keyboard_request(hide_keyboard_probe()), no_change, timeout)?;
+        tell_probe(&acted);
+        Ok(())
     }
 
     /// The screen kept from the last read or settle (an inputText's settle, a moment ago) says
