@@ -1457,6 +1457,7 @@ fn firefox_android_start(pkg: &str, port: u16) -> String {
         "printf 'args:\\n  - --remote-debugging-port={port}\\n  - --remote-allow-hosts=127.0.0.1\\n' > {config} \
          && am set-debug-app --persistent {pkg} \
          && am force-stop {pkg} \
+         && {{ n=0; while pidof {pkg} > /dev/null && [ $n -lt 100 ]; do sleep 0.05; n=$((n+1)); done; true; }} \
          && am start -n {pkg}/org.mozilla.fenix.IntentReceiverActivity -a android.intent.action.VIEW -d about:blank --ez performancetest true",
         config = geckoview_config(pkg)
     )
@@ -1475,6 +1476,29 @@ fn start_firefox_android(pkg: &str, port: u16, adb: &dyn Fn(&[&str]) -> Result<S
     adb(&["shell", &firefox_android_start(pkg, port)])?;
     adb(&["forward", &format!("tcp:{port}"), &format!("tcp:{port}")])?;
     Ok(())
+}
+
+/// How long Firefox on a device just started is given to open its remote agent before it is
+/// started once more (it listened within ~1-4 s on the CI emulator; a relaunch once found none
+/// for 30 s).
+const FIREFOX_ANDROID_FIRST_WAIT: Duration = Duration::from_secs(12);
+
+/// `attach` tried until it works, for `first`; failing that, Firefox started once more (`restart`)
+/// and `attach` tried for `then`. Its last error, saying so, after that.
+fn listening_or_started_again<T>(first: Duration, then: Duration, serial: &str, restart: &dyn Fn() -> Result<()>, attach: &dyn Fn() -> Result<T>) -> Result<T> {
+    match when_listening(first, serial, attach) {
+        Ok(t) => Ok(t),
+        Err(_) => {
+            restart()?;
+            when_listening(then, serial, attach).map_err(|e| anyhow!("Firefox did not listen though started again: {e:#}"))
+        }
+    }
+}
+
+/// A shell describing Firefox `pkg` on a device whose agent did not listen on `port`: its process,
+/// what listens on the port (/proc/net/tcp's hex), and Gecko's last lines.
+fn firefox_android_state(pkg: &str, port: u16) -> String {
+    format!("echo pid: $(pidof {pkg}); grep -i ':{port:04X} ' /proc/net/tcp /proc/net/tcp6; logcat -d -t 400 | grep -E 'Gecko|GeckoView' | tail -15")
 }
 
 /// A port free on this machine now: the device's remote agent gets the same number (one fixed
@@ -1500,7 +1524,10 @@ fn android_firefox(pkg: &str, serial: Option<&str>) -> Result<WebDevice> {
     start_firefox_android(pkg, port, &|args| adb.run(args))?;
     // From here a failure drops the link, which removes the forward and the config.
     let link = AndroidLink { adb, stop: firefox_android_stop(pkg), forward: port, reversed: Vec::new() };
-    let browser = when_listening(LOAD_TIMEOUT, &serial, &|| crate::chrome::Browser::firefox_remote(&firefox_android_url(port)))?;
+    let restart = || link.adb.run(&["shell", &firefox_android_start(pkg, port)]).map(drop);
+    let attach = || crate::chrome::Browser::firefox_remote(&firefox_android_url(port));
+    let browser = listening_or_started_again(FIREFOX_ANDROID_FIRST_WAIT, LOAD_TIMEOUT, &serial, &restart, &attach)
+        .map_err(|e| anyhow!("{e:#}; on the device: {}", link.adb.run(&["shell", &firefox_android_state(pkg, port)]).unwrap_or_default().trim()))?;
     let mut d = WebDevice::on(browser, false)?;
     d.android = Some(link);
     d.batched_drags = false;
@@ -2834,6 +2861,53 @@ mod tests {
         // The same port on both sides: the remote agent refuses a Host naming another (400).
         assert_eq!(calls[1], "forward tcp:9555 tcp:9555");
         assert_eq!(calls.len(), 2, "{calls:?}");
+    }
+
+    #[test]
+    fn firefox_on_a_device_is_started_only_once_the_one_before_is_gone() {
+        // A relaunch right after a session (#168's emulator job, twice): the start found no agent
+        // listening for 30 s. The old Firefox is waited out (a bounded wait) before the new start,
+        // so the start is a cold one that reads the new config.
+        let adb = FakeAdb::default();
+        start_firefox_android("org.mozilla.firefox", 9555, &|args| adb.run(args)).unwrap();
+        let first = &adb.calls.borrow()[0];
+        let at = |s: &str| first.find(s).unwrap_or_else(|| panic!("{s} not in the first shell: {first}"));
+        assert!(at("am force-stop") < at("pidof org.mozilla.firefox") && at("pidof org.mozilla.firefox") < at("am start"), "{first}");
+    }
+
+    #[test]
+    fn firefox_on_a_device_whose_agent_never_listens_is_started_once_more() {
+        let restarts = std::cell::Cell::new(0);
+        let tries = std::cell::Cell::new(0);
+        let got = listening_or_started_again(Duration::from_millis(60), Duration::from_secs(5), "emulator-5554", &|| {
+            restarts.set(restarts.get() + 1);
+            Ok(())
+        }, &|| {
+            tries.set(tries.get() + 1);
+            if restarts.get() == 0 { Err(anyhow!("the browser refused the WebSocket upgrade: ")) } else { Ok(7) }
+        });
+        assert_eq!(got.unwrap(), 7);
+        assert_eq!(restarts.get(), 1, "started once more, once");
+    }
+
+    #[test]
+    fn firefox_on_a_device_whose_agent_never_listens_after_a_second_start_says_so() {
+        let restarts = std::cell::Cell::new(0);
+        let e = listening_or_started_again::<()>(Duration::from_millis(30), Duration::from_millis(30), "emulator-5554", &|| {
+            restarts.set(restarts.get() + 1);
+            Ok(())
+        }, &|| Err(anyhow!("refused"))).unwrap_err().to_string();
+        assert_eq!(restarts.get(), 1);
+        assert!(e.contains("emulator-5554") && e.contains("started again") && e.contains("refused"), "{e}");
+    }
+
+    #[test]
+    fn firefox_on_a_device_that_does_not_listen_is_described_from_the_device() {
+        // What the error carries: whether Firefox runs, what listens on its port, Gecko's last words.
+        let shell = firefox_android_state("org.mozilla.firefox", 9555);
+        assert!(shell.contains("pidof org.mozilla.firefox"), "{shell}");
+        assert!(shell.contains(":2553"), "the port in /proc/net/tcp's hex: {shell}");
+        assert!(shell.contains("logcat -d") && shell.contains("Gecko"), "{shell}");
     }
 
     #[test]
