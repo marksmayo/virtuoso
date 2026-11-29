@@ -11,7 +11,7 @@
 use crate::agent::AgentClient;
 use crate::device::{Act, Device, Key, LaunchOptions, Lift, Orientation, Settled};
 use crate::screen::{ScreenReply, ScreenTree};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -184,6 +184,99 @@ pub fn remember_container(udid: &str, app: &str, data: &Path) {
 pub fn remembered_container(udid: &str, app: &str) -> Option<PathBuf> {
     let p = PathBuf::from(std::fs::read_to_string(container_note(udid, app)).ok()?.trim());
     p.is_dir().then_some(p)
+}
+
+/// Where an app's bundle was last found on a simulator (`simctl get_app_container <app> app`):
+/// kept between runs, in a temp file, as its data folder is.
+fn bundle_note(udid: &str, app: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("virtuoso-ios-bundle-{udid}-{app}"))
+}
+
+pub fn remember_bundle(udid: &str, app: &str, bundle: &Path) {
+    let _ = std::fs::write(bundle_note(udid, app), bundle.to_string_lossy().as_bytes());
+}
+
+/// The bundle remembered for the app, while it is still there (a reinstall puts the app in a
+/// new folder and removes this one).
+pub fn remembered_bundle(udid: &str, app: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(std::fs::read_to_string(bundle_note(udid, app)).ok()?.trim());
+    p.is_dir().then_some(p)
+}
+
+/// Whether one of the processes (each by its executable's path) runs from the app's bundle: a
+/// simulator app's executable, and its extensions', lie inside it.
+pub fn runs_from(processes: &[PathBuf], bundle: &Path) -> bool {
+    processes.iter().any(|p| p.starts_with(bundle))
+}
+
+/// Whether an app must be stopped before its data is cleared: not when it is known to have no
+/// process, as an app the caller has just stopped (`simctl terminate` is a process and a
+/// CoreSimulator round trip, 152-616 ms on a CI Mac, and changes nothing for such an app).
+/// Known only for a bundle in this simulator's own folder (a system app's is the runtime's,
+/// shared by every simulator) and a process table that was read; all else is stopped.
+pub fn must_stop(sim_data: &Path, bundle: Option<&Path>, processes: Option<&[PathBuf]>) -> bool {
+    let (Some(bundle), Some(processes)) = (bundle, processes) else { return true };
+    let own = bundle.starts_with(sim_data.join("Containers/Bundle/Application"));
+    !own || processes.is_empty() || runs_from(processes, bundle)
+}
+
+/// The executable of every process on this Mac, from the kernel's process table (~2 ms); None
+/// where it cannot be read whole.
+#[cfg(target_os = "macos")]
+fn process_paths() -> Option<Vec<PathBuf>> {
+    use std::os::unix::ffi::OsStrExt;
+    let size = std::mem::size_of::<libc::pid_t>();
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if count <= 0 {
+        return None;
+    }
+    // Room for processes started since the count was taken; a table that fills it is not
+    // known to be whole.
+    let mut pids = vec![0 as libc::pid_t; count as usize + 256];
+    let got = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * size) as libc::c_int) };
+    if got <= 0 || got as usize >= pids.len() {
+        return None;
+    }
+    let mut path = [0u8; 4096];
+    let mut paths = Vec::with_capacity(got as usize);
+    for &pid in &pids[..got as usize] {
+        let n = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+        if n > 0 {
+            paths.push(PathBuf::from(std::ffi::OsStr::from_bytes(&path[..n as usize])));
+        }
+    }
+    Some(paths)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn process_paths() -> Option<Vec<PathBuf>> {
+    None
+}
+
+/// The app stopped, for its data to be cleared; nothing done for an app with no process
+/// (`must_stop`). An app whose bundle is not remembered is stopped, and its bundle looked up
+/// meanwhile for the next time.
+fn stop_for_clear(udid: &str, app: &str) {
+    let stop = || {
+        // Not running is stopped too: simctl's error for it is not one.
+        let _ = run_simctl(&["terminate", udid, app]);
+    };
+    let Some(bundle) = remembered_bundle(udid, app) else {
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let found = run_simctl(&["get_app_container", udid, app, "app"]).unwrap_or_default();
+                remember_bundle(udid, app, Path::new(found.trim()));
+            });
+            stop();
+        });
+        return;
+    };
+    // The process table names files as they are: the folders without their symlinks.
+    let sim_data = simulator_data(udid);
+    let (sim_data, bundle) = (sim_data.canonicalize().unwrap_or(sim_data), bundle.canonicalize().ok());
+    // (Not stopped only where the process table is read, a Mac: one statement.)
+    let stop_it = must_stop(&sim_data, bundle.as_deref(), process_paths().as_deref());
+    if stop_it { stop() } else if tracing() { println!("    [ios] {app} has no process: not stopped") }
 }
 
 /// A simulator's own data folder, where it keeps its permission grants among the rest.
@@ -777,6 +870,8 @@ pub struct IosDevice {
     appearance_by_simctl: bool,
     /// The text the next step waits to see: this step's settles end once the screen shows it.
     expect_next: Option<String>,
+    /// The agent's trace of the last read or settle (`agent_trace`).
+    agent_trace: String,
 }
 
 /// With VIRTUOSO_IOS_TRACE, one line at the end of the run: the simctl processes it started,
@@ -875,9 +970,10 @@ impl IosDevice {
     /// sends no tree).
     pub fn screen_unless(&mut self, seq: u64) -> Result<Option<ScreenTree>> {
         let body = self.call_raw(&json!({"op": "screen", "ifNot": seq}))?;
-        let r = ScreenReply::parse(&body, self.width, self.height)?;
+        let mut r = ScreenReply::parse(&body, self.width, self.height)?;
         self.agent.client.recycle(body);
         trace_agent(&r);
+        self.agent_trace = std::mem::take(&mut r.trace);
         if r.unchanged {
             return Ok(None);
         }
@@ -899,6 +995,12 @@ impl IosDevice {
         self.trimmed
     }
 
+    /// The agent's account of the last read or settle (its trace: where the time went, and why
+    /// a read was not trimmed), for VIRTUOSO_IOS_TRACE and the tests.
+    pub fn agent_trace(&self) -> &str {
+        &self.agent_trace
+    }
+
     pub fn connect(udid: &str) -> Result<Self> {
         let mut agent = IosAgent::start(udid)?;
         let info = match agent.info.take() {
@@ -906,7 +1008,7 @@ impl IosDevice {
             None => agent.client.call(json!({"op": "info"}))?,
         };
         let (width, height) = (info["width"].as_i64().unwrap_or(0) as i32, info["height"].as_i64().unwrap_or(0) as i32);
-        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None })
+        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, agent_trace: String::new() })
     }
 
     /// The launched app's wait, if one is due.
@@ -959,9 +1061,10 @@ impl IosDevice {
 
     /// A screen reply as a tree, the screen's size taken from the app's frame.
     fn parse_screen(&mut self, body: Vec<u8>) -> Result<ScreenTree> {
-        let reply = ScreenReply::parse(&body, self.width, self.height)?;
+        let mut reply = ScreenReply::parse(&body, self.width, self.height)?;
         self.agent.client.recycle(body);
         trace_agent(&reply);
+        self.agent_trace = std::mem::take(&mut reply.trace);
         self.trimmed = reply.trimmed;
         Ok(self.sized(reply.tree))
     }
@@ -983,11 +1086,12 @@ impl IosDevice {
         Ok(self.settled_from_reply(r))
     }
 
-    fn settled_from_reply(&mut self, r: ScreenReply) -> Settled {
+    fn settled_from_reply(&mut self, mut r: ScreenReply) -> Settled {
         if tracing() {
             let (idle, snaps, snap_ms) = r.settle_trace;
             println!("    [ios]   settle: idle waits {idle} ms, {snaps} snapshots {snap_ms} ms; {}", r.trace);
         }
+        self.agent_trace = std::mem::take(&mut r.trace);
         // The screen it ended on comes with it: the next read. The one the host holds when it
         // ended on that (no tree sent).
         if r.unchanged {
@@ -1079,9 +1183,13 @@ impl Device for IosDevice {
     /// sends the tree only when it is no longer `current`: a still screen costs its snapshot,
     /// not its transfer.
     /// The first look after the kept screen is not paused: that screen may be long gone.
+    /// A screen with nothing named on it (a React Native app before its first render) is read
+    /// again 60 ms on, not 10: round 3's trace read such a launch ~13 times over, each snapshot
+    /// beside the app's JavaScript starting on a 3-core runner.
     fn screen_after_change(&mut self, current: ScreenTree, wait: Duration) -> Result<ScreenTree> {
         if !self.gave_kept.replace(false) {
-            std::thread::sleep(wait.min(Duration::from_millis(10)));
+            let pause = if blank(&current) { BLANK_POLL } else { Duration::from_millis(10) };
+            std::thread::sleep(wait.min(pause));
         }
         let Some(seq) = current.seq else { return self.fresh_screen() };
         let tree = match self.screen_unless(seq)? {
@@ -1531,7 +1639,7 @@ impl Device for IosDevice {
 /// (or remembered) while the app stops.
 fn clear_app_data(udid: &str, app: &str) -> Result<()> {
     let data = if let Some(d) = remembered_container(udid, app) {
-        let _ = run_simctl(&["terminate", udid, app]);
+        stop_for_clear(udid, app);
         d
     } else {
         look_up_while_stopping(udid, app)?
@@ -1560,11 +1668,12 @@ fn look_up_while_stopping(udid: &str, app: &str) -> Result<PathBuf> {
     std::thread::scope(|s| {
         let data = s.spawn(|| -> Result<PathBuf> {
             let d = PathBuf::from(run_simctl(&["get_app_container", udid, app, "data"])?.trim());
+            // A blank answer names no folder: its Documents would be the working folder's.
+            ensure!(d.is_absolute(), "simctl named no data folder for {app}");
             remember_container(udid, app, &d);
             Ok(d)
         });
-        // Not running is stopped too: simctl's error for it is not one.
-        let _ = run_simctl(&["terminate", udid, app]);
+        stop_for_clear(udid, app);
         data.join().map_err(|_| anyhow!("looking up {app}'s data panicked"))
     })?
 }
@@ -1624,6 +1733,15 @@ fn trace(what: &str, start: Instant) {
 
 /// The quiet time of the settle sent with hideKeyboard.
 const HIDE_QUIET: Duration = Duration::from_millis(100);
+
+/// How long a wait leaves a blank screen (`blank`) before it reads it again.
+const BLANK_POLL: Duration = Duration::from_millis(60);
+
+/// Nothing on the screen is named: no element with a text, a description or an id (an app
+/// still blank after its launch).
+fn blank(s: &ScreenTree) -> bool {
+    s.elements.iter().all(|e| e.label().is_empty() && e.id.is_empty())
+}
 
 /// Where the agent's time went on a read, for VIRTUOSO_IOS_TRACE.
 fn trace_agent(r: &ScreenReply) {

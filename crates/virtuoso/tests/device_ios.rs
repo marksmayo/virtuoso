@@ -335,6 +335,22 @@ fn hide_keyboard_closes_one_only_a_touch_beside_the_field_closes() {
 }
 
 #[test]
+fn hide_keyboard_closes_a_keyboard_a_touch_beside_closes_at_once_with_a_plain_tap() {
+    // The Wizard's keyboard closes on a touch beside the field that barely moves (React
+    // Native's keyboardShouldPersistTaps="never"); a plain tap there through testmanagerd is
+    // that touch, tried first: no drag before it (~1 s), no XCTest press (~0.9 s).
+    let Some(mut d) = device() else { return };
+    let keyboard = email_keyboard(&mut d, "Wizard");
+    let start = std::time::Instant::now();
+    d.hide_keyboard().unwrap();
+    let took = start.elapsed();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "wizard-tap"));
+    eprintln!("hideKeyboard (first, Wizard) took {took:?}");
+    assert!(took < Duration::from_millis(1200), "the first hide took {took:?}");
+}
+
+#[test]
 fn hide_keyboard_tries_first_what_put_the_app_s_keyboard_away_last_time() {
     // Only a touch beside the field closes the fixture's Wizard keyboard (React Native's
     // default), and hideKeyboard tries a drag and the keyboard's keys before it: ~4 s the first
@@ -410,6 +426,40 @@ fn the_touch_beside_a_field_presses_nothing() {
     // Nor the field's Return, which submits (the keys come after the touch).
     assert!(find(&d.screen().unwrap(), "Submitted 0").is_some(), "the field was submitted: {}", seen(&mut d, "middle-touch-submitted"));
     assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "middle-touch-hidden"));
+}
+
+#[test]
+fn the_touch_beside_a_field_leaves_its_scroll_view_where_it_was() {
+    // speedrun's Inputs screen: the field at the top of a scroll view, under "Keyboard: hidden".
+    // A touch beside it that went up 3% of the screen scrolled the view (a flick, from XCTest's
+    // drag), and the line the flow looks for next was carried off the screen. The touch closes
+    // the keyboard without moving the view.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Scroll touch");
+    let line = |d: &mut IosDevice| d.screen().unwrap().elements.iter().find(|e| e.id == "scroll-touch-state").map(|e| (e.label().to_string(), e.bounds));
+    let (_, before) = line(&mut d).expect("the keyboard line");
+    let s = d.screen().unwrap();
+    let (x, y) = s.elements.iter().find(|e| e.id == "scroll-touch-field").expect("the field").bounds.center();
+    d.tap(x, y).unwrap();
+    settled(&mut d);
+    let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
+    let end = std::time::Instant::now() + Duration::from_secs(3);
+    while !keyboard(&mut d) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(keyboard(&mut d), "the keyboard is up; on screen: {}", seen(&mut d, "scroll-touch"));
+    d.hide_keyboard().unwrap();
+    settled(&mut d);
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "scroll-touch-hidden"));
+    let after = line(&mut d);
+    assert!(
+        matches!(&after, Some((label, b)) if label == "Keyboard: hidden" && (b.top - before.top).abs() <= 2),
+        "the view moved: the line was at {before}, now {after:?}; on screen: {}",
+        seen(&mut d, "scroll-touch-moved")
+    );
+    // Nor did the field's Return go (it submits).
+    assert!(find(&d.screen().unwrap(), "Submitted 0").is_some(), "the field was submitted: {}", seen(&mut d, "scroll-touch-submitted"));
 }
 
 #[test]
@@ -1337,4 +1387,86 @@ fn the_settle_after_hide_keyboard_starts_from_gones_last_read() {
     }
     println!("settles after hideKeyboard (changed, took): {seen_change:?}");
     assert!(seen_change.iter().filter(|(changed, _)| !changed).count() >= 2, "the settle saw the keyboard going as a change: {seen_change:?}");
+}
+
+#[test]
+fn the_first_read_after_a_launch_is_trimmed() {
+    // r4 M001: in P01's traced run (46045568454) 53 of 58 reads right after a launch were
+    // XCTest's whole snapshot (1.6-5.7 s): the trimmed request failed with the app's
+    // accessibility server not up yet (kAXErrorServerNotFound), asked a median of 22 ms after
+    // it came to the front, and the read fell back. The launch's wait now asks again every
+    // 25 ms while it fails that way (up to 2 s), so the read after it is a trimmed one.
+    let Some(mut d) = device() else { return };
+    let mut full = Vec::new();
+    for (k, app) in [FIXTURE, SETTINGS, FIXTURE, SETTINGS, FIXTURE].into_iter().enumerate() {
+        fresh(&mut d, app);
+        d.screen().unwrap();
+        if !d.trimmed() {
+            full.push(format!("launch {k} of {app}"));
+        }
+    }
+    assert!(full.is_empty(), "the first read after these launches was XCTest's whole snapshot: {full:?}");
+}
+
+#[test]
+fn three_failed_trimmed_reads_at_launch_do_not_turn_trimmed_reads_off() {
+    // r4 M002: three trimmed reads failing in a row turned trimmed reads off for the agent's
+    // life (one count across apps and launches): every read after was XCTest's whole snapshot,
+    // ~10x slower. Relaunched and read at once, five times over (the read right after a launch
+    // is the one that failed most), the reads after still fetch only what a screen uses.
+    // On an agent without the fix this can leave trimmed reads off for the tests after it.
+    let Some(mut d) = device() else { return };
+    for _ in 0..5 {
+        fresh(&mut d, SETTINGS);
+        d.screen().unwrap();
+    }
+    wait_for(&mut d, "General", 10).expect("Settings");
+    settled(&mut d);
+    d.fresh_screen().unwrap();
+    assert!(d.trimmed(), "trimmed reads are off after relaunches");
+}
+
+#[test]
+fn the_first_read_after_launch_makes_no_springboard_alert_query() {
+    // r4 M083: with no word from the accessibility client on what is in front (an app still
+    // registering), a read looked for a system alert with XCTest's query of SpringBoard's whole
+    // tree. Right after a launch whose wait saw the app answer, it is not looked for.
+    let Some(mut d) = device() else { return };
+    let mut queried = Vec::new();
+    for k in 0..5 {
+        fresh(&mut d, FIXTURE);
+        d.fresh_screen().unwrap();
+        let t = d.agent_trace().to_string();
+        if t.contains("alert quer") {
+            queried.push(format!("launch {k}: {t}"));
+        }
+    }
+    assert!(queried.is_empty(), "{queried:?}");
+}
+
+#[test]
+fn clearing_a_stopped_apps_data_starts_no_simctl() {
+    // clearState stops the app first. For an app with no process (a flow's first launch, the
+    // app stopped before it) `simctl terminate` was a process and a CoreSimulator round trip
+    // for nothing: the Mac's process table says the app does not run.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    // The first clear remembers where the app's data and its bundle are.
+    d.clear_state(FIXTURE).unwrap();
+    let n = virtuoso::ios::simctl_runs();
+    d.clear_state(FIXTURE).unwrap();
+    assert_eq!(virtuoso::ios::simctl_runs(), n, "a stopped app is not stopped again");
+}
+
+#[test]
+fn a_running_app_is_still_stopped_before_its_data_is_cleared() {
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    d.clear_state(FIXTURE).unwrap();
+    fresh(&mut d, FIXTURE);
+    // The launch waited for: the app has a process.
+    assert!(!d.screen().unwrap().elements.is_empty());
+    let n = virtuoso::ios::simctl_runs();
+    d.clear_state(FIXTURE).unwrap();
+    assert_eq!(virtuoso::ios::simctl_runs(), n + 1, "the running app is stopped by simctl");
 }
