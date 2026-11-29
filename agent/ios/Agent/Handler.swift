@@ -641,12 +641,24 @@ final class Handler {
             }
             return false
         }
-        // The drag, the touch beside, then the keys the first time: the keys last, as the one
-        // with effects (a React Native field's Return or Done submits its form: a form was sent by
-        // hideKeyboard before the flow's own tap on Submit), the touch only taking focus from the
-        // field. Then the one that put this field's keyboard away last time first, the others
-        // after it if it does not.
-        let ways = [drag, beside, keys]
+        let tap = { () -> Bool in
+            // A plain tap at the touch beside's free spot, through testmanagerd: React Native
+            // takes it as its touch beside (keyboardShouldPersistTaps="never"; Tester Army's
+            // sequential onboarding, 16 of 16 hides, ~0.6 s against the XCTest press's ~0.9 s),
+            // though not testmanagerd's swipes. Only where testmanagerd's touches can be sent
+            // and a free spot is found: the touch beside covers the rest.
+            guard touch, let (s, _) = try? Snap.take(a, pid: self.pid(of: a), full: false),
+                  let spot = Handler.freeSpot(in: s, keyboardTop: f.minY) else { return false }
+            let at = CGPoint(x: s.frame.minX + s.frame.width * spot.dx, y: s.frame.minY + s.frame.height * spot.dy)
+            guard (try? Touch.taps(at: at, count: 1, interval: 0, hold: 0.05, wait: true)) != nil else { return false }
+            return self.gone(a, kb, shown: &shown)
+        }
+        // The plain tap, the drag, the touch beside, then the keys the first time: the keys last,
+        // as the one with effects (a React Native field's Return or Done submits its form: a form
+        // was sent by hideKeyboard before the flow's own tap on Submit), the touches only taking
+        // focus from the field. Then the one that put this field's keyboard away last time first,
+        // the others after it if it does not.
+        let ways = [tap, drag, beside, keys]
         let last = hideWays[field]
         if let last = last, ways[last]() { return }
         for (i, way) in ways.enumerated() where i != last {
