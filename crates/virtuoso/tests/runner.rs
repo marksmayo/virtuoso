@@ -294,6 +294,33 @@ fn scroll_until_visible_scrolls_until_the_element_shows() {
     assert!(!d.log[0].ends_with("fling"), "scrolling to an element drags without flinging");
 }
 
+#[test]
+fn a_scroll_to_an_element_ends_once_the_page_has_stopped_and_the_element_is_where_it_landed() {
+    // Chrome on a phone can keep a page moving after the drag: the element was seen passing, and
+    // a tap there 115 ms later only stopped the page (web-android-bench 46172311110,
+    // control_inventory). The scroll waits until the page is still, and looks again where it moved.
+    let mut d = FakeDevice::new();
+    d.add_screen("top", FakeScreen::new(vec![node("Header", [0, 0, 100, 100])]).scrolls_to("passing"));
+    d.add_screen("passing", FakeScreen::new(vec![node("Open details", [0, 600, 200, 650])]).coasts_to("landed"));
+    d.add_screen("landed", FakeScreen::new(vec![node("Open details", [0, 300, 200, 350]).goes_to("details")]));
+    d.add_screen("details", FakeScreen::new(vec![node("Details", [0, 0, 100, 100])]));
+    d.show("top");
+    passes(&mut d, "- scrollUntilVisible:\n    element: Open details\n- tapOn: Open details\n- assertVisible: Details\n");
+    assert!(d.log.contains(&"tap 100,325".to_string()), "{:?}", d.log);
+    // Waited for once: still when it was looked at again.
+    assert_eq!(d.log, ["swipe 540,1800 -> 540,480 50ms cancel", "scroll still (moved)", "tap 100,325"]);
+}
+
+#[test]
+fn an_element_on_the_screen_from_the_start_is_not_waited_for_a_scroll_to_stop() {
+    // No scroll, nothing to wait out.
+    let mut d = FakeDevice::new();
+    d.add_screen("top", FakeScreen::new(vec![node("Footer", [0, 100, 100, 200])]));
+    d.show("top");
+    passes(&mut d, "- scrollUntilVisible:\n    element: Footer\n");
+    assert!(!d.log.iter().any(|l| l.starts_with("scroll still")), "{:?}", d.log);
+}
+
 /// An iOS list that keeps rows mounted below the screen (React Native's FlatList): row 1 on the
 /// screen, row 9 mounted under it (an off-screen row has its place and no size).
 fn mounting_list() -> FakeDevice {
