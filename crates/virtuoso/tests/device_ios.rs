@@ -313,7 +313,7 @@ fn email_keyboard(d: &mut IosDevice, screen: &str) -> impl Fn(&mut IosDevice) ->
     tap_on(d, screen);
     settled(d);
     let s = d.screen().unwrap();
-    let (x, y) = s.elements.iter().find(|e| e.id == "wizard-email").expect("the email field").bounds.center();
+    let (x, y) = s.elements.iter().find(|e| e.id == "wizard-email" || e.id == "stubborn-email").expect("the email field").bounds.center();
     d.tap(x, y).unwrap();
     settled(d);
     let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
@@ -332,6 +332,22 @@ fn hide_keyboard_closes_one_only_a_touch_beside_the_field_closes() {
     d.hide_keyboard().unwrap();
     std::thread::sleep(Duration::from_secs(1));
     assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "wizard"));
+}
+
+#[test]
+fn hide_keyboard_closes_a_keyboard_a_touch_beside_closes_at_once_with_a_plain_tap() {
+    // The Wizard's keyboard closes on a touch beside the field that barely moves (React
+    // Native's keyboardShouldPersistTaps="never"); a plain tap there through testmanagerd is
+    // that touch, tried first: no drag before it (~1 s), no XCTest press (~0.9 s).
+    let Some(mut d) = device() else { return };
+    let keyboard = email_keyboard(&mut d, "Wizard");
+    let start = std::time::Instant::now();
+    d.hide_keyboard().unwrap();
+    let took = start.elapsed();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "wizard-tap"));
+    eprintln!("hideKeyboard (first, Wizard) took {took:?}");
+    assert!(took < Duration::from_millis(1200), "the first hide took {took:?}");
 }
 
 #[test]
@@ -387,6 +403,30 @@ fn what_closed_one_field_s_keyboard_is_not_tried_first_for_another() {
 }
 
 #[test]
+#[ignore = "known gap: a keyboard with no free spot above it, only a button beside the field, is not put away (fails on every base tried, before #131 and before #164)"]
+fn hide_keyboard_puts_away_a_keyboard_only_a_drag_closes() {
+    // The Middle screen's keyboard has no free spot above it: beside the field there is only
+    // the Middle button. hideKeyboard does not put it away (nor must it press the button).
+    let Some(mut d) = device() else { return };
+    let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Middle");
+    let s = d.screen().unwrap();
+    let (x, y) = s.elements.iter().find(|e| e.id == "middle-field").expect("the middle field").bounds.center();
+    d.tap(x, y).unwrap();
+    settled(&mut d);
+    let end = std::time::Instant::now() + Duration::from_secs(3);
+    while !keyboard(&mut d) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(keyboard(&mut d), "the keyboard is up; on screen: {}", seen(&mut d, "drag-only-up"));
+    d.hide_keyboard().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "drag-only-away"));
+    assert!(find(&d.screen().unwrap(), "Pressed 0").is_some(), "the middle button was pressed: {}", seen(&mut d, "drag-only-pressed"));
+}
+
+#[test]
 fn the_touch_beside_a_field_presses_nothing() {
     // Only a touch beside the field (or its Return, which submits) closes this keyboard, and a
     // button fills the screen's middle: the touch goes where nothing is pressed, before the
@@ -410,6 +450,40 @@ fn the_touch_beside_a_field_presses_nothing() {
     // Nor the field's Return, which submits (the keys come after the touch).
     assert!(find(&d.screen().unwrap(), "Submitted 0").is_some(), "the field was submitted: {}", seen(&mut d, "middle-touch-submitted"));
     assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "middle-touch-hidden"));
+}
+
+#[test]
+fn the_touch_beside_a_field_leaves_its_scroll_view_where_it_was() {
+    // speedrun's Inputs screen: the field at the top of a scroll view, under "Keyboard: hidden".
+    // A touch beside it that went up 3% of the screen scrolled the view (a flick, from XCTest's
+    // drag), and the line the flow looks for next was carried off the screen. The touch closes
+    // the keyboard without moving the view.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Scroll touch");
+    let line = |d: &mut IosDevice| d.screen().unwrap().elements.iter().find(|e| e.id == "scroll-touch-state").map(|e| (e.label().to_string(), e.bounds));
+    let (_, before) = line(&mut d).expect("the keyboard line");
+    let s = d.screen().unwrap();
+    let (x, y) = s.elements.iter().find(|e| e.id == "scroll-touch-field").expect("the field").bounds.center();
+    d.tap(x, y).unwrap();
+    settled(&mut d);
+    let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
+    let end = std::time::Instant::now() + Duration::from_secs(3);
+    while !keyboard(&mut d) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(keyboard(&mut d), "the keyboard is up; on screen: {}", seen(&mut d, "scroll-touch"));
+    d.hide_keyboard().unwrap();
+    settled(&mut d);
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "scroll-touch-hidden"));
+    let after = line(&mut d);
+    assert!(
+        matches!(&after, Some((label, b)) if label == "Keyboard: hidden" && (b.top - before.top).abs() <= 2),
+        "the view moved: the line was at {before}, now {after:?}; on screen: {}",
+        seen(&mut d, "scroll-touch-moved")
+    );
+    // Nor did the field's Return go (it submits).
+    assert!(find(&d.screen().unwrap(), "Submitted 0").is_some(), "the field was submitted: {}", seen(&mut d, "scroll-touch-submitted"));
 }
 
 #[test]
@@ -1311,4 +1385,168 @@ fn confetti_does_not_hold_a_tap_settle() {
     }
     took.sort();
     assert!(took[1] < 1000, "settles took {took:?} ms");
+}
+
+/// iOS 26's Settings adds rows a moment after a cleared launch (the "Ready for Apple
+/// Intelligence" follow-up, above General; the Apple Account row): on macos-26 the Settings
+/// flows failed at random (taps 0/5: tapOn General opened Apple Intelligence & Siri; scroll's
+/// scrollUntilVisible ended on the launch's read, and the row then sat below the screen).
+/// Each flow clears Settings' data first, as the benchmark does, five times over.
+#[test]
+fn settings_after_a_cleared_launch_is_read_once_its_rows_stop_changing() {
+    use virtuoso::flow::parse_flow;
+    use virtuoso::runner::{FlowStatus, RunOptions, Runner};
+    let Some(mut d) = device() else { return };
+    let tap = parse_flow(&format!("appId: {SETTINGS}\n---\n- launchApp:\n    clearState: true\n- tapOn: General\n- assertVisible: About\n"), None).unwrap();
+    let scroll = parse_flow(
+        &format!("appId: {SETTINGS}\n---\n- launchApp:\n    clearState: true\n- scrollUntilVisible:\n    element: Privacy & Security\n    direction: DOWN\n- tapOn: Privacy & Security\n- assertVisible: Location Services\n"),
+        None,
+    )
+    .unwrap();
+    let mut failed = Vec::new();
+    for n in 0..5 {
+        for (name, flow) in [("tap", &tap), ("scroll", &scroll)] {
+            dismiss_prompts(&mut d);
+            let r = Runner::new(&mut *d, RunOptions::default()).run_flow(flow);
+            if r.status != FlowStatus::Passed {
+                failed.push(format!("{name} {n}: {:?}", r.error));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}; on screen: {}", seen(&mut d, "settings-rows"));
+}
+
+#[test]
+fn a_second_hide_keyboard_on_a_field_nothing_closes_returns_at_once() {
+    // r4 M012: Settings' search keyboard never goes, and every hideKeyboard tried the drag, two
+    // touches beside the field and the keys first (5.1 s a run in round 3's trace, 45546137048).
+    // Once nothing closed a field's keyboard, the next hideKeyboard on that field leaves it at
+    // once: the same end state, the keyboard still up.
+    let Some(mut d) = device() else { return };
+    let keyboard = email_keyboard(&mut d, "Stubborn");
+    let first = std::time::Instant::now();
+    d.hide_keyboard().unwrap();
+    let first = first.elapsed();
+    assert!(keyboard(&mut d), "nothing closes the Stubborn keyboard; on screen: {}", seen(&mut d, "stubborn-first"));
+    let again = std::time::Instant::now();
+    d.hide_keyboard().unwrap();
+    let again = again.elapsed();
+    println!("hideKeyboard on the Stubborn field: first {first:?}, again {again:?}");
+    assert!(keyboard(&mut d), "the keyboard is still up");
+    assert!(again < Duration::from_millis(400), "the second hide took {again:?} (the first {first:?})");
+}
+
+#[test]
+fn the_settle_after_hide_keyboard_starts_from_gones_last_read() {
+    // r4 M114: the settle after hideKeyboard compared its first snapshot with the screen read
+    // before the keyboard went, always saw a change, and held it 200 ms more. It starts from
+    // the read that saw the keyboard gone: a screen still from then settles on its quiet time.
+    let Some(mut d) = device() else { return };
+    let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
+    let mut seen_change = Vec::new();
+    // (The Form screen's field, whose keyboard hideKeyboard puts away on every base; the Middle
+    // screen's has no free spot above it, a known gap.)
+    for _ in 0..3 {
+        fresh(&mut d, FIXTURE);
+        tap_on(&mut d, "Form");
+        let s = d.screen().unwrap();
+        let (x, y) = s.elements.iter().find(|e| e.id == "name-field").expect("the name field").bounds.center();
+        d.tap(x, y).unwrap();
+        settled(&mut d);
+        let end = std::time::Instant::now() + Duration::from_secs(3);
+        while !keyboard(&mut d) && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert!(keyboard(&mut d), "the keyboard is up; on screen: {}", seen(&mut d, "form-gone"));
+        d.hide_keyboard().unwrap();
+        let start = std::time::Instant::now();
+        let r = d.settle(Duration::from_millis(100), Duration::from_secs(5)).unwrap();
+        let took = start.elapsed();
+        assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "form-gone-away"));
+        seen_change.push((r.changed, took));
+    }
+    println!("settles after hideKeyboard (changed, took): {seen_change:?}");
+    assert!(seen_change.iter().filter(|(changed, _)| !changed).count() >= 2, "the settle saw the keyboard going as a change: {seen_change:?}");
+}
+
+#[test]
+fn the_first_read_after_a_launch_is_trimmed() {
+    // r4 M001: in P01's traced run (46045568454) 53 of 58 reads right after a launch were
+    // XCTest's whole snapshot (1.6-5.7 s): the trimmed request failed with the app's
+    // accessibility server not up yet (kAXErrorServerNotFound), asked a median of 22 ms after
+    // it came to the front, and the read fell back. The launch's wait now asks again every
+    // 25 ms while it fails that way (up to 2 s), so the read after it is a trimmed one.
+    let Some(mut d) = device() else { return };
+    let mut full = Vec::new();
+    for (k, app) in [FIXTURE, SETTINGS, FIXTURE, SETTINGS, FIXTURE].into_iter().enumerate() {
+        fresh(&mut d, app);
+        d.screen().unwrap();
+        if !d.trimmed() {
+            full.push(format!("launch {k} of {app}"));
+        }
+    }
+    assert!(full.is_empty(), "the first read after these launches was XCTest's whole snapshot: {full:?}");
+}
+
+#[test]
+fn three_failed_trimmed_reads_at_launch_do_not_turn_trimmed_reads_off() {
+    // r4 M002: three trimmed reads failing in a row turned trimmed reads off for the agent's
+    // life (one count across apps and launches): every read after was XCTest's whole snapshot,
+    // ~10x slower. Relaunched and read at once, five times over (the read right after a launch
+    // is the one that failed most), the reads after still fetch only what a screen uses.
+    // On an agent without the fix this can leave trimmed reads off for the tests after it.
+    let Some(mut d) = device() else { return };
+    for _ in 0..5 {
+        fresh(&mut d, SETTINGS);
+        d.screen().unwrap();
+    }
+    wait_for(&mut d, "General", 10).expect("Settings");
+    settled(&mut d);
+    d.fresh_screen().unwrap();
+    assert!(d.trimmed(), "trimmed reads are off after relaunches");
+}
+
+#[test]
+fn the_first_read_after_launch_makes_no_springboard_alert_query() {
+    // r4 M083: with no word from the accessibility client on what is in front (an app still
+    // registering), a read looked for a system alert with XCTest's query of SpringBoard's whole
+    // tree. Right after a launch whose wait saw the app answer, it is not looked for.
+    let Some(mut d) = device() else { return };
+    let mut queried = Vec::new();
+    for k in 0..5 {
+        fresh(&mut d, FIXTURE);
+        d.fresh_screen().unwrap();
+        let t = d.agent_trace().to_string();
+        if t.contains("alert quer") {
+            queried.push(format!("launch {k}: {t}"));
+        }
+    }
+    assert!(queried.is_empty(), "{queried:?}");
+}
+
+#[test]
+fn clearing_a_stopped_apps_data_starts_no_simctl() {
+    // clearState stops the app first. For an app with no process (a flow's first launch, the
+    // app stopped before it) `simctl terminate` was a process and a CoreSimulator round trip
+    // for nothing: the Mac's process table says the app does not run.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    // The first clear remembers where the app's data and its bundle are.
+    d.clear_state(FIXTURE).unwrap();
+    let n = virtuoso::ios::simctl_runs();
+    d.clear_state(FIXTURE).unwrap();
+    assert_eq!(virtuoso::ios::simctl_runs(), n, "a stopped app is not stopped again");
+}
+
+#[test]
+fn a_running_app_is_still_stopped_before_its_data_is_cleared() {
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    d.clear_state(FIXTURE).unwrap();
+    fresh(&mut d, FIXTURE);
+    // The launch waited for: the app has a process.
+    assert!(!d.screen().unwrap().elements.is_empty());
+    let n = virtuoso::ios::simctl_runs();
+    d.clear_state(FIXTURE).unwrap();
+    assert_eq!(virtuoso::ios::simctl_runs(), n + 1, "the running app is stopped by simctl");
 }
