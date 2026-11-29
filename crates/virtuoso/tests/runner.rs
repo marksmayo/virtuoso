@@ -1638,3 +1638,29 @@ fn an_ios_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet_too() {
 ");
     assert_eq!(d.quiets, [Duration::from_millis(100), Duration::from_millis(300)]);
 }
+
+#[test]
+fn after_a_wheel_step_went_past_rows_the_steps_go_as_far_as_the_longest_that_landed() {
+    // On the Pixel 7 emulator a scroll stepped 645, 824 and 860 px, went back once, and then
+    // took 337 steps of the box alone (440 px): the steps go as far as 824 px, the longest that
+    // landed with rows in common.
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    assert_eq!(w.step(860, 440), 860, "nothing went past yet: the box and the rows kept");
+    w.landed(645);
+    w.landed(824);
+    w.went_past(860);
+    assert_eq!(w.step(860, 440), 824);
+    assert_eq!(w.step(700, 440), 700, "a shorter full step is taken as it is");
+    // A step that long went past rows too: the box alone from then on.
+    w.went_past(824);
+    assert_eq!(w.step(860, 440), 440);
+}
+
+#[test]
+fn a_first_wheel_step_that_went_past_rows_leaves_the_box_alone() {
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    w.went_past(860);
+    assert_eq!(w.step(860, 440), 440, "no step landed: the box alone");
+}
