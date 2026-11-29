@@ -1421,9 +1421,11 @@ impl<'a> Runner<'a> {
             .collect();
         let at = (b.center().0, b.center().1);
         let texts: std::collections::HashSet<String> = rows.iter().map(|&j| screen.elements[j].text.clone()).filter(|t| !t.is_empty()).collect();
+        let tallest = rows.iter().map(|&j| screen.elements[j].bounds.height()).max().unwrap_or(0);
+        let floor = (b.height() - tallest - 4).max(b.height() / 2);
         if let Some((seen, step, sized)) = w.last.take() {
             if !seen.is_empty() && !texts.is_empty() && seen.is_disjoint(&texts) {
-                w.went_past(step.abs());
+                w.went_past(step.abs(), floor);
                 let back = -step / 2;
                 w.last = Some((texts, back, false));
                 return Some((at, back));
@@ -1443,10 +1445,8 @@ impl<'a> Runner<'a> {
             w.last = Some((texts, step, false));
             return Some((at, step));
         }
-        let tallest = rows.iter().map(|&j| screen.elements[j].bounds.height()).max().unwrap_or(0);
         let below = rows.iter().map(|&j| screen.elements[j].bounds.bottom).max().unwrap_or(b.bottom).max(b.bottom) - b.bottom;
         let above = b.top - rows.iter().map(|&j| screen.elements[j].bounds.top).min().unwrap_or(b.top).min(b.top);
-        let floor = (b.height() - tallest - 4).max(b.height() / 2);
         let step = w.step((b.height() + below + above - tallest - 4).max(b.height() / 2), floor);
         let step = if down { step } else { -step };
         w.last = Some((texts, step, true));
@@ -1463,22 +1463,29 @@ pub struct WheelSteps {
     longest: i32,
     /// Since a step went past rows: no step longer (0: the box alone).
     cap: Option<i32>,
+    /// Whether a sized step landed since the last that went past rows.
+    landed_since: bool,
 }
 
 impl WheelSteps {
     /// A sized step `step` long landed with rows in common.
     pub fn landed(&mut self, step: i32) {
         self.longest = self.longest.max(step);
+        self.landed_since = true;
     }
 
-    /// A step `step` long went past rows no landing had: from now on no step as long. The
-    /// longest that landed, if shorter; else (it was the longest, or a capped step went past
-    /// rows too) the box alone.
-    pub fn went_past(&mut self, step: i32) {
+    /// A step `step` long went past rows no landing had (`floor`: the box alone). The first
+    /// time, no step longer than the longest that landed, if shorter. After that, when steps
+    /// landed in between, halfway from the cap to the box (a list that keeps a row or two fewer
+    /// now and then). With none landed since the last (two in a row), or none ever: the box alone.
+    pub fn went_past(&mut self, step: i32, floor: i32) {
         self.cap = Some(match self.cap {
+            _ if !self.landed_since => 0,
             None if self.longest < step => self.longest,
+            Some(cap) if cap > floor => (cap + floor) / 2,
             _ => 0,
         });
+        self.landed_since = false;
     }
 
     /// The step to take: `full` (the box and the rows kept), no longer than the cap, and never

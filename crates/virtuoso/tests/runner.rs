@@ -1649,18 +1649,40 @@ fn after_a_wheel_step_went_past_rows_the_steps_go_as_far_as_the_longest_that_lan
     assert_eq!(w.step(860, 440), 860, "nothing went past yet: the box and the rows kept");
     w.landed(645);
     w.landed(824);
-    w.went_past(860);
+    w.went_past(860, 440);
     assert_eq!(w.step(860, 440), 824);
     assert_eq!(w.step(700, 440), 700, "a shorter full step is taken as it is");
-    // A step that long went past rows too: the box alone from then on.
-    w.went_past(824);
+    // Straight after, before any step landed, a step that long went past rows too: two in a row,
+    // the box alone from then on.
+    w.went_past(824, 440);
     assert_eq!(w.step(860, 440), 440);
+}
+
+#[test]
+fn a_capped_wheel_step_that_went_past_rows_after_others_landed_halves_toward_the_box() {
+    // The emulator's list kept 60 rows at one landing and 62 at the next: 824 px landed 11 times,
+    // then went past rows once, and the box alone (440 px) took the other 318 steps. Halfway
+    // between instead; the box alone only after two in a row.
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    w.landed(824);
+    w.went_past(860, 440);
+    for _ in 0..11 {
+        w.landed(824);
+    }
+    w.went_past(824, 440);
+    assert_eq!(w.step(860, 440), 632);
+    w.landed(632);
+    w.went_past(632, 440);
+    assert_eq!(w.step(860, 440), 536, "after a landing, halfway again");
+    w.went_past(536, 440);
+    assert_eq!(w.step(860, 440), 440, "two in a row: the box alone");
 }
 
 #[test]
 fn a_first_wheel_step_that_went_past_rows_leaves_the_box_alone() {
     use virtuoso::runner::WheelSteps;
     let mut w = WheelSteps::default();
-    w.went_past(860);
+    w.went_past(860, 440);
     assert_eq!(w.step(860, 440), 440, "no step landed: the box alone");
 }
