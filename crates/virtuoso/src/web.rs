@@ -1475,7 +1475,8 @@ fn start_firefox_android(pkg: &str, port: u16, adb: &dyn Fn(&[&str]) -> Result<S
 /// A port free on this machine now: the device's remote agent gets the same number (one fixed
 /// port, bug 1754016, could be in use here).
 fn free_port() -> Result<u16> {
-    Ok(std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+    // An IP, not a name: resolving "127.0.0.1" links getaddrinfo (tests/size.rs).
+    Ok(std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port())
 }
 
 /// The WebDriver BiDi endpoint of Firefox on a device whose agent listens on `port`, forwarded to
@@ -2838,7 +2839,7 @@ mod tests {
         // One fixed port (bug 1754016) could be in use on this machine: a free one, the device's
         // agent told the same number.
         let port = free_port().unwrap();
-        assert!(std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(), "{port} free");
+        assert!(std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).is_ok(), "{port} free");
         assert_eq!(firefox_android_url(9555), "ws://127.0.0.1:9555/session");
     }
 
