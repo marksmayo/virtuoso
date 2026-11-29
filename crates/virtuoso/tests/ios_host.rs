@@ -751,3 +751,48 @@ fn the_agents_trace_of_the_last_read_is_kept() {
     d.act_and_settle(Act::Tap(5, 5), Duration::from_millis(300), Duration::from_secs(10)).unwrap();
     assert_eq!(d.agent_trace(), "front 2 ms");
 }
+
+#[test]
+fn clearing_an_apps_data_stops_it_by_simctl_unless_it_is_known_to_have_no_process() {
+    // clearState stops the app first; an app known to have no process (a Mac's process table
+    // says, once the app's bundle is known) is not stopped by simctl. Here nothing is known:
+    // the stand-in simctl names no bundle, and only a Mac has the table.
+    let _one = serial();
+    let (mut d, _) = device("clear-stop", Duration::ZERO, ok);
+    let udid = d.id();
+    let app = "dev.virtuoso.host.clear";
+    let data = tempfile::tempdir().unwrap();
+    virtuoso::ios::remember_container(&udid, app, data.path());
+    // No bundle remembered: looked up beside the stop (it finds none here).
+    let n = simctl_runs();
+    d.clear_state(app).unwrap();
+    assert_eq!(simctl_runs(), n + 2, "the stop, and the bundle's lookup");
+    assert_eq!(virtuoso::ios::remembered_bundle(&udid, app), None);
+    // A bundle remembered, outside the simulator's own folder: stopped, with no lookup.
+    let bundle = tempfile::tempdir().unwrap();
+    virtuoso::ios::remember_bundle(&udid, app, bundle.path());
+    let n = simctl_runs();
+    d.clear_state(app).unwrap();
+    assert_eq!(simctl_runs(), n + 1, "the stop alone");
+    for note in ["container", "bundle"] {
+        let _ = std::fs::remove_file(std::env::temp_dir().join(format!("virtuoso-ios-{note}-{udid}-{app}")));
+    }
+}
+
+#[test]
+fn clearing_an_app_whose_data_folder_is_not_known_looks_it_up_beside_the_stop_and_a_blank_answer_clears_nothing() {
+    // No data folder remembered: simctl is asked for it while the app stops. The stand-in
+    // simctl answers nothing, which names no folder: the clear fails rather than clear the
+    // folders of that name wherever it runs.
+    let _one = serial();
+    let (mut d, _) = device("clear-lookup", Duration::ZERO, ok);
+    let udid = d.id();
+    let app = "dev.virtuoso.host.clear-lookup";
+    let n = simctl_runs();
+    let err = d.clear_state(app).unwrap_err();
+    assert!(err.to_string().contains("no data folder"), "{err}");
+    assert_eq!(simctl_runs(), n + 3, "the data folder's lookup, the stop, and the bundle's lookup");
+    for note in ["container", "bundle"] {
+        let _ = std::fs::remove_file(std::env::temp_dir().join(format!("virtuoso-ios-{note}-{udid}-{app}")));
+    }
+}

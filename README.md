@@ -183,25 +183,25 @@ Each of the 185 performance events and 55 features is a medal event. A performan
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 203 | 14 | 3 | 220 |
-| [speedrun](https://github.com/hubastard/speedrun) | 41 | 77 | 5 | 123 |
-| [maestro-runner](https://github.com/devicelab-dev/maestro-runner) | 37 | 26 | 56 | 119 |
-| [maestro](https://github.com/mobile-dev-inc/maestro) | 27 | 5 | 8 | 40 |
-| [argent](https://github.com/software-mansion/argent) | 11 | 27 | 33 | 71 |
-| [e2e](https://github.com/tester-army/e2e) | 3 | 8 | 43 | 54 |
-| [appium](https://github.com/appium/appium) | 2 | 6 | 25 | 33 |
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 204 | 11 | 4 | 219 |
+| [speedrun](https://github.com/hubastard/speedrun) | 43 | 75 | 7 | 125 |
+| [maestro-runner](https://github.com/devicelab-dev/maestro-runner) | 37 | 27 | 56 | 120 |
+| [maestro](https://github.com/mobile-dev-inc/maestro) | 27 | 4 | 10 | 41 |
+| [argent](https://github.com/software-mansion/argent) | 9 | 30 | 32 | 71 |
+| [e2e](https://github.com/tester-army/e2e) | 3 | 11 | 45 | 59 |
+| [appium](https://github.com/appium/appium) | 2 | 4 | 20 | 26 |
 
 **Performance**
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 158 | 14 | 3 | 175 |
-| [speedrun](https://github.com/hubastard/speedrun) | 19 | 76 | 3 | 98 |
-| [argent](https://github.com/software-mansion/argent) | 11 | 27 | 33 | 71 |
-| [maestro](https://github.com/mobile-dev-inc/maestro) | 4 | 2 | 4 | 10 |
-| [e2e](https://github.com/tester-army/e2e) | 3 | 8 | 43 | 54 |
-| [maestro-runner](https://github.com/devicelab-dev/maestro-runner) | 2 | 25 | 53 | 80 |
-| [appium](https://github.com/appium/appium) | 2 | 6 | 25 | 33 |
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 159 | 11 | 4 | 174 |
+| [speedrun](https://github.com/hubastard/speedrun) | 21 | 74 | 5 | 100 |
+| [argent](https://github.com/software-mansion/argent) | 9 | 30 | 32 | 71 |
+| [maestro](https://github.com/mobile-dev-inc/maestro) | 4 | 1 | 6 | 11 |
+| [e2e](https://github.com/tester-army/e2e) | 3 | 11 | 45 | 59 |
+| [maestro-runner](https://github.com/devicelab-dev/maestro-runner) | 2 | 26 | 53 | 81 |
+| [appium](https://github.com/appium/appium) | 2 | 4 | 20 | 26 |
 
 ### Android (Linux runner)
 
@@ -384,17 +384,17 @@ virtuoso here is its native Windows build, as every other tool here runs nativel
 
 ![iOS (macOS runner)](docs/bench/ios-macos-runner.svg)
 
-bench (iOS 26.2 simulator); GitHub macos-15 runner (Apple Silicon, 3 vCPU, 7 GB).
+bench (iOS 26.2 simulator); GitHub macos-26 runner (Apple Silicon, 3 vCPU, 7 GB).
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 40 | 12 | 2 | 54 |
-| [speedrun](https://github.com/hubastard/speedrun) | 14 | 25 | 2 | 41 |
-| [argent](https://github.com/software-mansion/argent) | 5 | 1 | 11 | 17 |
-| [maestro-runner](https://github.com/devicelab-dev/maestro-runner) | 1 | 3 | 13 | 17 |
-| [appium](https://github.com/appium/appium) | 1 | 2 | 9 | 12 |
-| [e2e](https://github.com/tester-army/e2e) | 1 | 1 | 10 | 12 |
-| [maestro](https://github.com/mobile-dev-inc/maestro) | 0 | 1 | 1 | 2 |
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 41 | 9 | 3 | 53 |
+| [speedrun](https://github.com/hubastard/speedrun) | 16 | 23 | 4 | 43 |
+| [argent](https://github.com/software-mansion/argent) | 3 | 4 | 10 | 17 |
+| [maestro-runner](https://github.com/devicelab-dev/maestro-runner) | 1 | 4 | 13 | 18 |
+| [e2e](https://github.com/tester-army/e2e) | 1 | 4 | 12 | 17 |
+| [appium](https://github.com/appium/appium) | 1 | 0 | 4 | 5 |
+| [maestro](https://github.com/mobile-dev-inc/maestro) | 0 | 0 | 3 | 3 |
 
 ![iOS (macOS runner): every scenario](docs/bench/ios-macos-runner-scenarios.svg)
 
@@ -402,67 +402,67 @@ bench (iOS 26.2 simulator); GitHub macos-15 runner (Apple Silicon, 3 vCPU, 7 GB)
 
 | Metric | maestro-runner | speedrun | virtuoso | maestro | appium | e2e | argent |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Install size | 48.7 MB | 4.9 MB | **2.2 MB** | 361.5 MB | 122.1 MB | 41.6 MB | 238.6 MB |
-| CLI start (--version) | 15 ms | 4 ms | **3 ms** | 1575 ms | 560 ms | 42 ms | 50 ms |
-| Invalid flow reported | 30 ms | 6 ms | **4 ms** | 2529 ms | — | — | 324 ms |
-| One-command flow (connect + run) | 10.59 s | 1.58 s | **1.12 s** | 53.42 s | 19.27 s | 19.42 s | 1.86 s |
-| App launch | 10.67 s | 8.23 s | **4.12 s** | 60.30 s | 20.66 s | 20.51 s | 9.39 s |
-| Navigation | 27.25 s | **16.99 s** | **16.90 s** | 58.89 s | 24.45 s | 27.15 s | 19.26 s |
-| Scroll to element | — | **11.85 s** | **11.90 s** | — | 22.86 s | 34.62 s | 20.50 s |
-| Text input | **18.25 s** | — | 19.11 s | — | 26.12 s | 48.28 s | 38.18 s |
-| Assertion burst | 12.61 s | 8.24 s | **5.23 s** | 62.60 s | 23.22 s | 37.46 s | 13.91 s |
-| Repeated taps | 33.10 s | **19.49 s** | 26.70 s | 107.61 s | 56.49 s | 69.79 s | — |
-| Whole suite (sum of medians) | — | — | **83.97 s** | — | 173.80 s | 237.81 s | — |
-| Peak host memory | 26.9 MB | **13.8 MB** | **13.7 MB** | 212.9 MB | 199.7 MB | 136.8 MB | 87.3 MB |
-| Host CPU time, whole suite | 15.39 s | 4.61 s | **0.98 s** | 126.89 s | 37.28 s | 13.12 s | 4.93 s |
-| Runs passed | 83% | 83% | **100%** | 67% | **100%** | **100%** | 80% |
-| Run-to-run variation | 15.1% (SD 2489 ms) | 16.3% (SD 1731 ms) | **8.6%** (SD 582 ms) | 11.7% (SD 7485 ms) | 15.8% (SD 3477 ms) | 16.1% (SD 4489 ms) | 18.3% (SD 2447 ms) |
-| app/animations | — | 71.40 s | **51.06 s** | — | — | 98.74 s | — |
-| app/appearance | — | 17.00 s | **15.08 s** | 95.16 s | 82.69 s | 118.28 s | — |
-| app/cart | — | 25.64 s | **24.81 s** | — | — | 62.12 s | 36.88 s |
-| app/chat | — | 28.83 s | **26.00 s** | — | — | 45.90 s | — |
-| app/deep_links | 62.27 s | 38.09 s | 32.52 s | 108.44 s | 67.77 s | 25.85 s | **17.77 s** |
-| app/device | — | 56.76 s | **44.05 s** | 115.65 s | — | — | — |
-| app/drag | — | **44.73 s** | **44.91 s** | — | 84.00 s | — | — |
-| app/feed | — | 71.44 s | **61.16 s** | — | — | — | — |
-| app/gestures | 22.99 s | **14.49 s** | **14.48 s** | 85.49 s | 92.77 s | 31.66 s | — |
-| app/inputs | — | — | **82.33 s** | — | — | — | — |
-| app/native | — | **26.28 s** | 28.30 s | — | 99.18 s | 124.25 s | — |
-| app/onboarding | — | 17.78 s | **16.81 s** | — | — | 75.97 s | 25.81 s |
-| app/popups | — | 35.46 s | **33.64 s** | 85.20 s | 108.65 s | 70.79 s | — |
-| app/profile | — | **35.75 s** | 50.03 s | — | — | — | — |
-| app/remember_me | 61.61 s | 29.30 s | **27.04 s** | 103.17 s | — | — | — |
-| app/scripting | 41.74 s | 21.13 s | **17.22 s** | 80.87 s | 66.34 s | 27.83 s | — |
-| app/selectors | — | 32.07 s | **25.02 s** | — | — | — | — |
-| app/shop_checkout | — | **80.00 s** | 93.26 s | — | — | 183.04 s | — |
-| app/sign_in | 24.46 s | **20.37 s** | 21.64 s | — | 60.28 s | — | — |
-| app/timing | 30.64 s | **19.11 s** | 24.31 s | — | 73.47 s | 58.99 s | 32.07 s |
-| app/Whole app suite (sum) | — | — | **733.66 s** | — | — | — | — |
-| app/App flows passed | 30% | 95% | **97%** | 38% | 41% | 54% | 21% |
-| tam/async_states | 31.41 s | 23.82 s | 19.39 s | 83.11 s | — | 41.70 s | **17.76 s** |
-| tam/bottom_tabs | 31.82 s | 11.12 s | **8.70 s** | 73.86 s | 23.81 s | 31.75 s | **8.70 s** |
+| Install size | 48.7 MB | 4.9 MB | **2.3 MB** | 396.3 MB | 122.1 MB | 41.6 MB | 239.1 MB |
+| CLI start (--version) | 10 ms | **3 ms** | **3 ms** | 1397 ms | 376 ms | 33 ms | 35 ms |
+| Invalid flow reported | 18 ms | 7 ms | **6 ms** | 2266 ms | — | — | 228 ms |
+| One-command flow (connect + run) | 5.36 s | **1.30 s** | 1.73 s | 42.05 s | 288.99 s | 16.68 s | 1.38 s |
+| App launch | 7.75 s | 9.66 s | **5.38 s** | 45.35 s | 210.86 s | 18.90 s | 7.22 s |
+| Navigation | — | **15.94 s** | 16.63 s | 54.85 s | 233.59 s | 28.40 s | — |
+| Scroll to element | 26.24 s | 15.78 s | **11.97 s** | 68.20 s | 260.15 s | 32.30 s | 17.40 s |
+| Text input | 25.46 s | — | **15.49 s** | — | 295.51 s | 54.17 s | 42.49 s |
+| Assertion burst | 16.15 s | 9.41 s | **5.40 s** | 66.71 s | 280.65 s | 25.09 s | 11.03 s |
+| Repeated taps | 30.01 s | **15.82 s** | 25.06 s | 101.92 s | 251.29 s | 47.97 s | 39.77 s |
+| Whole suite (sum of medians) | — | — | **79.94 s** | — | 1532.05 s | 206.82 s | — |
+| Peak host memory | 29.9 MB | **20.8 MB** | **20.9 MB** | 225.1 MB | 192.5 MB | 138.2 MB | 87.3 MB |
+| Host CPU time, whole suite | 19.18 s | 5.57 s | **1.24 s** | 125.22 s | 60.42 s | 13.45 s | 2.28 s |
+| Runs passed | 83% | 83% | 93% | 83% | **100%** | **100%** | 80% |
+| Run-to-run variation | **7.1%** (SD 1538 ms) | 10.6% (SD 1220 ms) | 12.4% (SD 1596 ms) | 10.3% (SD 7077 ms) | 10.7% (SD 26222 ms) | 9.8% (SD 3054 ms) | 13.9% (SD 2751 ms) |
+| app/animations | 152.39 s | 72.28 s | **49.89 s** | 522.57 s | 281.28 s | 90.77 s | — |
+| app/appearance | — | **14.92 s** | 18.54 s | 147.13 s | 353.46 s | 123.74 s | — |
+| app/cart | — | 36.07 s | **32.40 s** | — | 406.36 s | 67.86 s | 38.81 s |
+| app/chat | — | 29.91 s | **28.75 s** | — | 352.67 s | 80.15 s | — |
+| app/deep_links | 43.41 s | **31.43 s** | 33.02 s | 108.54 s | 356.94 s | 32.30 s | — |
+| app/device | — | 68.06 s | **41.79 s** | 184.85 s | — | — | — |
+| app/drag | — | 56.27 s | **42.19 s** | — | 343.41 s | — | — |
+| app/feed | — | 86.50 s | **75.81 s** | — | 422.45 s | — | 87.73 s |
+| app/gestures | 34.12 s | 22.65 s | **19.20 s** | 134.90 s | 242.34 s | 29.33 s | — |
+| app/inputs | — | — | **85.38 s** | — | — | — | — |
+| app/native | — | **33.09 s** | **32.56 s** | — | 427.49 s | — | — |
+| app/onboarding | — | 20.30 s | **15.82 s** | — | — | — | 44.50 s |
+| app/popups | — | **34.98 s** | **34.58 s** | 105.98 s | 320.93 s | 59.01 s | — |
+| app/profile | — | 48.46 s | **47.13 s** | — | — | 113.83 s | — |
+| app/remember_me | 63.67 s | **27.19 s** | 29.19 s | 150.52 s | — | — | — |
+| app/scripting | 23.02 s | **15.91 s** | 17.72 s | 67.21 s | 327.33 s | 38.77 s | — |
+| app/selectors | — | 38.17 s | **28.09 s** | — | — | — | — |
+| app/shop_checkout | — | 97.39 s | **85.29 s** | — | — | — | — |
+| app/sign_in | 40.24 s | 30.77 s | **24.04 s** | 99.92 s | 359.96 s | — | — |
+| app/timing | 39.37 s | **22.15 s** | 27.13 s | — | 382.42 s | 69.53 s | — |
+| app/Whole app suite (sum) | — | — | **768.51 s** | — | — | — | — |
+| app/App flows passed | 32% | 95% | **99%** | 44% | 61% | 53% | 25% |
+| tam/async_states | 33.60 s | 22.32 s | 19.67 s | 78.34 s | — | 30.31 s | **16.68 s** |
+| tam/bottom_tabs | 23.21 s | 8.06 s | **6.62 s** | 61.02 s | 299.67 s | 23.50 s | 9.40 s |
 | tam/broken_accessibility | — | — | — | — | — | — | — |
-| tam/choice_controls | 28.60 s | 8.99 s | 9.68 s | 56.97 s | 26.57 s | 24.90 s | **8.70 s** |
+| tam/choice_controls | 27.51 s | **10.02 s** | **10.11 s** | 58.52 s | 298.99 s | 25.96 s | 11.05 s |
 | tam/control_inventory | — | — | — | — | — | — | — |
-| tam/debounced_search | 40.23 s | — | **13.43 s** | 120.98 s | — | 57.37 s | — |
-| tam/error_recovery | 22.87 s | 11.32 s | **9.78 s** | 51.96 s | 17.38 s | 23.11 s | 17.62 s |
+| tam/debounced_search | 37.32 s | — | **12.90 s** | 74.40 s | — | 29.35 s | — |
+| tam/error_recovery | 29.25 s | 13.11 s | 10.88 s | 34.22 s | 171.26 s | 14.38 s | **9.50 s** |
 | tam/flattened_login | — | — | — | — | — | — | — |
 | tam/flattened_registration_form | — | — | — | — | — | — | — |
-| tam/gestures | — | 12.34 s | **9.70 s** | — | 20.95 s | — | — |
-| tam/huge_virtualized_list | 160.97 s | **59.00 s** | 62.54 s | 285.26 s | 210.83 s | 177.97 s | 101.89 s |
-| tam/infinite_scroll_list | 58.41 s | **15.73 s** | 17.03 s | 122.15 s | 71.45 s | 38.55 s | 25.72 s |
-| tam/login_form | 37.62 s | — | **11.99 s** | — | — | — | — |
-| tam/modal_flow | 42.84 s | 11.27 s | **9.98 s** | 94.01 s | 15.32 s | 35.36 s | — |
-| tam/permission_prompt | — | 15.43 s | 12.56 s | 44.41 s | 14.31 s | — | **9.82 s** |
-| tam/photo_picker | 37.72 s | 21.26 s | **14.58 s** | 77.46 s | — | 54.91 s | — |
-| tam/product_catalog | 41.57 s | 14.18 s | **10.12 s** | 66.85 s | 12.69 s | 30.40 s | 10.51 s |
-| tam/sequential_onboarding | 35.30 s | **22.32 s** | 33.17 s | — | — | 56.99 s | — |
-| tam/sticky_chrome_target | 35.25 s | 12.36 s | **10.48 s** | 74.57 s | 30.82 s | 39.46 s | 16.06 s |
-| tam/text_input_variations | 30.03 s | — | **14.58 s** | — | 19.91 s | 37.32 s | — |
+| tam/gestures | — | 11.10 s | **9.39 s** | — | 192.37 s | 15.06 s | — |
+| tam/huge_virtualized_list | 161.16 s | 59.81 s | **50.17 s** | 335.43 s | 531.20 s | 200.26 s | 106.48 s |
+| tam/infinite_scroll_list | 55.60 s | 19.47 s | **16.19 s** | 144.54 s | 347.87 s | 43.46 s | 26.09 s |
+| tam/login_form | 34.20 s | — | **14.25 s** | — | — | — | — |
+| tam/modal_flow | 19.83 s | **7.31 s** | 7.52 s | 38.18 s | 212.55 s | 19.51 s | — |
+| tam/permission_prompt | — | 14.67 s | **13.77 s** | 50.52 s | 294.36 s | — | — |
+| tam/photo_picker | 29.76 s | 18.92 s | **13.81 s** | 78.77 s | — | 32.68 s | — |
+| tam/product_catalog | 19.49 s | **7.86 s** | **7.83 s** | 43.99 s | 213.59 s | 18.81 s | 8.08 s |
+| tam/sequential_onboarding | 35.65 s | **23.42 s** | **23.41 s** | — | — | 62.65 s | — |
+| tam/sticky_chrome_target | 25.13 s | 14.16 s | **12.00 s** | 60.64 s | 265.91 s | 25.01 s | **12.06 s** |
+| tam/text_input_variations | 39.17 s | — | **16.03 s** | — | 328.43 s | 41.61 s | — |
 | tam/vision_only | — | — | — | — | — | — | — |
 | tam/webview_accessibility | — | — | — | — | — | — | — |
 | tam/Whole app suite (sum) | — | — | — | — | — | — | — |
-| tam/App flows passed | 64% | 60% | **73%** | 55% | 50% | 62% | 42% |
+| tam/App flows passed | 64% | 60% | **73%** | 53% | 50% | 62% | 37% |
 
 </details>
 <!-- benchmark:end -->
