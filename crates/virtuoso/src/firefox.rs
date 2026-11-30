@@ -43,10 +43,10 @@ pub fn find_firefox() -> Result<PathBuf> {
 /// as Playwright's Firefox has it: on a Windows runner a fresh Firefox's first tab, handed the
 /// process prelaunched as it started, could wait for ever for a document, and the Firefox
 /// started afresh in its place as well.
-/// One web content process for all its tabs, as Playwright's Firefox has it: the flow's tab (and
-/// any a page opens) joins the start-up tab's, so none starts as it opens. No hidden new-tab page
-/// preloaded (in a process of its own) for a new tab from the tab strip, which flows never open;
-/// no GPU process (headless, it renders in software).
+/// No hidden new-tab page preloaded (in a process of its own) for a new tab from the tab strip,
+/// which flows never open; no GPU process (headless, it renders in software). (Not one web content
+/// process for every tab: the flow's tab sharing the start-up tab's, a page's frames came at
+/// other times, and a coasting page was read as still while it still moved.)
 const PREFS: &str = r#"user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("dom.ipc.processPrelaunch.enabled", false);
 user_pref("fission.webContentIsolationStrategy", 0);
@@ -274,11 +274,11 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_starts_with_one_web_content_process_and_no_spare_ones() {
-        // Its tabs share one web content process (the start-up tab's, so none starts as the
-        // flow's tab opens), with no hidden new-tab page preloaded in a process of its own, and
-        // headless, no GPU process (it renders in software).
+    fn a_profile_starts_no_process_it_has_no_use_for() {
+        // No hidden new-tab page preloaded in a process of its own, and headless, no GPU process
+        // (it renders in software).
         for p in [prefs(None), prefs(Some(&crate::web::emulation("pixel-7").unwrap()))] {
+            assert!(!p.contains("dom.ipc.processCount"), "web content not held to one process");
             for pref in [
                 r#"user_pref("browser.newtab.preload", false);"#,
                 r#"user_pref("layers.gpu-process.enabled", false);"#,
