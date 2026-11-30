@@ -130,12 +130,144 @@ impl Firefox {
 /// and a free port: its process (stopped, and its profile removed, when dropped) and the
 /// WebSocket it listens on.
 pub fn start(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> Result<(FirefoxProcess, String)> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let profile = std::env::temp_dir().join(format!("virtuoso-firefox-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let _ = std::fs::remove_dir_all(&profile);
+    std::fs::create_dir_all(&profile).with_context(|| format!("making a profile folder {}", profile.display()))?;
+    // A warm start: the template's copy (see `template`), its preferences written over it. With
+    // none to hand (still being made, or it could not be), the empty profile as before.
+    if let Some(t) = template(path, phone) {
+        if copy_template(&t, &profile).is_err() {
+            let _ = std::fs::remove_dir_all(&profile);
+            std::fs::create_dir_all(&profile).with_context(|| format!("making a profile folder {}", profile.display()))?;
+        }
+    }
+    std::fs::write(profile.join("user.js"), prefs(phone))?;
+    spawn(path, headless, profile)
+}
+
+/// What marks a finished template (and a profile copied from one).
+pub const TEMPLATE_MARK: &str = "virtuoso-template";
+
+/// Where the template for Firefox at `path` with `phone`'s preferences lives: one per Firefox
+/// build (its path, size and time) and preferences, so a new Firefox or new preferences get a new
+/// one.
+pub fn template_dir(path: &Path, phone: Option<&crate::web::Phone>) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    if let Ok(m) = std::fs::metadata(path) {
+        m.len().hash(&mut h);
+        m.modified().ok().hash(&mut h);
+    }
+    prefs(phone).hash(&mut h);
+    std::env::temp_dir().join(format!("virtuoso-firefox-template-{:016x}", h.finish()))
+}
+
+/// What a template keeps of the profile it was made in: not the lock, the preferences (written
+/// afresh for each launch), the session it closed with, the network cache or crash reports.
+fn kept_in_template(name: &str) -> bool {
+    !matches!(
+        name,
+        "parent.lock" | "lock" | ".parentlock" | "prefs.js" | "user.js" | "sessionstore.jsonlz4" | "sessionstore-backups" | "sessionCheckpoints.json" | "cache2" | "crashes" | "minidumps"
+    )
+}
+
+/// `from`'s files and folders into `to`, less what a template leaves out.
+fn copy_template(from: &Path, to: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !kept_in_template(&name.to_string_lossy()) {
+            continue;
+        }
+        let target = to.join(&name);
+        if entry.file_type()?.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            copy_template(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// The template for Firefox at `path` with `phone`'s preferences: a profile a Firefox started
+/// once on about:blank and closed cleanly, never having been to a page (no cookies, storage,
+/// cache or history of any site), its first run's work done. Made the first time it is wanted;
+/// none while another launch is making it, or if it could not be made.
+fn template(path: &Path, phone: Option<&crate::web::Phone>) -> Option<PathBuf> {
+    let dir = template_dir(path, phone);
+    if dir.join(TEMPLATE_MARK).exists() {
+        return Some(dir);
+    }
+    // One launch makes it; the others, meanwhile, start as before. (A claim left by a launch that
+    // died is taken over after a minute.)
+    let claim = dir.with_extension("making");
+    let stale = std::fs::metadata(&claim).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(60));
+    if stale {
+        let _ = std::fs::remove_file(&claim);
+    }
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&claim).ok()?;
+    let made = make_template(path, phone, &dir);
+    let _ = std::fs::remove_file(&claim);
+    made.ok().map(|_| dir)
+}
+
+/// Makes the template at `dir` (see `template`): in a folder of its own, moved into place once
+/// finished.
+fn make_template(path: &Path, phone: Option<&crate::web::Phone>, dir: &Path) -> Result<()> {
+    let making = dir.with_extension(format!("{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&making);
+    std::fs::create_dir_all(&making)?;
+    std::fs::write(making.join("user.js"), prefs(phone))?;
+    let made = (|| -> Result<()> {
+        let (mut process, url) = spawn(path, true, making.clone())?;
+        // The folder is the template's, not the process's to remove.
+        process.profile = None;
+        let mut bidi = Cdp::new(WebSocket::connect(&format!("{url}/session"))?);
+        bidi.call(None, "session.new", json!({"capabilities": {}}))?;
+        // Closed cleanly, so what it writes as it closes is written.
+        let _ = bidi.call(None, "browser.close", json!({}));
+        let mut child = process.child.take().expect("started");
+        let end = Instant::now() + Duration::from_secs(15);
+        // Closed, and (its last processes, on Windows, a moment after) its lock let go of.
+        let locks = ["parent.lock", "lock", ".parentlock"].map(|l| making.join(l));
+        let closed = wait_until(end, || !matches!(child.try_wait(), Ok(None))) && wait_until(end, || locks.iter().all(|p| p.symlink_metadata().is_err() || std::fs::remove_file(p).is_ok()));
+        anyhow::ensure!(closed, "the template's Firefox did not close and let go of its profile");
+        for entry in std::fs::read_dir(&making)? {
+            let entry = entry?;
+            if !kept_in_template(&entry.file_name().to_string_lossy()) {
+                let p = entry.path();
+                let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            }
+        }
+        std::fs::write(making.join(TEMPLATE_MARK), "")?;
+        std::fs::rename(&making, dir)?;
+        Ok(())
+    })();
+    if made.is_err() {
+        let _ = std::fs::remove_dir_all(&making);
+    }
+    made
+}
+
+/// Whether `done` came true by `end` (asked every 20 ms; once more at the end).
+fn wait_until(end: Instant, mut done: impl FnMut() -> bool) -> bool {
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Firefox at `path`, headless or not, on the profile at `profile` (removed with the process).
+fn spawn(path: &Path, headless: bool, profile: PathBuf) -> Result<(FirefoxProcess, String)> {
     {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let profile = std::env::temp_dir().join(format!("virtuoso-firefox-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&profile);
-        std::fs::create_dir_all(&profile).with_context(|| format!("making a profile folder {}", profile.display()))?;
-        std::fs::write(profile.join("user.js"), prefs(phone))?;
         let mut args: Vec<String> = Vec::new();
         if headless {
             args.push("--headless".into());
@@ -220,6 +352,72 @@ impl Drop for FirefoxProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_template_leaves_out_what_belongs_to_one_run() {
+        for left in ["parent.lock", "lock", ".parentlock", "prefs.js", "user.js", "sessionstore.jsonlz4", "sessionstore-backups", "sessionCheckpoints.json", "cache2", "crashes", "minidumps"] {
+            assert!(!kept_in_template(left), "{left}");
+        }
+        for kept in ["extensions.json", "addonStartup.json.lz4", "startupCache", "compatibility.ini", "cert9.db", "storage", TEMPLATE_MARK] {
+            assert!(kept_in_template(kept), "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_folder_is_copied_with_its_folders_less_what_a_template_leaves_out() {
+        let base = std::env::temp_dir().join(format!("virtuoso-copy-test-{}", std::process::id()));
+        let (from, to) = (base.join("from"), base.join("to"));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(from.join("startupCache")).unwrap();
+        std::fs::create_dir_all(from.join("sessionstore-backups")).unwrap();
+        std::fs::write(from.join("startupCache").join("startupCache.8.little"), "s").unwrap();
+        std::fs::write(from.join("sessionstore-backups").join("recovery.jsonlz4"), "r").unwrap();
+        std::fs::write(from.join("extensions.json"), "e").unwrap();
+        std::fs::write(from.join("prefs.js"), "p").unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        copy_template(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("startupCache").join("startupCache.8.little")).unwrap(), "s");
+        assert_eq!(std::fs::read_to_string(to.join("extensions.json")).unwrap(), "e");
+        assert!(!to.join("prefs.js").exists() && !to.join("sessionstore-backups").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_wait_until_ends_when_its_condition_comes_true_or_at_its_end() {
+        let mut asked = 0;
+        assert!(wait_until(Instant::now() + Duration::from_secs(5), || {
+            asked += 1;
+            asked == 3
+        }));
+        assert_eq!(asked, 3);
+        assert!(!wait_until(Instant::now(), || false));
+    }
+
+    #[test]
+    fn a_template_that_cannot_be_made_is_none_and_leaves_nothing_behind_and_a_stale_claim_is_taken_over() {
+        // A Firefox that does not start: no template, the launch starts as before. A claim a
+        // launch that died left is taken over (and let go of) after a minute.
+        let path = std::env::temp_dir().join(format!("no-such-firefox-{}", std::process::id()));
+        let dir = template_dir(&path, None);
+        let claim = dir.with_extension("making");
+        std::fs::write(&claim, "").unwrap();
+        let fresh = template(&path, None);
+        assert!(fresh.is_none() && claim.exists(), "a fresh claim is another launch's: left to it");
+        let old = std::time::SystemTime::now() - Duration::from_secs(120);
+        std::fs::File::options().write(true).open(&claim).unwrap().set_modified(old).unwrap();
+        assert!(template(&path, None).is_none(), "no Firefox to make it with");
+        assert!(!claim.exists(), "the stale claim taken over and let go of");
+        assert!(!dir.exists() && !dir.with_extension(format!("{}", std::process::id())).exists(), "nothing left of the attempt");
+    }
+
+    #[test]
+    fn a_template_is_one_per_firefox_and_preferences() {
+        let exe = std::env::current_exe().unwrap();
+        let phone = crate::web::emulation("pixel-7").unwrap();
+        assert_eq!(template_dir(&exe, None), template_dir(&exe, None));
+        assert_ne!(template_dir(&exe, None), template_dir(&exe, Some(&phone)), "a phone's preferences: a template of its own");
+        assert_ne!(template_dir(&exe, None), template_dir(Path::new("/no/such/firefox"), None), "another Firefox: another");
+    }
 
     #[test]
     fn where_firefox_listens_is_read_from_its_announcement() {
