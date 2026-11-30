@@ -341,11 +341,12 @@ impl Drop for FirefoxProcess {
         if let Some(mut c) = self.child.take() {
             // The profile is thrown away, nothing in it to save: every process ended at once.
             // Windows: as Chrome's, ended, they cannot come back; the profile (its files let go
-            // a while after) is left for the sweep after the run (chrome::sweep_after_exit).
+            // a while after) is left for the sweep after the run (chrome::sweep_after_exit), the
+            // oldest of this process's past a few removed (chrome::left_for_sweep).
             #[cfg(windows)]
             if self.tree.take().is_some_and(|t| t.end()) {
                 if let Some(p) = self.profile.take() {
-                    crate::chrome::closed(&p);
+                    crate::chrome::left_for_sweep(p);
                 }
                 return;
             }
