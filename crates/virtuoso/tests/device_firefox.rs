@@ -88,8 +88,50 @@ fn a_stopped_firefox_leaves_none_of_its_processes_behind() {
         let profile = b.profile().expect("a launched Firefox's profile").to_path_buf();
         assert!(profile.exists());
         drop(b);
+        if cfg!(windows) {
+            // Windows leaves the profile for the sweep after the run (as Chrome's): its files let go
+            // once every process has ended, which removing it here shows.
+            assert!(profile.is_dir(), "{} removed at the stop", profile.display());
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            while std::fs::remove_dir_all(&profile).is_err() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
         assert!(!profile.exists(), "the profile is still held after the stop: {}", profile.display());
     }
+}
+
+#[test]
+fn a_launched_firefoxs_profile_is_where_chromes_is() {
+    // On Windows in virtuoso's own folder in the temp folder (the one the sweep after the run
+    // reads), named as the sweep knows; on Linux in memory (/dev/shm), not on the runner's disk.
+    let Some(path) = firefox() else { return };
+    let b = virtuoso::chrome::Browser::firefox(&path, true).unwrap();
+    let profile = b.profile().unwrap().to_path_buf();
+    let name = profile.file_name().unwrap().to_string_lossy().to_string();
+    assert!(name.starts_with(&format!("virtuoso-firefox-{}-", std::process::id())), "{name}");
+    if cfg!(windows) {
+        assert_eq!(profile.parent().unwrap(), std::env::temp_dir().join("virtuoso"));
+    } else if cfg!(target_os = "linux") {
+        assert_eq!(profile.parent().unwrap(), std::path::Path::new("/dev/shm"), "{}", profile.display());
+    }
+}
+
+#[test]
+fn a_firefox_starts_on_a_copy_of_a_warm_template_that_has_never_been_to_a_page() {
+    // A Firefox's first run of a profile (its add-ons database, its start-up cache, its security
+    // state) done once per Firefox and preferences, then copied: a launch's profile starts warm.
+    let Some(path) = firefox() else { return };
+    drop(virtuoso::firefox::start(&path, true, None).unwrap());
+    let template = virtuoso::firefox::template_dir(&path, None);
+    assert!(template.join(virtuoso::firefox::TEMPLATE_MARK).exists(), "a template made: {}", template.display());
+    for kept_out in ["parent.lock", "lock", ".parentlock", "prefs.js", "user.js", "sessionstore.jsonlz4", "sessionstore-backups", "cache2"] {
+        assert!(!template.join(kept_out).exists(), "the template keeps no {kept_out} of its own");
+    }
+    let (process, _) = virtuoso::firefox::start(&path, true, None).unwrap();
+    let profile = process.profile().unwrap();
+    assert!(profile.join(virtuoso::firefox::TEMPLATE_MARK).exists(), "the profile is a copy of the template");
+    assert!(profile.join("user.js").exists(), "with its preferences written over it");
 }
 
 #[test]

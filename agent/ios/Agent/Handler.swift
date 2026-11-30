@@ -134,6 +134,10 @@ final class Handler {
         case "terminate":
             XCUIApplication(bundleIdentifier: r["app"] as? String ?? "").terminate()
             return (ok, nil)
+        case "axParameters":
+            // r4 P10's probe (M029, M064): the accessibility client's default snapshot
+            // parameters, as every trimmed snapshot sends them.
+            return (["ok": true, "parameters": Snap.defaultParameters.map { "\($0)" } ?? "none"], nil)
         case "front":
             // The app in front by its bundle id, no snapshot: what openLink waits for.
             return (["ok": true, "app": bundleId(front())], nil)
@@ -218,6 +222,7 @@ final class Handler {
     /// The app in front (findFront), its cost counted for the host's trace.
     private func front() -> XCUIApplication {
         let t = Date()
+        Cost.fronts += 1
         defer { Cost.front += Date().timeIntervalSince(t) }
         return findFront()
     }
@@ -1046,9 +1051,10 @@ final class Handler {
         let bar = inBar || (w.marking && Handler.isScrollBar(a.label))
         // As collect(): the predictive bar not at all, a keyboard by its frame alone.
         let quiet = unmarked || Handler.isInputAssistant(a)
-        if w.marking, !bar, !quiet { mark(a, into: &w) }
+        let children = s.children
+        if w.marking, !bar, !quiet, !(children.isEmpty && Handler.isDecoration(a)) { mark(a, into: &w) }
         let inner = Handler.has(a.type, Handler.isScrolling) ? clip.intersection(a.frame) : clip
-        for c in s.children {
+        for c in children {
             walk(c, depth: depth + 1, window: inKeyboard ? keyboard : window, keyboard: keyboard, clip: inner, inBar: bar, unmarked: quiet || a.type == .keyboard, into: &w)
         }
     }
@@ -1265,10 +1271,16 @@ final class Handler {
         // two that close agree in the middle of a transition that moves nothing the
         // accessibility tree reports (a React Native screen sliding in takes no touch yet).
         var changedAt = Date()
+        // A front-app lookup slower than slowFront (Settings' took 113 ms a call in round 3's
+        // traced run, the React Native apps' 10 ms) is kept for the rest of the settle; a
+        // snapshot that fails drops it (an app switch shows as one). Fast lookups go on as
+        // before: reusing every settle's (I9) was slower on the React Native apps.
+        var kept: XCUIApplication? = nil
         while true {
             let left = Double(timeout) / 1000 - Date().timeIntervalSince(start)
             let q = Date()
-            let app = front()
+            let app = kept ?? front()
+            if kept == nil, Date().timeIntervalSince(q) > Handler.slowFront { kept = app }
             // Capped at 0.6 s: longer than UIKit's transitions (~0.35-0.5 s); what animates
             // longer (Settings' screens, after a push) is left to the signatures.
             // Each iteration's autoreleased garbage (XCTest's, the accessibility client's) goes
@@ -1295,7 +1307,8 @@ final class Handler {
             let afterTouch = Touch.confirmed()
             let sn = Date()
             // The app in front as the idle wait found it, when that was a moment ago.
-            let s = autoreleasepool(invoking: { signature(of: waited < 0.02 ? app : nil) })
+            let s = autoreleasepool(invoking: { signature(of: waited < 0.02 || kept != nil ? app : nil) })
+            if s == nil { kept = nil }
             snapMs += Date().timeIntervalSince(sn) * 1000
             snaps += 1
             let now = Date()
@@ -1378,6 +1391,8 @@ final class Handler {
 
     /// How long a screen that changed must read the same to hold still.
     private static let heldSeconds = 0.2
+    /// A front-app lookup this slow is kept for the rest of its settle (M014).
+    private static let slowFront = 0.04
 
     /// An element by what it is: its kind and id, alike ones told apart by their order.
     struct Kind: Hashable {
@@ -1467,11 +1482,21 @@ final class Handler {
         let a = Attrs(s)
         if Handler.isInputAssistant(a) { return }
         let bar = inBar || Handler.isScrollBar(a.label)
-        if !bar { mark(a, into: &w) }
+        let children = s.children
+        if !bar, !(children.isEmpty && Handler.isDecoration(a)) { mark(a, into: &w) }
         if a.type == .keyboard { return }
-        for c in s.children {
+        for c in children {
             collect(c, inBar: bar, into: &w)
         }
+    }
+
+    /// Decoration: a leaf of a kind no selector names by kind (Other, Image) that says nothing
+    /// and has no id: confetti, particles, shimmer blocks. Left out of settle signatures (reads
+    /// still send it), and of the order alike elements are told apart by: thrown anew on every
+    /// read, such pieces changed most of app/timing's marks, so they never counted as restless
+    /// (24-26 snapshots, 2.8 s a confetti tap in round 3's traced run).
+    private static func isDecoration(_ a: Attrs) -> Bool {
+        (a.type == .other || a.type == .image) && a.identifier.isEmpty && a.label.isEmpty && (a.value ?? "").isEmpty && a.other == nil
     }
 
     /// The keyboard's predictive bar: it offers new words a moment after the field shows the
@@ -1632,14 +1657,17 @@ enum Cost {
     static var front = 0.0, take = 0.0, walk = 0.0, takes = 0, trimmed = 0
     /// XCTest queries of SpringBoard for a system alert (readFront).
     static var alerts = 0
+    /// Lookups of the app in front (`front`).
+    static var fronts = 0
 
     static func reset() {
         (front, take, walk, takes, trimmed, alerts) = (0, 0, 0, 0, 0, 0)
+        fronts = 0
     }
 
     static var text: String {
         let cost = "front \(Int(front * 1000)) ms, \(takes) snapshots \(Int(take * 1000)) ms (\(trimmed) trimmed), walks \(Int(walk * 1000)) ms"
-        return alerts == 0 ? cost : cost + ", \(alerts) alert quer" + (alerts == 1 ? "y" : "ies")
+        return (alerts == 0 ? cost : cost + ", \(alerts) alert quer" + (alerts == 1 ? "y" : "ies")) + ", \(fronts) front lookup" + (fronts == 1 ? "" : "s")
     }
 }
 
@@ -1758,6 +1786,13 @@ enum Snap {
     /// Where the snapshot is in the request's result: the key that held it last (an Xcode's
     /// result is always of one class), tried first.
     private static var resultKeys = ["rootElementSnapshot", "snapshot"]
+
+    /// The accessibility client's default snapshot parameters, as a request sends them (for
+    /// r4 P10's probe).
+    static var defaultParameters: NSDictionary? {
+        guard let client = Handler.axClient(), client.responds(to: defaultsSel) else { return nil }
+        return client.perform(defaultsSel)?.takeUnretainedValue() as? NSDictionary
+    }
 
     private static func request(_ element: NSObject, attributes: NSArray) -> XCUIElementSnapshot? {
         guard let client = Handler.axClient() else { return nil }
