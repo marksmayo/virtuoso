@@ -4,11 +4,11 @@
 
 use crate::chrome::Cdp;
 use crate::websocket::WebSocket;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::AtomicU32;
 use std::time::{Duration, Instant};
 
 /// Where Firefox is usually installed, in the order to try: `env` looks a variable up.
@@ -131,19 +131,21 @@ impl Firefox {
 /// WebSocket it listens on.
 pub fn start(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> Result<(FirefoxProcess, String)> {
     static N: AtomicU32 = AtomicU32::new(0);
-    let profile = std::env::temp_dir().join(format!("virtuoso-firefox-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    let _ = std::fs::remove_dir_all(&profile);
-    std::fs::create_dir_all(&profile).with_context(|| format!("making a profile folder {}", profile.display()))?;
+    // Where Chrome's go, and named as the sweep knows: on Linux in memory (/dev/shm, where it has
+    // room), on Windows in virtuoso's own folder in the temp folder, left at the stop for the
+    // sweep after the run.
+    let root = crate::chrome::profiles_root(&crate::chrome::launch_temp());
+    let _ = std::fs::create_dir_all(&root);
+    let (profile, _) = crate::chrome::fresh_named(&root, "virtuoso-firefox", std::process::id(), &N)?;
     // A warm start: the template's copy (see `template`), its preferences written over it. With
     // none to hand (still being made, or it could not be), the empty profile as before.
     if let Some(t) = template(path, phone) {
         if copy_template(&t, &profile).is_err() {
             let _ = std::fs::remove_dir_all(&profile);
-            std::fs::create_dir_all(&profile).with_context(|| format!("making a profile folder {}", profile.display()))?;
+            let _ = std::fs::create_dir_all(&profile);
         }
     }
-    std::fs::write(profile.join("user.js"), prefs(phone))?;
-    spawn(path, headless, profile)
+    spawn(path, headless, profile, &prefs(phone))
 }
 
 /// What marks a finished template (and a profile copied from one).
@@ -220,9 +222,8 @@ fn make_template(path: &Path, phone: Option<&crate::web::Phone>, dir: &Path) -> 
     let making = dir.with_extension(format!("{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&making);
     std::fs::create_dir_all(&making)?;
-    std::fs::write(making.join("user.js"), prefs(phone))?;
     let made = (|| -> Result<()> {
-        let (mut process, url) = spawn(path, true, making.clone())?;
+        let (mut process, url) = spawn(path, true, making.clone(), &prefs(phone))?;
         // The folder is the template's, not the process's to remove.
         process.profile = None;
         let mut bidi = Cdp::new(WebSocket::connect(&format!("{url}/session"))?);
@@ -265,24 +266,24 @@ fn wait_until(end: Instant, mut done: impl FnMut() -> bool) -> bool {
     }
 }
 
-/// Firefox at `path`, headless or not, on the profile at `profile` (removed with the process).
-fn spawn(path: &Path, headless: bool, profile: PathBuf) -> Result<(FirefoxProcess, String)> {
+/// Firefox at `path`, headless or not, on the profile at `profile` with the preferences `prefs`
+/// (written to it as its user.js): removed with the process, or at once if it cannot start.
+fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(FirefoxProcess, String)> {
     {
         let mut args: Vec<String> = Vec::new();
         if headless {
             args.push("--headless".into());
         }
         args.extend(["--no-remote".into(), "--profile".into(), profile.display().to_string(), "--remote-debugging-port=0".into(), "about:blank".into()]);
-        let mut child = match Command::new(path)
-            .args(&args)
-            // A desktop's window, the same as Chrome's (headless Firefox's own is 1366 x 768;
-            // headless, it takes its size from these, not from --window-size).
-            .env("MOZ_HEADLESS_WIDTH", "1280")
-            .env("MOZ_HEADLESS_HEIGHT", "800").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn() {
+        let spawned = std::fs::write(profile.join("user.js"), prefs)
+            .map_err(anyhow::Error::from)
+            .and_then(|_| Command::new(path).args(&args).envs(launch_env()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| anyhow!("could not start Firefox at {}: {e}", path.display())));
+        let mut child = match spawned {
             Ok(c) => c,
             Err(e) => {
+                crate::chrome::closed(&profile);
                 let _ = std::fs::remove_dir_all(&profile);
-                bail!("could not start Firefox at {}: {e}", path.display());
+                return Err(e);
             }
         };
         #[cfg(windows)]
@@ -314,6 +315,13 @@ fn spawn(path: &Path, headless: bool, profile: PathBuf) -> Result<(FirefoxProces
     }
 }
 
+/// What Firefox's environment is given: a desktop's window, the same as Chrome's (headless
+/// Firefox's own is 1366 x 768; headless, it takes its size from these, not from --window-size),
+/// and no crash reporter (a throwaway browser's crash is not reported; it is not started).
+fn launch_env() -> [(&'static str, &'static str); 3] {
+    [("MOZ_HEADLESS_WIDTH", "1280"), ("MOZ_HEADLESS_HEIGHT", "800"), ("MOZ_CRASHREPORTER_DISABLE", "1")]
+}
+
 /// The WebSocket Firefox says it listens on (`WebDriver BiDi listening on ws://…`).
 pub fn listening_url(line: &str) -> Option<String> {
     let at = line.find("WebDriver BiDi listening on ")?;
@@ -332,14 +340,24 @@ impl Drop for FirefoxProcess {
     fn drop(&mut self) {
         if let Some(mut c) = self.child.take() {
             // The profile is thrown away, nothing in it to save: every process ended at once.
+            // Windows: as Chrome's, ended, they cannot come back; the profile (its files let go
+            // a while after) is left for the sweep after the run (chrome::sweep_after_exit).
             #[cfg(windows)]
-            if let Some(t) = self.tree.take() {
-                t.end();
+            if self.tree.take().is_some_and(|t| t.end()) {
+                if let Some(p) = self.profile.take() {
+                    crate::chrome::closed(&p);
+                }
+                return;
             }
+            // Linux: the processes under it killed with it, as Chrome's are, not left to find
+            // their parent gone and end by themselves a moment later.
+            #[cfg(target_os = "linux")]
+            crate::chrome::kill_tree(c.id());
             let _ = c.kill();
             let _ = c.wait();
         }
         if let Some(p) = self.profile.take() {
+            crate::chrome::closed(&p);
             // Its last processes hold files a moment after they are ended.
             let end = Instant::now() + Duration::from_secs(5);
             while std::fs::remove_dir_all(&p).is_err() && p.exists() && Instant::now() < end {
@@ -352,6 +370,23 @@ impl Drop for FirefoxProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_firefox_that_cannot_be_started_leaves_no_profile_behind() {
+        let e = start(Path::new("/no/such/firefox"), true, None).err().expect("no Firefox there").to_string();
+        assert!(e.contains("could not start Firefox at"), "{e}");
+        let root = crate::chrome::profiles_root(&crate::chrome::launch_temp());
+        let mine = format!("virtuoso-firefox-{}-", std::process::id());
+        let left: Vec<String> = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with(&mine)).collect();
+        assert!(left.is_empty(), "left behind: {left:?}");
+    }
+
+    #[test]
+    fn firefox_starts_with_no_crash_reporter_and_a_desktops_window() {
+        let env = launch_env();
+        assert!(env.contains(&("MOZ_CRASHREPORTER_DISABLE", "1")), "{env:?}");
+        assert!(env.contains(&("MOZ_HEADLESS_WIDTH", "1280")) && env.contains(&("MOZ_HEADLESS_HEIGHT", "800")), "{env:?}");
+    }
 
     #[test]
     fn a_template_leaves_out_what_belongs_to_one_run() {
