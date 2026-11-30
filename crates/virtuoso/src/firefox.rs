@@ -230,12 +230,7 @@ fn make_template(path: &Path, phone: Option<&crate::web::Phone>, dir: &Path) -> 
         bidi.call(None, "session.new", json!({"capabilities": {}}))?;
         // Closed cleanly, so what it writes as it closes is written.
         let _ = bidi.call(None, "browser.close", json!({}));
-        let mut child = process.child.take().expect("started");
-        let end = Instant::now() + Duration::from_secs(15);
-        // Closed, and (its last processes, on Windows, a moment after) its lock let go of.
-        let locks = ["parent.lock", "lock", ".parentlock"].map(|l| making.join(l));
-        let closed = wait_until(end, || !matches!(child.try_wait(), Ok(None))) && wait_until(end, || locks.iter().all(|p| p.symlink_metadata().is_err() || std::fs::remove_file(p).is_ok()));
-        anyhow::ensure!(closed, "the template's Firefox did not close and let go of its profile");
+        close_template(process, &making, TEMPLATE_CLOSE)?;
         for entry in std::fs::read_dir(&making)? {
             let entry = entry?;
             if !kept_in_template(&entry.file_name().to_string_lossy()) {
@@ -251,6 +246,29 @@ fn make_template(path: &Path, phone: Option<&crate::web::Phone>, dir: &Path) -> 
         let _ = std::fs::remove_dir_all(&making);
     }
     made
+}
+
+/// How long the template's Firefox is given to close (it takes well under a second).
+const TEMPLATE_CLOSE: Duration = Duration::from_secs(15);
+
+/// Waits up to `wait` for the template's Firefox, told to close, to exit and let go of its
+/// profile at `making`. If it does not, it and every process it started are ended, as a run's
+/// Firefox is at its stop, and the half-made template removed (once they let go of it), for the
+/// next launch to make afresh.
+fn close_template(mut process: FirefoxProcess, making: &Path, wait: Duration) -> Result<()> {
+    let end = Instant::now() + wait;
+    // Closed, and (its last processes, on Windows, a moment after) its lock let go of.
+    let locks = ["parent.lock", "lock", ".parentlock"].map(|l| making.join(l));
+    let child = process.child.as_mut().expect("started");
+    let closed = wait_until(end, || !matches!(child.try_wait(), Ok(None))) && wait_until(end, || locks.iter().all(|p| p.symlink_metadata().is_err() || std::fs::remove_file(p).is_ok()));
+    if closed {
+        // Gone by itself: nothing for the stop to end.
+        process.child = None;
+        return Ok(());
+    }
+    drop(process);
+    crate::chrome::remove_profile(making);
+    anyhow::bail!("the template's Firefox did not close and let go of its profile")
 }
 
 /// Whether `done` came true by `end` (asked every 20 ms; once more at the end).
@@ -386,6 +404,59 @@ mod tests {
         let env = launch_env();
         assert!(env.contains(&("MOZ_CRASHREPORTER_DISABLE", "1")), "{env:?}");
         assert!(env.contains(&("MOZ_HEADLESS_WIDTH", "1280")) && env.contains(&("MOZ_HEADLESS_HEIGHT", "800")), "{env:?}");
+    }
+
+    /// Whether process `pid` is still running (a zombie, ended but not yet reaped, is not).
+    #[cfg(any(windows, target_os = "linux"))]
+    fn alive(pid: u32) -> bool {
+        #[cfg(windows)]
+        return crate::chrome::running(pid);
+        #[cfg(target_os = "linux")]
+        return std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit(')').next().and_then(|r| r.split_whitespace().next()) != Some("Z"));
+    }
+
+    #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn a_template_firefox_that_does_not_close_is_ended_with_its_processes_and_its_folder_removed() {
+        let making = tempfile::tempdir().unwrap().keep();
+        std::fs::write(making.join("parent.lock"), "").unwrap();
+        // A Firefox that does not close: a process that does not end, and one it started, both
+        // working in the folder (which, on Windows, keeps it from being removed while they run).
+        #[cfg(windows)]
+        let mut command = Command::new("cmd");
+        #[cfg(windows)]
+        command.args(["/c", "start /b ping -n 60 127.0.0.1 >nul & ping -n 60 127.0.0.1 >nul"]);
+        #[cfg(target_os = "linux")]
+        let mut command = Command::new("sh");
+        #[cfg(target_os = "linux")]
+        command.args(["-c", "sleep 60 & echo $! > started.tmp && mv started.tmp started; wait"]);
+        let child = command.current_dir(&making).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        // In its job at once, as `spawn` puts Firefox, before it starts the other.
+        #[cfg(windows)]
+        let tree = crate::chrome::tree::Tree::of(&child);
+        #[cfg_attr(windows, allow(unused_mut, clippy::useless_vec))]
+        let mut pids = vec![child.id()];
+        #[cfg(target_os = "linux")]
+        {
+            assert!(wait_until(Instant::now() + Duration::from_secs(5), || making.join("started").exists()));
+            pids.push(std::fs::read_to_string(making.join("started")).unwrap().trim().parse().unwrap());
+        }
+        #[cfg(windows)]
+        std::thread::sleep(Duration::from_millis(500));
+        let process = FirefoxProcess {
+            child: Some(child),
+            #[cfg(windows)]
+            tree,
+            profile: None,
+        };
+
+        let e = close_template(process, &making, Duration::from_millis(300)).expect_err("it did not close").to_string();
+
+        assert!(e.contains("did not close"), "{e}");
+        let gone = wait_until(Instant::now() + Duration::from_secs(5), || pids.iter().all(|&p| !alive(p)));
+        let left: Vec<u32> = pids.iter().copied().filter(|&p| alive(p)).collect();
+        assert!(gone, "still running: {left:?}");
+        assert!(!making.exists(), "the half-made template was left at {}", making.display());
     }
 
     #[test]
