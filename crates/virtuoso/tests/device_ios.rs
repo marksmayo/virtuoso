@@ -1384,12 +1384,12 @@ fn a_tap_returns_soon_after_its_lift() {
 }
 
 #[test]
-fn a_checked_tap_right_after_its_settle_takes_no_snapshot() {
-    // r4 M078: a checked tap read the whole app again to compare its hash with the screen the
-    // host looked the element up on: 40 checks a run on app/profile and app/shop_checkout, 1.1
-    // and 1.8 s (round 3's traced run 45546137048). Within 150 ms of the agent's own settle,
-    // with nothing done since, that screen is the one the settle ended on: tapped at once. After
-    // a read of the host's own, the check still reads.
+fn a_checked_tap_reads_the_screen_even_right_after_its_settle() {
+    // r4 M078 dropped: a checked tap within 150 ms of the agent's own settle went in without
+    // reading the screen again, and in A/B run 46312227616 a keypad tap on app/profile's PIN
+    // screen (a screen each tap changes) never reached the app ("3 of 4 digits"). A checked tap
+    // always compares the screen as it is now with the one the host looked the element up on,
+    // right after a settle as after a read of the host's own.
     let Some(mut d) = device() else { return };
     fresh(&mut d, FIXTURE);
     tap_on(&mut d, "Form");
@@ -1397,13 +1397,13 @@ fn a_checked_tap_right_after_its_settle_takes_no_snapshot() {
     settled(&mut d);
     let kept = d.screen().unwrap();
     d.tap_if_unchanged_and_settle(&kept, x, y, Duration::from_millis(300), Duration::from_secs(5)).unwrap().expect("tapped");
-    let unchecked = d.agent_trace().to_string();
+    let right_after = d.agent_trace().to_string();
     std::thread::sleep(Duration::from_millis(300));
     let read = d.fresh_screen().unwrap();
     d.tap_if_unchanged_and_settle(&read, x, y, Duration::from_millis(300), Duration::from_secs(5)).unwrap().expect("tapped");
-    let checked = d.agent_trace().to_string();
-    assert!(!unchecked.contains("tap check read"), "right after its settle: {unchecked}");
-    assert!(checked.contains("1 tap check read"), "after a read of its own: {checked}");
+    let after_read = d.agent_trace().to_string();
+    assert!(right_after.contains("1 tap check read"), "right after its settle: {right_after}");
+    assert!(after_read.contains("1 tap check read"), "after a read of its own: {after_read}");
 }
 
 #[test]
