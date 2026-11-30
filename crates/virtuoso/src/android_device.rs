@@ -212,6 +212,12 @@ fn side_shell(wire: &crate::adb_wire::AdbWire, adb: &Adb, cmd: &str) -> Result<S
     }
 }
 
+/// What `am start -W` said about the start itself (its status and times, in ms), from a
+/// launch's output: the device's share of a launch, for the trace.
+fn am_start_times(out: &str) -> Vec<&str> {
+    out.lines().map(str::trim).filter(|l| ["Status:", "LaunchState:", "TotalTime:", "WaitTime:"].iter().any(|k| l.starts_with(k))).collect()
+}
+
 fn not_launchable(app: &str) -> String {
     format!("{app} is not installed, or has no launcher activity")
 }
@@ -374,6 +380,8 @@ pub struct AndroidDevice {
     /// The tree the last screen() gave out, with the request count then: while no request goes
     /// in between and no event comes (`last_seq`), the next read is that tree again.
     last_read: Option<(u64, ScreenTree)>,
+    /// The connect's steps, marked on stderr when traced (VIRTUOSO_DEBUG).
+    steps: crate::phases::Steps,
 }
 
 impl AndroidDevice {
@@ -386,12 +394,14 @@ impl AndroidDevice {
     /// `animations_off` turns the device's animations off before either does anything.
     pub fn connect_with(serial: &str, animations_off: bool) -> Result<Self> {
         let adb = Adb::new(serial);
+        let steps = crate::phases::Steps::new(Instant::now(), *TRACE);
         let starting = {
             let adb = adb.clone();
-            std::thread::spawn(move || AndroidAgent::start_with(&adb, animations_off))
+            std::thread::spawn(move || AndroidAgent::start_traced(&adb, animations_off, steps))
         };
         let mut d = Self::on(adb, Boot::Starting(starting), crate::android::Display::default());
         d.animations_off = animations_off;
+        d.steps = steps;
         Ok(d)
     }
 
@@ -422,7 +432,10 @@ impl AndroidDevice {
     fn agent(&mut self) -> Result<&mut AndroidAgent> {
         if let Boot::Starting(_) = self.agent {
             let Boot::Starting(starting) = std::mem::replace(&mut self.agent, Boot::Failed(String::new())) else { unreachable!() };
-            match starting.join().map_err(|_| anyhow!("starting the agent panicked")).and_then(|r| r) {
+            self.steps.mark("waiting on the agent");
+            let joined = starting.join();
+            self.steps.mark("agent joined");
+            match joined.map_err(|_| anyhow!("starting the agent panicked")).and_then(|r| r) {
                 Ok(agent) => {
                     let display = agent.display();
                     (self.width, self.height, self.rotation) = (display.width, display.height, display.rotation);
@@ -466,6 +479,7 @@ impl AndroidDevice {
             read_next: false,
             kept: None,
             last_read: None,
+            steps: crate::phases::Steps::off(),
         }
     }
 
@@ -970,7 +984,9 @@ impl Device for AndroidDevice {
             // with it (both mostly wait on the device), animations turned off first as the
             // agent's start does. The windows are looked at once the agent is up.
             let prep = if self.animations_off { format!("{}; ", crate::android::animations_off_script()) } else { String::new() };
+            self.steps.mark("launch over adb began");
             let out = side_shell(&self.wire, &self.adb, &format!("{prep}( {script} ); echo \"exit $?\""))?;
+            self.steps.mark("am start returned");
             let (out, code) = match out.trim_end().rsplit_once('\n') {
                 Some((out, last)) => (out, last.trim().strip_prefix("exit ").and_then(|c| c.parse::<i64>().ok())),
                 None => ("", out.trim().strip_prefix("exit ").and_then(|c| c.parse::<i64>().ok())),
@@ -982,6 +998,7 @@ impl Device for AndroidDevice {
             self.call(json!({"op": "exec", "argv": ["sh", "-c", script], "mark": true, "then": {"op": "windows"}}))?
         };
         let out = r["out"].as_str().unwrap_or("");
+        self.steps.mark(&format!("am start said: {}", am_start_times(out).join(", ")));
         if let Some(a) = out.lines().find_map(|l| l.strip_prefix("launcher ")) {
             self.launchers.insert(app.to_string(), a.trim().to_string());
         }
@@ -1295,6 +1312,13 @@ pub fn keycode(k: Key) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_launchs_trace_keeps_what_am_start_said_about_its_own_time() {
+        let out = "launcher com.android.settings/.Settings\nStarting: Intent { act=android.intent.action.MAIN }\nStatus: ok\nLaunchState: COLD\nActivity: com.android.settings/.Settings\nTotalTime: 1450\nWaitTime: 1463\nComplete";
+        assert_eq!(am_start_times(out), vec!["Status: ok", "LaunchState: COLD", "TotalTime: 1450", "WaitTime: 1463"]);
+        assert!(am_start_times("launcher x/.Y").is_empty());
+    }
 
     #[test]
     fn only_typing_sent_again_goes_on_from_what_the_field_shows() {

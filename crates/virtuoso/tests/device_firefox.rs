@@ -118,6 +118,23 @@ fn a_launched_firefoxs_profile_is_where_chromes_is() {
 }
 
 #[test]
+fn a_firefox_starts_on_a_copy_of_a_warm_template_that_has_never_been_to_a_page() {
+    // A Firefox's first run of a profile (its add-ons database, its start-up cache, its security
+    // state) done once per Firefox and preferences, then copied: a launch's profile starts warm.
+    let Some(path) = firefox() else { return };
+    drop(virtuoso::firefox::start(&path, true, None).unwrap());
+    let template = virtuoso::firefox::template_dir(&path, None);
+    assert!(template.join(virtuoso::firefox::TEMPLATE_MARK).exists(), "a template made: {}", template.display());
+    for kept_out in ["parent.lock", "lock", ".parentlock", "prefs.js", "user.js", "sessionstore.jsonlz4", "sessionstore-backups", "cache2"] {
+        assert!(!template.join(kept_out).exists(), "the template keeps no {kept_out} of its own");
+    }
+    let (process, _) = virtuoso::firefox::start(&path, true, None).unwrap();
+    let profile = process.profile().unwrap();
+    assert!(profile.join(virtuoso::firefox::TEMPLATE_MARK).exists(), "the profile is a copy of the template");
+    assert!(profile.join("user.js").exists(), "with its preferences written over it");
+}
+
+#[test]
 fn firefoxes_launched_together_each_open_their_session() {
     // Tests run side by side, each with a Firefox of its own: none may hold up another's start.
     let Some(path) = firefox() else { return };
