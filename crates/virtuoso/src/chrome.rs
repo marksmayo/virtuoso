@@ -977,7 +977,7 @@ fn sweep_in(root: &Path, me: u32, running: &dyn Fn(u32) -> bool, rounds: u32, wa
 /// Whether process `pid` is running. One this process may not look at counts as running: a
 /// profile is only removed when its virtuoso is known to be gone.
 #[cfg(windows)]
-fn running(pid: u32) -> bool {
+pub(crate) fn running(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, STILL_ACTIVE};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     // SAFETY: a handle opened here and closed here; code is a valid out-pointer.
@@ -1049,7 +1049,7 @@ pub(crate) mod tree {
 /// little after the browser's, and until they do they hold files in it (Windows refuses to
 /// delete those): a busy machine took longer than one try, and the profile was left behind.
 /// Tried again a few times, as they end.
-fn remove_profile(p: &Path) {
+pub(crate) fn remove_profile(p: &Path) {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         match std::fs::remove_dir_all(p) {
