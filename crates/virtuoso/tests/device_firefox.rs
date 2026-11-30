@@ -102,6 +102,29 @@ fn a_stopped_firefox_leaves_none_of_its_processes_behind() {
 }
 
 #[test]
+fn firefoxes_launched_one_after_another_in_one_process_do_not_pile_up_their_profiles() {
+    // A copy of the template is some 40 MB: a suite, or a long session of flows, that launches
+    // Firefox after Firefox in one process must not leave every profile for the sweep after it
+    // (Windows leaves a stopped one's profile for later). Only the last few are left.
+    let Some(path) = firefox() else { return };
+    let profiles: Vec<std::path::PathBuf> = (0..5)
+        .map(|_| {
+            let b = virtuoso::chrome::Browser::firefox(&path, true).unwrap();
+            let p = b.profile().expect("a launched Firefox's profile").to_path_buf();
+            drop(b);
+            p
+        })
+        .collect();
+    let older = &profiles[..profiles.len() - 2];
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while older.iter().any(|p| p.exists()) && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let left: Vec<_> = older.iter().filter(|p| p.exists()).collect();
+    assert!(left.is_empty(), "stopped Firefoxes' profiles left behind: {left:?}");
+}
+
+#[test]
 fn a_launched_firefoxs_profile_is_where_chromes_is() {
     // On Windows in virtuoso's own folder in the temp folder (the one the sweep after the run
     // reads), named as the sweep knows; on Linux in memory (/dev/shm), not on the runner's disk.
