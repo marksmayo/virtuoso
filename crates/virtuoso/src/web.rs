@@ -733,20 +733,16 @@ impl WebDevice {
             let refused = std::mem::take(&mut self.refuse_next_activate);
             let mut first = vec![("browsingContext.activate", if refused { json!({"context": "no-such-tab"}) } else { activate.clone() })];
             first.extend(calls.iter().cloned());
-            match self.page_calls(&first) {
-                Ok(_) => return Ok(attached),
-                // A tab just made can be not yet ready to be brought to the front: tried again
-                // shortly, a few times, then its set-up sent again (the tracker installs once).
-                Err(e) if e.to_string().starts_with("browsingContext.activate") => {
-                    for _ in 0..4 {
-                        std::thread::sleep(Duration::from_millis(20));
-                        if self.browser.cdp.call(None, "browsingContext.activate", activate.clone()).is_ok() {
-                            break;
-                        }
-                    }
-                }
-                Err(e) => return Err(e),
+            if self.page_calls(&first).is_ok() {
+                return Ok(attached);
             }
+            // A tab just made can be not yet ready to be brought to the front: tried again
+            // shortly, a few times, then its set-up sent again (the tracker installs once; an
+            // error that was the set-up's comes back from it).
+            let _ = (0..4).any(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                self.browser.cdp.call(None, "browsingContext.activate", activate.clone()).is_ok()
+            });
         }
         self.page_calls(&calls)?;
         Ok(attached)
