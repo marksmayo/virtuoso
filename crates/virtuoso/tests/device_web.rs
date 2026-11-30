@@ -3028,6 +3028,24 @@ fn back_on_a_tab_with_no_history_closes_it_and_comes_back_as_mobile_chrome_does(
 }
 
 #[test]
+fn back_closing_a_tab_the_page_opened_settles_without_waiting_for_the_tab_again() {
+    use virtuoso::device::Key;
+    let Some(mut d) = opened("dialogs.html") else { return };
+    let (x, y) = centre(&mut d, "popup");
+    d.tap(x, y).unwrap();
+    d.settle(std::time::Duration::from_millis(150), std::time::Duration::from_secs(10)).unwrap();
+    assert!(texts(&d.screen().unwrap()).contains(&"Second tab".to_string()));
+    d.press_key(Key::Back).unwrap();
+    // The opener's mark for the tab it opened has done its job (the tab was taken up, and is now
+    // closed): the settle back on the opener does not wait out the rest of its 5 s.
+    let started = std::time::Instant::now();
+    d.settle(std::time::Duration::from_millis(150), std::time::Duration::from_secs(10)).unwrap();
+    let took = started.elapsed();
+    assert!(texts(&d.screen().unwrap()).contains(&"Nothing yet".to_string()), "back on the first tab");
+    assert!(took < std::time::Duration::from_secs(2), "the settle after Back took {took:?}");
+}
+
+#[test]
 fn back_on_a_tab_with_history_goes_back_in_it_in_one_wait() {
     use virtuoso::device::Key;
     let Some(mut d) = opened("dialogs.html") else { return };
