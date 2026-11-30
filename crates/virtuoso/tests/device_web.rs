@@ -786,8 +786,23 @@ fn a_first_launch_waits_on_chrome_three_times() {
     let url = serve(PROBE);
     let before = d.round_trips();
     launch(&mut d, &url, true);
-    // (Firefox: a tab of the flow's own made and brought to the front first, two more.)
-    assert_eq!(d.round_trips() - before, if on_firefox() { 5 } else { 3 });
+    // (Firefox: a tab of the flow's own made first, one more; it is brought to the front in the
+    // same send as its set-up.)
+    assert_eq!(d.round_trips() - before, if on_firefox() { 4 } else { 3 });
+}
+
+#[test]
+fn a_firefox_tab_not_ready_to_be_brought_to_the_front_is_brought_and_set_up_after() {
+    // Firefox can refuse to bring a tab it has just made to the front: it is tried again on its
+    // own, and its set-up sent again, and the page opens as ever.
+    if !on_firefox() {
+        return;
+    }
+    let Some(mut d) = device() else { return };
+    d.refuse_next_activate();
+    launch(&mut d, &serve(PROBE), true);
+    assert!(texts(&d.screen().unwrap()).contains(&"hello".to_string()));
+    assert_eq!(d.evaluate("document.visibilityState + ' ' + !!window.__virtuoso").unwrap(), serde_json::json!("visible true"));
 }
 
 #[test]

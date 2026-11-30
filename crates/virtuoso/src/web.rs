@@ -37,6 +37,8 @@ pub struct WebDevice {
     /// handle it (see `swipe`); else one event at a time, a frame after each group (Chrome on
     /// an Android device).
     batched_drags: bool,
+    /// A test's: the next Firefox tab's activate, sent with its set-up, refused (see `open_page`).
+    refuse_next_activate: bool,
     /// As the last screen read had it: where the visible part of the page is in the page, and
     /// whether a field being typed into has the focus.
     view: (f64, f64, bool),
@@ -331,7 +333,15 @@ impl WebDevice {
         // A context per flow is Chrome's (see `flow_contexts`): Firefox's first page stall was
         // never measured, nor its contexts driven.
         let contexts = launched && !browser.is_firefox() && flow_contexts(std::env::consts::OS);
-        Ok(WebDevice { browser, page: None, last_navigation: None, under: Vec::new(), dialog: None, last: None, known, worlds: Default::default(), viewport: None, phone: None, android: None, view: (0.0, 0.0, false), ahead: None, recording: None, typed: false, next_types: false, spare, launched, contexts, context: None, granted: Vec::new(), been_nowhere: launched, batched_drags: true, next_reads: false, settled_read: None, read_at: None, watch: None, launch_split: None, launch_untold: false, confirm_input: false, unconfirmed: false, opening: None, firefox: None, wait_scrolls: false, scroll_base: None })
+        Ok(WebDevice { browser, page: None, last_navigation: None, under: Vec::new(), dialog: None, last: None, known, worlds: Default::default(), viewport: None, phone: None, android: None, view: (0.0, 0.0, false), ahead: None, recording: None, typed: false, next_types: false, spare, launched, contexts, context: None, granted: Vec::new(), been_nowhere: launched, batched_drags: true, refuse_next_activate: false, next_reads: false, settled_read: None, read_at: None, watch: None, launch_split: None, launch_untold: false, confirm_input: false, unconfirmed: false, opening: None, firefox: None, wait_scrolls: false, scroll_base: None })
+    }
+
+    /// A test's: the next Firefox tab's activate, sent with its set-up, is refused (as Firefox
+    /// refuses a tab not yet ready to be brought to the front), so the tab is brought to the
+    /// front, and set up, the other way.
+    #[doc(hidden)]
+    pub fn refuse_next_activate(&mut self) {
+        self.refuse_next_activate = true;
     }
 
     /// Whether a drag target's swipe goes in batched sends (the default off an Android device).
@@ -709,23 +719,35 @@ impl WebDevice {
             },
         };
         self.known.insert(target.clone());
-        if self.browser.is_firefox() {
-            // Made in the background (in the foreground, made beside a first tab Firefox had
-            // discarded, it failed): brought to the front, or its frames are held back.
-            // (A tab just made can be not yet ready to: tried again shortly, a few times.)
-            for _ in 0..5 {
-                if self.browser.cdp.call(None, "browsingContext.activate", json!({"context": target})).is_ok() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
         let session = self.browser.cdp.call(None, "Target.attachToTarget", json!({"targetId": target, "flatten": true}))?["sessionId"].as_str().unwrap_or_default().to_string();
         let attached = Instant::now();
+        let activate = json!({"context": target});
         self.page = Some(Page { target, session });
         // Its events, the tracker and its screen together: one wait (Chrome takes them in order).
         let mut calls = vec![("Page.enable", json!({})), ("Page.addScriptToEvaluateOnNewDocument", json!({"source": TRACKER_JS}))];
         calls.extend(self.screen_calls());
+        if self.browser.is_firefox() {
+            // Made in the background (in the foreground, made beside a first tab Firefox had
+            // discarded, it failed): brought to the front, or its frames are held back. In the
+            // same send as its set-up (Firefox takes them in turn): one wait.
+            let refused = std::mem::take(&mut self.refuse_next_activate);
+            let mut first = vec![("browsingContext.activate", if refused { json!({"context": "no-such-tab"}) } else { activate.clone() })];
+            first.extend(calls.iter().cloned());
+            match self.page_calls(&first) {
+                Ok(_) => return Ok(attached),
+                // A tab just made can be not yet ready to be brought to the front: tried again
+                // shortly, a few times, then its set-up sent again (the tracker installs once).
+                Err(e) if e.to_string().starts_with("browsingContext.activate") => {
+                    for _ in 0..4 {
+                        std::thread::sleep(Duration::from_millis(20));
+                        if self.browser.cdp.call(None, "browsingContext.activate", activate.clone()).is_ok() {
+                            break;
+                        }
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
         self.page_calls(&calls)?;
         Ok(attached)
     }
