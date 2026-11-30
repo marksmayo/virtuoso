@@ -67,6 +67,9 @@ final class Handler {
             // The lookup's screen, by its hash: still it, the tap goes in this request; else the
             // screen as it is now goes back, untapped.
             if let want = seq(r, "ifSeq") {
+                // Always read, even right after this agent's own settle: a keypad tap made
+                // without it was lost on a screen each tap changes (r4 M078, dropped).
+                Cost.checks += 1
                 let read = try readFront(full: false)
                 if read.seq != want { return (raw(read, extra: ",\"tapped\":false"), nil) }
                 // The app in front, as the read found it a moment ago.
@@ -429,7 +432,7 @@ final class Handler {
         return busy
     }
 
-    /// A touch held `ms`, as a tap is made: back 100 ms after the lift (XCTest's own press
+    /// A touch held `ms`, as a tap is made: back 30 ms after the lift (XCTest's own press
     /// waited for the app to idle first, and for testmanagerd's answer).
     private func press(_ r: [String: Any]) throws {
         let seconds = Double(int(r, "ms")) / 1000
@@ -1655,6 +1658,8 @@ struct JSONOut {
 /// front, its snapshots (how many fetched only the attributes a screen uses), and walking them.
 enum Cost {
     static var front = 0.0, take = 0.0, walk = 0.0, takes = 0, trimmed = 0
+    /// Reads a checked tap made to compare the screen with the host's (`tap` with `ifSeq`).
+    static var checks = 0
     /// XCTest queries of SpringBoard for a system alert (readFront).
     static var alerts = 0
     /// Lookups of the app in front (`front`).
@@ -1662,11 +1667,13 @@ enum Cost {
 
     static func reset() {
         (front, take, walk, takes, trimmed, alerts) = (0, 0, 0, 0, 0, 0)
+        checks = 0
         fronts = 0
     }
 
     static var text: String {
         let cost = "front \(Int(front * 1000)) ms, \(takes) snapshots \(Int(take * 1000)) ms (\(trimmed) trimmed), walks \(Int(walk * 1000)) ms"
+            + (checks == 0 ? "" : ", \(checks) tap check read" + (checks == 1 ? "" : "s"))
         return (alerts == 0 ? cost : cost + ", \(alerts) alert quer" + (alerts == 1 ? "y" : "ies")) + ", \(fronts) front lookup" + (fronts == 1 ? "" : "s")
     }
 }
@@ -1826,8 +1833,12 @@ enum Touch {
 
     /// `count` taps at a point, one every `interval` seconds, each held `hold`: one record with
     /// a finger per tap (a second press on one path does not land as a tap). Returns once
-    /// testmanagerd has played them; or, `wait` false, 100 ms after the last lift (its answer,
-    /// ~250 ms after that, is collected before the next touch and before a settle ends).
+    /// testmanagerd has played them; or, `wait` false, afterLift after the last lift (its
+    /// answer, ~250 ms after that, is collected before the next touch and before a settle ends).
+    /// 30 ms, not 100 (r4 M040): the settle after a tap cannot end before that answer anyway,
+    /// and one with no change counts its quiet time from its own start.
+    static let afterLift = 0.03
+
     static func taps(at p: CGPoint, count: Int, interval: TimeInterval, hold: TimeInterval, wait: Bool = true) throws {
         var paths: [NSObject] = []
         for k in 0..<max(count, 1) {
@@ -1838,7 +1849,7 @@ enum Touch {
         }
         let sent = Date()
         try synthesize(try record(with: paths), wait: wait)
-        if !wait { rest(until: Double(max(count, 1) - 1) * interval + hold + 0.1, from: sent) }
+        if !wait { rest(until: Double(max(count, 1) - 1) * interval + hold + afterLift, from: sent) }
     }
 
     /// Sleeps until `seconds` after `start`.

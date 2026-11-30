@@ -1363,6 +1363,50 @@ fn prototype_fling_and_catch_the_benchmark_huge_list() {
 }
 
 #[test]
+fn a_tap_returns_soon_after_its_lift() {
+    // r4 M040: a tap came back 100 ms after its lift; the settle after it cannot end before
+    // testmanagerd confirms the touch (~250 ms after the lift) anyway, and a settle with no
+    // change counts its quiet time from its own start. 30 ms after the lift now: a tap's round
+    // trip well under 100 ms.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Form");
+    let (x, y) = wait_for(&mut d, "Name length: 0", 10).expect("the form");
+    let mut took = Vec::new();
+    for _ in 0..5 {
+        settled(&mut d);
+        let start = std::time::Instant::now();
+        d.tap(x, y).unwrap();
+        took.push(start.elapsed().as_millis());
+    }
+    took.sort();
+    assert!(took[2] < 100, "taps took {took:?} ms");
+}
+
+#[test]
+fn a_checked_tap_reads_the_screen_even_right_after_its_settle() {
+    // r4 M078 dropped: a checked tap within 150 ms of the agent's own settle went in without
+    // reading the screen again, and in A/B run 46312227616 a keypad tap on app/profile's PIN
+    // screen (a screen each tap changes) never reached the app ("3 of 4 digits"). A checked tap
+    // always compares the screen as it is now with the one the host looked the element up on,
+    // right after a settle as after a read of the host's own.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Form");
+    let (x, y) = wait_for(&mut d, "Name length: 0", 10).expect("the form");
+    settled(&mut d);
+    let kept = d.screen().unwrap();
+    d.tap_if_unchanged_and_settle(&kept, x, y, Duration::from_millis(300), Duration::from_secs(5)).unwrap().expect("tapped");
+    let right_after = d.agent_trace().to_string();
+    std::thread::sleep(Duration::from_millis(300));
+    let read = d.fresh_screen().unwrap();
+    d.tap_if_unchanged_and_settle(&read, x, y, Duration::from_millis(300), Duration::from_secs(5)).unwrap().expect("tapped");
+    let after_read = d.agent_trace().to_string();
+    assert!(right_after.contains("1 tap check read"), "right after its settle: {right_after}");
+    assert!(after_read.contains("1 tap check read"), "after a read of its own: {after_read}");
+}
+
+#[test]
 fn confetti_does_not_hold_a_tap_settle() {
     // r4 M015: app/timing's confetti tap took 24-26 snapshots and 2.8 s to settle, three times
     // a run (round 3's traced run 45546137048): pieces with no id or label, thrown anew on
