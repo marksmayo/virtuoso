@@ -43,6 +43,12 @@ pub fn find_firefox() -> Result<PathBuf> {
 /// as Playwright's Firefox has it: on a Windows runner a fresh Firefox's first tab, handed the
 /// process prelaunched as it started, could wait for ever for a document, and the Firefox
 /// started afresh in its place as well.
+/// And none of a browser's background work a page never sees: no disk cache (the profile is
+/// thrown away; the memory cache still caches within the run), no background network services
+/// (remote settings, studies, captive-portal and connectivity checks, safe browsing, update and
+/// region checks), no animations in the browser's own UI, no form autofill or password manager,
+/// no hang monitor, and no accessibility engine a host's client would start (virtuoso reads the
+/// page itself).
 const PREFS: &str = r#"user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("dom.ipc.processPrelaunch.enabled", false);
 user_pref("fission.webContentIsolationStrategy", 0);
@@ -69,6 +75,28 @@ user_pref("browser.defaultbrowser.notificationbar", false);
 user_pref("default-browser-agent.enabled", false);
 user_pref("browser.disableResetPrompt", true);
 user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
+user_pref("browser.cache.disk.enable", false);
+user_pref("services.settings.server", "data:,#remote-settings-off");
+user_pref("app.normandy.enabled", false);
+user_pref("network.captive-portal-service.enabled", false);
+user_pref("network.connectivity-service.enabled", false);
+user_pref("browser.safebrowsing.malware.enabled", false);
+user_pref("browser.safebrowsing.phishing.enabled", false);
+user_pref("browser.safebrowsing.downloads.enabled", false);
+user_pref("browser.safebrowsing.update.enabled", false);
+user_pref("media.gmp-manager.updateEnabled", false);
+user_pref("browser.region.update.enabled", false);
+user_pref("extensions.update.enabled", false);
+user_pref("extensions.systemAddon.update.enabled", false);
+user_pref("browser.topsites.contile.enabled", false);
+user_pref("toolkit.telemetry.archive.enabled", false);
+user_pref("toolkit.cosmeticAnimations.enabled", false);
+user_pref("extensions.formautofill.addresses.enabled", false);
+user_pref("extensions.formautofill.creditCards.enabled", false);
+user_pref("signon.rememberSignons", false);
+user_pref("hangmonitor.timeout", 0);
+user_pref("dom.ipc.reportProcessHangs", false);
+user_pref("accessibility.force_disabled", 1);
 "#;
 
 /// The preferences a profile starts with: as a phone, with a finger's touch and pointer (the
@@ -495,6 +523,42 @@ mod tests {
                 r#"user_pref("dom.ipc.processPrelaunch.enabled", false);"#,
                 r#"user_pref("fission.webContentIsolationStrategy", 0);"#,
                 r#"user_pref("fission.bfcacheInParent", false);"#,
+            ] {
+                assert!(p.contains(pref), "{pref}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_profile_starts_with_firefoxs_background_work_off() {
+        // Work no page sees: the disk cache (the memory cache still caches within the run),
+        // background network services, the browser's own UI animations, form autofill and the
+        // password manager, the hang monitor, and an accessibility engine a host's client would
+        // start (virtuoso reads the page itself).
+        for p in [prefs(None), prefs(Some(&crate::web::emulation("pixel-7").unwrap()))] {
+            for pref in [
+                r#"user_pref("browser.cache.disk.enable", false);"#,
+                r#"user_pref("services.settings.server", "data:,#remote-settings-off");"#,
+                r#"user_pref("app.normandy.enabled", false);"#,
+                r#"user_pref("network.captive-portal-service.enabled", false);"#,
+                r#"user_pref("network.connectivity-service.enabled", false);"#,
+                r#"user_pref("browser.safebrowsing.malware.enabled", false);"#,
+                r#"user_pref("browser.safebrowsing.phishing.enabled", false);"#,
+                r#"user_pref("browser.safebrowsing.downloads.enabled", false);"#,
+                r#"user_pref("browser.safebrowsing.update.enabled", false);"#,
+                r#"user_pref("media.gmp-manager.updateEnabled", false);"#,
+                r#"user_pref("browser.region.update.enabled", false);"#,
+                r#"user_pref("extensions.update.enabled", false);"#,
+                r#"user_pref("extensions.systemAddon.update.enabled", false);"#,
+                r#"user_pref("browser.topsites.contile.enabled", false);"#,
+                r#"user_pref("toolkit.telemetry.archive.enabled", false);"#,
+                r#"user_pref("toolkit.cosmeticAnimations.enabled", false);"#,
+                r#"user_pref("extensions.formautofill.addresses.enabled", false);"#,
+                r#"user_pref("extensions.formautofill.creditCards.enabled", false);"#,
+                r#"user_pref("signon.rememberSignons", false);"#,
+                r#"user_pref("hangmonitor.timeout", 0);"#,
+                r#"user_pref("dom.ipc.reportProcessHangs", false);"#,
+                r#"user_pref("accessibility.force_disabled", 1);"#,
             ] {
                 assert!(p.contains(pref), "{pref}");
             }
