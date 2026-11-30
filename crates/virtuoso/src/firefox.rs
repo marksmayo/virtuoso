@@ -73,8 +73,6 @@ user_pref("browser.defaultbrowser.notificationbar", false);
 user_pref("default-browser-agent.enabled", false);
 user_pref("browser.disableResetPrompt", true);
 user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
-user_pref("dom.ipc.processCount", 1);
-user_pref("dom.ipc.processCount.webIsolated", 1);
 user_pref("browser.newtab.preload", false);
 user_pref("layers.gpu-process.enabled", false);
 "#;
@@ -282,8 +280,6 @@ mod tests {
         // headless, no GPU process (it renders in software).
         for p in [prefs(None), prefs(Some(&crate::web::emulation("pixel-7").unwrap()))] {
             for pref in [
-                r#"user_pref("dom.ipc.processCount", 1);"#,
-                r#"user_pref("dom.ipc.processCount.webIsolated", 1);"#,
                 r#"user_pref("browser.newtab.preload", false);"#,
                 r#"user_pref("layers.gpu-process.enabled", false);"#,
             ] {
