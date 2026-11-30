@@ -896,6 +896,21 @@ fn the_agents_trace_of_the_last_read_is_kept() {
 }
 
 #[test]
+fn a_probe_goes_to_the_agent_as_it_is_and_its_answer_comes_back() {
+    // A diagnostic's own request (r4 P10's axParameters), for the device tests' probes; the
+    // agent's error is the probe's.
+    let _one = serial();
+    let (mut d, log) = device("probe", Duration::ZERO, |req| match req["op"].as_str() {
+        Some("axParameters") => r#"{"ok":true,"parameters":"{maxDepth = 2147483647;}"}"#.to_string(),
+        _ => r#"{"ok":false,"error":"unknown op"}"#.to_string(),
+    });
+    let r = d.probe(serde_json::json!({"op": "axParameters"})).unwrap();
+    assert_eq!(r["parameters"], "{maxDepth = 2147483647;}");
+    assert_eq!(ops(&log), vec!["info", "axParameters"]);
+    assert!(d.probe(serde_json::json!({"op": "nothing"})).is_err());
+}
+
+#[test]
 fn clearing_an_apps_data_stops_it_by_simctl_unless_it_is_known_to_have_no_process() {
     // clearState stops the app first; an app known to have no process (a Mac's process table
     // says, once the app's bundle is known) is not stopped by simctl. Here nothing is known:
