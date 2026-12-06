@@ -69,6 +69,41 @@ pub struct Results {
     pub runs: Vec<RunRecord>,
 }
 
+/// What a field whose virtuoso is its native Windows build says about it (see
+/// [`native_windows_scored`]).
+pub const NATIVE_WINDOWS_SCORED: &str = "virtuoso here is its native Windows build, as every other tool here runs natively; its Linux build, run in WSL, is not scored";
+
+/// A Windows runner's results with virtuoso's native Windows build (`virtuoso-windows`) as the
+/// field's virtuoso: every other tool there runs natively, so it compares like for like. Its
+/// runs and static figures become virtuoso's; the Linux build's (run in WSL) are kept as
+/// `virtuoso-wsl`, which no medal table lists. Results with no native build's runs (every other
+/// field, or results already scored this way) come back as they were.
+pub fn native_windows_scored(mut r: Results) -> Results {
+    if !r.runs.iter().any(|x| x.tool == "virtuoso-windows") {
+        return r;
+    }
+    for run in &mut r.runs {
+        run.tool = match run.tool.as_str() {
+            "virtuoso" => "virtuoso-wsl".into(),
+            "virtuoso-windows" => "virtuoso".into(),
+            _ => continue,
+        };
+    }
+    for (from, to) in [("virtuoso", "virtuoso-wsl"), ("virtuoso-windows", "virtuoso")] {
+        if let Some(s) = r.statics.remove(from) {
+            r.statics.insert(to.into(), s);
+        }
+    }
+    if !r.tools.iter().any(|t| t == "virtuoso") {
+        r.tools.insert(0, "virtuoso".into());
+    }
+    if let Some(w) = r.meta.get_mut("Where each tool ran") {
+        *w = crate::tools::native_windows_placement(w);
+    }
+    r.meta.insert("Scored build".into(), NATIVE_WINDOWS_SCORED.into());
+    r
+}
+
 /// Puts the device back where every run starts: no test agents or forwards, Settings and the
 /// bench app with no saved state, animations at their defaults, the home screen.
 pub fn reset_device(serial: &str, tools: &[Tool]) {
@@ -90,18 +125,53 @@ pub fn reset_device_with(serial: &str, tools: &[Tool], adb: &dyn Fn(&[&str]) -> 
     }
 }
 
+/// What puts the browser `pkg` (Chrome, or the field's Chromium) on an Android device back where
+/// every web run starts, whichever tool ran before: no flags file in /data/local/tmp (both read
+/// the same one), no debug app (so it would read none), and the browser stopped. Each tool then
+/// starts the browser it sets up itself, and none starts one with the flags another tool (or a
+/// crashed run) left. Each step runs whatever the one before did.
+pub fn chrome_reset_script(pkg: &str) -> String {
+    format!("rm -f /data/local/tmp/chrome-command-line; am clear-debug-app; am force-stop {pkg}")
+}
+
+/// The browser app of the web field on an Android device: the package VIRTUOSO_ANDROID_BROWSER
+/// names (`var`; a Chromium build, `org.chromium.chrome`), else Chrome, as virtuoso and the other
+/// tools read it.
+pub fn android_browser_package(var: Option<&str>) -> String {
+    var.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("com.android.chrome").to_string()
+}
+
+/// The reset of the browser `pkg` on the device `serial` (chrome_reset_script), with `adb`
+/// starting the adb client (its arguments), waited for.
+pub fn reset_chrome_with(serial: &str, pkg: &str, adb: &dyn Fn(&[&str]) -> std::io::Result<Child>) {
+    if let Ok(mut c) = adb(&["-s", serial, "shell", &chrome_reset_script(pkg)]) {
+        let _ = c.wait();
+    }
+}
+
 /// The shell script of the reset: every tool's agent stopped, a shell process by `kill`, an app
 /// (a name with a dot: maestro-runner's, Maestro's and Appium's drivers) by `am force-stop`.
 /// The apps every iOS run starts afresh: Settings (it reopens where it was left, list scrolled),
 /// speedrun's benchmark app and Tester Army's.
 const IOS_APPS: [&str; 3] = ["com.apple.Preferences", "dev.speedrun.bench", "dev.e2e.benchmark"];
 
+/// The simulator preferences a tool writes and leaves set, each put back to the simulator's
+/// default (absent) before every run: maestro-runner 1.1.29 turns Reduce Motion on and password
+/// AutoFill off (pkg/driver/devicelab_ios_legacy/simprefs.go), and every tool run after it
+/// inherited them.
+pub const IOS_TOOL_PREFS: [(&str, &str); 2] = [("com.apple.Accessibility", "ReduceMotionEnabled"), ("com.apple.WebUI", "AutoFillPasswords")];
+
 /// What puts an iOS simulator back where every run starts, as `reset_script` does an Android
-/// device: the benchmark apps stopped with no saved state, light mode (after a failed run, the
-/// simulator is rebooted first: `ios_reboot_script`). (sh, on the Mac.)
+/// device: the benchmark apps stopped with no saved state, the preferences a tool left
+/// (`IOS_TOOL_PREFS`) back at their defaults, light mode (after a failed run, the simulator is
+/// rebooted first: `ios_reboot_script`). (sh, on the Mac.)
 pub fn ios_reset_script(udid: &str) -> String {
     // simctl found once: `xcrun simctl` looks up the SDK on every call.
     let mut s = String::from("S=$(xcrun -f simctl); ");
+    // Read by an app as it launches: every app is stopped here and launched afresh by the run.
+    for (domain, key) in IOS_TOOL_PREFS {
+        s += &format!("( \"$S\" spawn {udid} defaults delete {domain} {key} 2>/dev/null ) & ");
+    }
     // Each app stopped and cleared at once with the others, its data folder remembered between
     // resets (a reinstall moves it: one that is gone is looked up again).
     for app in IOS_APPS {
@@ -143,6 +213,9 @@ pub fn ios_stop_agents_script(udid: &str) -> String {
     )
 }
 
+/// The base build's virtuoso in an A/B job (web-bench's `ab_base`).
+pub const AB_BASE: &str = "virtuoso-base";
+
 /// One step of a scenario's runs: the tool at an index of the scenario's tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -164,8 +237,14 @@ pub fn schedule(platform: crate::tools::Platform, tools: &[&str], iterations: us
         // The web like Android: each run starts a Chrome of its own, nothing kept between runs.
         crate::tools::Platform::Android | crate::tools::Platform::Web => {
             steps.extend((0..tools.len()).map(Step::Warmup));
+            // An A/B job (the base build among the tools): who goes first alternates by round.
+            let ab = tools.contains(&AB_BASE);
             for i in 0..iterations {
-                steps.extend((0..tools.len()).map(|t| Step::Run(t, i)));
+                if ab && i % 2 == 1 {
+                    steps.extend((0..tools.len()).rev().map(|t| Step::Run(t, i)));
+                } else {
+                    steps.extend((0..tools.len()).map(|t| Step::Run(t, i)));
+                }
             }
         }
         crate::tools::Platform::Ios => {
@@ -180,7 +259,12 @@ pub fn schedule(platform: crate::tools::Platform, tools: &[&str], iterations: us
 }
 
 pub fn reset_script(tools: &[Tool]) -> String {
-    let mut s = String::new();
+    // The system server can restart under the runs (the Windows runner's emulator: "Can't find
+    // service: settings"): the services every tool's launch needs, waited for first, at most a
+    // minute, before any run's timer.
+    let mut s = String::from(
+        "i=0; while [ $i -lt 60 ] && ! { service check activity | grep -q ': found' && service check package | grep -q ': found' && service check settings | grep -q ': found' && service check window | grep -q ': found'; }; do sleep 1; i=$((i+1)); done; ",
+    );
     for name in tools.iter().flat_map(|t| &t.agent_processes) {
         if name.contains('.') {
             s += &format!("am force-stop {name}; am force-stop {name}.test; ");
@@ -192,11 +276,72 @@ pub fn reset_script(tools: &[Tool]) -> String {
 }
 
 /// Samples the resident memory of the tool's device processes every half second while a run
-/// goes on, and keeps the highest total.
+/// goes on, and keeps the highest total. With a breakdown asked for (VIRTUOSO_BENCH_AGENT_MEMINFO,
+/// a diagnostic: off in field runs), also `dumpsys meminfo` of the first process at each new peak.
 pub struct AgentSampler {
     stop: Arc<AtomicBool>,
     peak: Arc<Mutex<Option<f64>>>,
+    breakdown: Arc<Mutex<Option<String>>>,
     handle: Option<std::thread::JoinHandle<()>>,
+}
+
+/// VIRTUOSO_BENCH_AGENT_MEMINFO's `value` set (not empty): the agents' memory broken down at
+/// their peaks.
+pub fn meminfo_wanted(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| !v.is_empty())
+}
+
+/// Whether a sample of `kb` calls for a breakdown: the first, or 1 MB past the last one taken.
+pub fn worth_a_breakdown(last_taken: Option<f64>, kb: f64) -> bool {
+    last_taken.is_none_or(|was| kb >= was + 1024.0)
+}
+
+/// One look at the agent's memory: its RSS from `ps` kept as the peak, and with a breakdown asked
+/// for, `dumpsys meminfo` of the first process at each new peak. `shell` runs a device command.
+pub struct Sample {
+    pub names: Vec<String>,
+    pub breakdown: bool,
+    pub taken: Option<f64>,
+    pub peak: Arc<Mutex<Option<f64>>>,
+    pub dump: Arc<Mutex<Option<String>>>,
+}
+
+impl Sample {
+    pub fn once(&mut self, shell: &dyn Fn(&str) -> Option<String>) {
+        let Some(kb) = shell("ps -A -o RSS,NAME").and_then(|ps| rss_of(&ps, &self.names)) else { return };
+        let peak = self.peak.lock().unwrap().map_or(kb, |old| old.max(kb));
+        *self.peak.lock().unwrap() = Some(peak);
+        let Some(name) = self.names.first().filter(|_| self.breakdown && worth_a_breakdown(self.taken, kb)) else { return };
+        // None taken (the device did not answer): the next sample asks again.
+        let Some(m) = shell(&breakdown_command(name)) else { return };
+        *self.dump.lock().unwrap() = Some(format!("{name} at {kb:.0} KB RSS\n{m}"));
+        self.taken = Some(kb);
+    }
+}
+
+/// The device command that breaks a process's memory down: `dumpsys meminfo` for an app, and for
+/// a process ActivityManager does not know (virtuoso's and speedrun's agents are app_process
+/// processes the shell starts: "No process found"), its own mappings from /proc, summed by name.
+pub fn breakdown_command(name: &str) -> String {
+    format!(
+        "m=$(dumpsys meminfo {name}); case \"$m\" in *\"No process found\"*) p=$(pidof {name}); \
+         echo \"smaps of {name} ($p)\"; cat /proc/$p/smaps_rollup; \
+         awk '/^[0-9a-f]+-/{{n=$6}} /^Rss:/{{r[n]+=$2}} END{{for(k in r) print r[k], k}}' /proc/$p/smaps | sort -rn | head -40;; \
+         *) echo \"$m\";; esac"
+    )
+}
+
+/// Where a run's breakdown is kept, beside its outputs.
+pub fn meminfo_file(outputs: &std::path::Path, scenario: &str, run: &str) -> std::path::PathBuf {
+    outputs.join("meminfo").join(format!("{}-{run}.txt", scenario.replace('/', "_")))
+}
+
+/// A run's breakdown, if one was taken, written beside its outputs (when they are kept).
+pub fn keep_breakdown(outputs: Option<&std::path::Path>, scenario: &str, run: &str, text: Option<String>) {
+    let (Some(out), Some(text)) = (outputs, text) else { return };
+    let f = meminfo_file(out, scenario, run);
+    let _ = f.parent().map(std::fs::create_dir_all);
+    let _ = std::fs::write(f, text);
 }
 
 /// The total RSS (KB) of the named processes in `ps -A -o RSS,NAME` output.
@@ -217,30 +362,34 @@ pub fn rss_of(ps: &str, names: &[String]) -> Option<f64> {
 }
 
 impl AgentSampler {
-    pub fn start(serial: &str, names: Vec<String>) -> AgentSampler {
+    pub fn start(serial: &str, names: Vec<String>, breakdown: bool) -> AgentSampler {
         let stop = Arc::new(AtomicBool::new(false));
         let peak = Arc::new(Mutex::new(None));
-        let (s, p, serial) = (stop.clone(), peak.clone(), serial.to_string());
+        let dump = Arc::new(Mutex::new(None));
+        let (s, p, d, serial) = (stop.clone(), peak.clone(), dump.clone(), serial.to_string());
         let handle = std::thread::spawn(move || {
+            let adb = |cmd: &str| Command::new("adb").args(["-s", &serial, "shell", cmd]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+            let mut sample = Sample { names, breakdown, taken: None, peak: p, dump: d };
             while !s.load(Ordering::Relaxed) {
-                if let Ok(out) = Command::new("adb").args(["-s", &serial, "shell", "ps -A -o RSS,NAME"]).output() {
-                    if let Some(kb) = rss_of(&String::from_utf8_lossy(&out.stdout), &names) {
-                        let mut g = p.lock().unwrap();
-                        *g = Some(g.map_or(kb, |old: f64| old.max(kb)));
-                    }
-                }
+                sample.once(&adb);
                 std::thread::sleep(Duration::from_millis(500));
             }
         });
-        AgentSampler { stop, peak, handle: Some(handle) }
+        AgentSampler { stop, peak, breakdown: dump, handle: Some(handle) }
     }
 
-    pub fn finish(mut self) -> Option<f64> {
+    pub fn finish(self) -> Option<f64> {
+        self.finish_with_breakdown().0
+    }
+
+    /// The peak, and the breakdown taken at it (with one asked for).
+    pub fn finish_with_breakdown(mut self) -> (Option<f64>, Option<String>) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
-        *self.peak.lock().unwrap()
+        let peak = *self.peak.lock().unwrap();
+        (peak, self.breakdown.lock().unwrap().take())
     }
 }
 
@@ -324,6 +473,9 @@ pub struct Plan<'a> {
     pub serial: &'a str,
     /// Android (reset over adb) or an iOS simulator (reset with simctl).
     pub platform: crate::tools::Platform,
+    /// On the web field on an Android device (VIRTUOSO_BENCH_WEB_DEVICE=android), the browser's
+    /// package (android_browser_package); on any other field, none.
+    pub web_android_browser: Option<&'a str>,
     pub tools: &'a [Tool],
     /// Every tool the benchmark knows: the reset stops their agents too, as one that a run of
     /// other tools left behind (Argent's holds the UiAutomation connection) blocks these.
@@ -343,6 +495,12 @@ impl Plan<'_> {
         reset_script(self.known)
     }
 
+    /// The shell script that resets Chrome on the device before each web run, on the field of
+    /// Chrome on an Android device; on any other field, none.
+    pub fn web_reset_script(&self) -> Option<String> {
+        self.web_android_browser.filter(|_| self.platform == crate::tools::Platform::Web).map(chrome_reset_script)
+    }
+
     /// The device back where every run starts, as its platform does it.
     pub fn reset(&self) {
         match self.platform {
@@ -350,8 +508,15 @@ impl Plan<'_> {
             crate::tools::Platform::Ios => {
                 let _ = Command::new("sh").args(["-c", &ios_reset_script(self.serial)]).output();
             }
-            // Each run's browser is its own and each flow clears the site's state: nothing to reset.
-            crate::tools::Platform::Web => {}
+            // A desktop run's browser is its own and each flow clears the site's state: nothing
+            // to reset. Chrome on a device is shared: its flags and debug-app setting reset.
+            crate::tools::Platform::Web => {
+                if let Some(pkg) = self.web_android_browser {
+                    reset_chrome_with(self.serial, pkg, &|args: &[&str]| {
+                        Command::new("adb").args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+                    });
+                }
+            }
         }
     }
 
@@ -374,12 +539,26 @@ impl Plan<'_> {
 pub fn execute(plan: &Plan) -> Result<Vec<RunRecord>> {
     let mut runs = Vec::new();
     let tools: Vec<Tool> = plan.tools.iter().map(|t| t.on_device(plan.serial)).collect();
+    // Each virtuoso build's agent, from its version text: on Android a build pushes its own over
+    // another's, and a run that would do that is primed by an unrecorded run first.
+    let mut agents: BTreeMap<String, String> = BTreeMap::new();
     for tool in &tools {
         for i in 0..plan.version_runs {
             let m = measured(run(&tool.runner, &tool.version_argv, &tool.env, &tool.flows_dir));
+            agents.extend(agent_of(&m.output).map(|a| (tool.name.clone(), a.to_string())));
             runs.push(record(tool, "version", i, &m, None, m.exit == 0));
         }
     }
+    let android = plan.platform == crate::tools::Platform::Android;
+    // No recorded version runs (an A/B job's): the agent from one unrecorded.
+    if android && plan.version_runs == 0 {
+        for tool in tools.iter().filter(|t| !t.version_argv.is_empty()) {
+            let m = measured(run(&tool.runner, &tool.version_argv, &tool.env, &tool.flows_dir));
+            agents.extend(agent_of(&m.output).map(|a| (tool.name.clone(), a.to_string())));
+        }
+    }
+    // The agent the device holds: the last run's (a run of a build with none leaves it).
+    let mut on_device: Option<String> = None;
     let ios = plan.platform == crate::tools::Platform::Ios;
     // Whether the run before failed: on iOS the simulator is rebooted before the next run, what
     // the failure left (a system prompt) gone.
@@ -405,6 +584,9 @@ pub fn execute(plan: &Plan) -> Result<Vec<RunRecord>> {
                     let m = measured(run(&tool.runner, argv, &tool.env, dir));
                     failed = !passed(scenario, &m);
                     plan.keep(scenario, &format!("{}-warmup", tool.name), &m);
+                    if let Some(a) = agents.get(&tool.name) {
+                        on_device = Some(a.clone());
+                    }
                 }
                 Step::Run(t, i) => {
                     let (tool, (argv, dir)) = &active[t];
@@ -417,10 +599,23 @@ pub fn execute(plan: &Plan) -> Result<Vec<RunRecord>> {
                         let m = measured(run(&tool.runner, &argv, &tool.env, &dir));
                         plan.keep(scenario, &format!("{}-{i}-rewarm", tool.name), &m);
                     }
+                    // Android: another build's agent last on the device. This build's push and
+                    // its agent's first start go in an unrecorded run, as the warm-up's do in a
+                    // field run.
+                    let agent = agents.get(&tool.name);
+                    if android && agent.is_some() && agent != on_device.as_ref() {
+                        plan.reset();
+                        let m = measured(run(&tool.runner, &argv, &tool.env, &dir));
+                        plan.keep(scenario, &format!("{}-{i}-prime", tool.name), &m);
+                    }
+                    if let Some(a) = agent {
+                        on_device = Some(a.clone());
+                    }
                     plan.reset();
-                    let sampler = (scenario != "invalid" && samples_agent_memory(plan.platform, tool)).then(|| AgentSampler::start(plan.serial, tool.agent_processes.clone()));
+                    let sampler = (scenario != "invalid" && samples_agent_memory(plan.platform, tool)).then(|| AgentSampler::start(plan.serial, tool.agent_processes.clone(), meminfo_wanted(std::env::var_os("VIRTUOSO_BENCH_AGENT_MEMINFO").as_deref())));
                     let m = measured(run(&tool.runner, &argv, &tool.env, &dir));
-                    let agent = sampler.and_then(AgentSampler::finish);
+                    let (agent, breakdown) = sampler.map_or((None, None), AgentSampler::finish_with_breakdown);
+                    keep_breakdown(plan.outputs, scenario, &format!("{}-{i}", tool.name), breakdown);
                     let ok = passed(scenario, &m);
                     failed = !ok;
                     plan.keep(scenario, &format!("{}-{i}", tool.name), &m);
@@ -503,15 +698,24 @@ pub fn newest_build(repo: &std::path::Path, exe: &str) -> Option<std::path::Path
 /// Why the virtuoso builds being compared cannot share a device, if they cannot: each deletes
 /// the other's agent and pushes its own on every run. `versions` are (tool, `--version` text).
 pub fn agent_mismatch(versions: &[(String, String)]) -> Option<String> {
-    let agents: Vec<(&str, &str)> = versions
-        .iter()
-        .filter_map(|(tool, v)| Some((tool.as_str(), v.split("(agent ").nth(1)?.trim_end_matches(')').trim())))
-        .collect();
+    let agents: Vec<(&str, &str)> = versions.iter().filter_map(|(tool, v)| Some((tool.as_str(), agent_of(v)?))).collect();
     let first = agents.first()?;
     agents.iter().any(|(_, a)| a != &first.1).then(|| {
         let list: Vec<String> = agents.iter().map(|(t, a)| format!("{t}: {a}")).collect();
         format!("the virtuoso builds embed different agents ({}); build them with the same VIRTUOSO_AGENT_JAR", list.join(", "))
     })
+}
+
+/// The agent a virtuoso build embeds, from its `--version` text (`virtuoso 0.1.0 (agent 00aa)`).
+pub fn agent_of(version: &str) -> Option<&str> {
+    Some(version.split("(agent ").nth(1)?.split(')').next()?.trim())
+}
+
+/// Whether builds embedding different agents cannot be benchmarked together on the platform.
+/// Android: a run that finds another build's agent last on the device is primed by an
+/// unrecorded run of its own first (`execute`), so an A/B of an agent change can run there.
+pub fn agent_mismatch_refused(platform: crate::tools::Platform) -> bool {
+    platform == crate::tools::Platform::Ios
 }
 
 /// An app suite's flows, as `<suite>/<flow>` scenarios in name order: each `.yaml` in its flows

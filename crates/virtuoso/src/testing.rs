@@ -68,6 +68,9 @@ pub struct FakeScreen {
     pub scrolls_to: Option<String>,
     /// Scrolling up (a drag down) shows this screen.
     pub scrolls_back: Option<String>,
+    /// Reached by a scroll, the page goes on moving to this screen until it is waited for still
+    /// (a fling Chrome on a phone keeps going after the drag).
+    pub coasts_to: Option<String>,
 }
 
 impl FakeScreen {
@@ -84,6 +87,10 @@ impl FakeScreen {
     }
     pub fn scrolls_back(mut self, s: &str) -> Self {
         self.scrolls_back = Some(s.into());
+        self
+    }
+    pub fn coasts_to(mut self, s: &str) -> Self {
+        self.coasts_to = Some(s.into());
         self
     }
 }
@@ -133,6 +140,8 @@ pub struct FakeDevice {
     /// The text drawn on the screen, as recognition finds it in a screenshot; `None`: the device
     /// cannot recognise text (each ask is then not logged).
     pub drawn: Option<Vec<crate::recognize::Line>>,
+    /// Where the page a scroll reached is still moving to (its screen's `coasts_to`).
+    coasting: Option<String>,
 }
 
 impl Default for FakeDevice {
@@ -171,6 +180,7 @@ impl FakeDevice {
             expects: vec![],
             flicker: None,
             drawn: None,
+            coasting: None,
         }
     }
 
@@ -306,7 +316,16 @@ impl Device for FakeDevice {
             std::cmp::Ordering::Equal => None,
         };
         self.go(next);
+        self.coasting = self.screens.get(&self.current).and_then(|s| s.coasts_to.clone());
         Ok(())
+    }
+
+    fn scroll_still(&mut self) -> Result<bool> {
+        let moved = self.coasting.take();
+        self.log.push(format!("scroll still{}", if moved.is_some() { " (moved)" } else { "" }));
+        let moved_at_all = moved.is_some();
+        self.go(moved);
+        Ok(moved_at_all)
     }
 
     fn press_key(&mut self, key: Key) -> Result<()> {
