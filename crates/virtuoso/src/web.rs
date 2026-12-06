@@ -2800,9 +2800,9 @@ mod tests {
             assert!(e.contains("__virtuoso.screenJson()"), "{e}");
         }
         assert!(land_expression(2, screen_js(false)).contains(SCREEN_JS), "Chrome's land reads whole");
-        assert_eq!(whole_if_missing(&json!(0)), true, "a page without it");
-        assert_eq!(whole_if_missing(&json!("{}")), false);
-        assert_eq!(whole_if_missing(&Value::Null), false, "a read under a dialog, or none");
+        assert!(whole_if_missing(&json!(0)), "a page without it");
+        assert!(!whole_if_missing(&json!("{}")));
+        assert!(!whole_if_missing(&Value::Null), "a read under a dialog, or none");
     }
 
     #[test]
