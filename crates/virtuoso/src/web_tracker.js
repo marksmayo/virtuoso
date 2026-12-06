@@ -28,7 +28,9 @@
   // script cannot otherwise reach): the root's mode is the page's as it asked.
   const roots = v.roots = new WeakMap(), attach = Element.prototype.attachShadow;
   Element.prototype.attachShadow = function (init) { const r = attach.call(this, init); roots.set(this, r); return r; };
-  const touch = () => { v.last = performance.now(); v.changed = true; };
+  // `seq` counts the changes; `wake` is a wait's look, waiting for the next one (see `next`).
+  v.seq = 0;
+  const touch = () => { v.last = performance.now(); v.changed = true; v.seq++; if (v.wake) v.wake(); };
   new MutationObserver(touch).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   // Input as it reaches the page starts the quiet over too: delivering a tap can take longer
   // than the quiet a settle asks for, and its effects come after it.
@@ -53,6 +55,10 @@
     look();
   });
   // Clicks as they reach the page: a phone's tap is one once Chrome has made it of the touch.
+  // Scrolls as they reach the page, its own and its boxes': a page a drag left moving (a fling
+  // Chrome on a phone keeps going) is waited for still (WebDevice::scroll_still).
+  v.scrolls = 0;
+  addEventListener('scroll', () => { v.scrolls++; }, true);
   v.clicks = 0;
   addEventListener('click', () => { v.clicks++; }, true);
   // Loaded is complete and drained since: a server-rendered page's scripts go on after its load,
@@ -157,9 +163,19 @@
     return id;
   };
   window.clearInterval = function (id) { v.timers.delete(id); v.intervals.delete(id); return ci.call(this, id); };
+  // A tab the page opens (window.open, a link to a new tab) is work pending for up to 5 s: a
+  // browser that tells of the tab a moment after the tap's answer (Firefox) has the settle wait
+  // for it, not end on the old page.
+  const wo = window.open;
+  window.open = function (...a) { v.opened = performance.now(); return wo.apply(this, a); };
+  document.addEventListener('click', (e) => {
+    const l = e.target && e.target.closest && e.target.closest('a[target]');
+    if (l && l.target !== '_self' && l.target !== '_parent' && l.target !== '_top') v.opened = performance.now();
+  }, true);
   v.state = () => {
     const now = performance.now();
     let requests = 0;
+    if (v.opened && now - v.opened < 5000) requests++;
     for (const t of v.inflight.values()) if (now - t < 1500) requests++;
     // A timer is pending until just after it is due; an interval the action started, for its
     // whole 1.5 s, however late a busy runner brings its next tick.
@@ -183,6 +199,15 @@
   // for `quiet` ms (nothing pending, loaded), or after `upTo` ms. Busy, it looks every `poll`
   // ms; idle, again when its quiet will be up. (The page's own setTimeout, not the one wrapped
   // above: this wait is not work of the page's.)
+  // A wait's look, in the page: resolves once the DOM has changed since change `since` (a task
+  // on, so what changed it has finished), though no sooner than `floor` ms from now, or after
+  // `cap` ms.
+  v.next = (cap, since, floor) => new Promise((done) => {
+    const from = performance.now();
+    const t = st(() => { v.wake = null; done(); }, cap);
+    const go = () => { v.wake = null; st(() => { ct(t); v.after(done); }, Math.max(0, from + floor - performance.now())); };
+    if (v.seq !== since) go(); else v.wake = go;
+  });
   v.until = (quiet, upTo, poll) => new Promise((done) => {
     const end = performance.now() + upTo;
     const look = () => {

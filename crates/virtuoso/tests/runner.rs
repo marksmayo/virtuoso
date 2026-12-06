@@ -276,6 +276,18 @@ fn a_step_before_a_scroll_to_an_element_is_told_a_lookup_comes_next() {
 }
 
 #[test]
+fn a_scroll_to_an_element_first_looks_at_a_screen_to_act_on() {
+    // Its first look decides whether to scroll at all, and where: as a tap's, not a read a
+    // check made (iOS: an Apple app just launched still adding rows above the element).
+    let mut d = FakeDevice::new();
+    d.add_screen("top", FakeScreen::new(vec![node("Header", [0, 0, 100, 100])]).scrolls_to("end"));
+    d.add_screen("end", FakeScreen::new(vec![node("Footer", [0, 1000, 100, 1100])]));
+    d.show("top");
+    passes(&mut d, "- scrollUntilVisible:\n    element: Footer\n");
+    assert_eq!(d.looks_to_act_on, 1);
+}
+
+#[test]
 fn swipe_from_an_element_starts_at_its_center() {
     let mut d = app();
     passes(&mut d, "- swipe:\n    from: Sign in\n    direction: RIGHT\n");
@@ -292,6 +304,33 @@ fn scroll_until_visible_scrolls_until_the_element_shows() {
     passes(&mut d, "- scrollUntilVisible:\n    element: Footer\n");
     assert_eq!(d.log.iter().filter(|l| l.starts_with("swipe")).count(), 2, "{:?}", d.log);
     assert!(!d.log[0].ends_with("fling"), "scrolling to an element drags without flinging");
+}
+
+#[test]
+fn a_scroll_to_an_element_ends_once_the_page_has_stopped_and_the_element_is_where_it_landed() {
+    // Chrome on a phone can keep a page moving after the drag: the element was seen passing, and
+    // a tap there 115 ms later only stopped the page (web-android-bench 46172311110,
+    // control_inventory). The scroll waits until the page is still, and looks again where it moved.
+    let mut d = FakeDevice::new();
+    d.add_screen("top", FakeScreen::new(vec![node("Header", [0, 0, 100, 100])]).scrolls_to("passing"));
+    d.add_screen("passing", FakeScreen::new(vec![node("Open details", [0, 600, 200, 650])]).coasts_to("landed"));
+    d.add_screen("landed", FakeScreen::new(vec![node("Open details", [0, 300, 200, 350]).goes_to("details")]));
+    d.add_screen("details", FakeScreen::new(vec![node("Details", [0, 0, 100, 100])]));
+    d.show("top");
+    passes(&mut d, "- scrollUntilVisible:\n    element: Open details\n- tapOn: Open details\n- assertVisible: Details\n");
+    assert!(d.log.contains(&"tap 100,325".to_string()), "{:?}", d.log);
+    // Waited for once: still when it was looked at again.
+    assert_eq!(d.log, ["swipe 540,1800 -> 540,480 50ms cancel", "scroll still (moved)", "tap 100,325"]);
+}
+
+#[test]
+fn an_element_on_the_screen_from_the_start_is_not_waited_for_a_scroll_to_stop() {
+    // No scroll, nothing to wait out.
+    let mut d = FakeDevice::new();
+    d.add_screen("top", FakeScreen::new(vec![node("Footer", [0, 100, 100, 200])]));
+    d.show("top");
+    passes(&mut d, "- scrollUntilVisible:\n    element: Footer\n");
+    assert!(!d.log.iter().any(|l| l.starts_with("scroll still")), "{:?}", d.log);
 }
 
 /// An iOS list that keeps rows mounted below the screen (React Native's FlatList): row 1 on the
@@ -1483,6 +1522,8 @@ fn each_command_makes_the_reads_it_makes_today() {
         assert_eq!(reads_of(d, cmds), want, "(reads, fresh, to act on, size) for {cmds:?}");
     };
     check(&mut d, "- assertVisible: Sign in\n", (1, 0, 0, 0));
+    // Already in view: the one look, a look to act on (it decides the scroll).
+    check(&mut d, "- scrollUntilVisible:\n    element: Sign in\n", (1, 0, 1, 0));
     // The lookup, then the fresh read the tap goes with (tap_if_unchanged: one request).
     check(&mut d, "- tapOn: Sign in\n", (2, 1, 1, 0));
     check(&mut d, "- assertNotVisible: Sign in\n", (1, 0, 0, 0));
@@ -1637,6 +1678,54 @@ fn an_ios_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet_too() {
 - tapOn: Phone
 ");
     assert_eq!(d.quiets, [Duration::from_millis(100), Duration::from_millis(300)]);
+}
+
+#[test]
+fn after_a_wheel_step_went_past_rows_the_steps_go_as_far_as_the_longest_that_landed() {
+    // On the Pixel 7 emulator a scroll stepped 645, 824 and 860 px, went back once, and then
+    // took 337 steps of the box alone (440 px): the steps go as far as 824 px, the longest that
+    // landed with rows in common.
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    assert_eq!(w.step(860, 440), 860, "nothing went past yet: the box and the rows kept");
+    w.landed(645);
+    w.landed(824);
+    w.went_past(860, 440);
+    assert_eq!(w.step(860, 440), 824);
+    assert_eq!(w.step(700, 440), 700, "a shorter full step is taken as it is");
+    // Straight after, before any step landed, a step that long went past rows too: two in a row,
+    // the box alone from then on.
+    w.went_past(824, 440);
+    assert_eq!(w.step(860, 440), 440);
+}
+
+#[test]
+fn a_capped_wheel_step_that_went_past_rows_after_others_landed_halves_toward_the_box() {
+    // The emulator's list kept 60 rows at one landing and 62 at the next: 824 px landed 11 times,
+    // then went past rows once, and the box alone (440 px) took the other 318 steps. Halfway
+    // between instead; the box alone only after two in a row.
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    w.landed(824);
+    w.went_past(860, 440);
+    for _ in 0..11 {
+        w.landed(824);
+    }
+    w.went_past(824, 440);
+    assert_eq!(w.step(860, 440), 632);
+    w.landed(632);
+    w.went_past(632, 440);
+    assert_eq!(w.step(860, 440), 536, "after a landing, halfway again");
+    w.went_past(536, 440);
+    assert_eq!(w.step(860, 440), 440, "two in a row: the box alone");
+}
+
+#[test]
+fn a_first_wheel_step_that_went_past_rows_leaves_the_box_alone() {
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    w.went_past(860, 440);
+    assert_eq!(w.step(860, 440), 440, "no step landed: the box alone");
 }
 
 #[test]

@@ -259,7 +259,12 @@ pub fn schedule(platform: crate::tools::Platform, tools: &[&str], iterations: us
 }
 
 pub fn reset_script(tools: &[Tool]) -> String {
-    let mut s = String::new();
+    // The system server can restart under the runs (the Windows runner's emulator: "Can't find
+    // service: settings"): the services every tool's launch needs, waited for first, at most a
+    // minute, before any run's timer.
+    let mut s = String::from(
+        "i=0; while [ $i -lt 60 ] && ! { service check activity | grep -q ': found' && service check package | grep -q ': found' && service check settings | grep -q ': found' && service check window | grep -q ': found'; }; do sleep 1; i=$((i+1)); done; ",
+    );
     for name in tools.iter().flat_map(|t| &t.agent_processes) {
         if name.contains('.') {
             s += &format!("am force-stop {name}; am force-stop {name}.test; ");
@@ -271,11 +276,72 @@ pub fn reset_script(tools: &[Tool]) -> String {
 }
 
 /// Samples the resident memory of the tool's device processes every half second while a run
-/// goes on, and keeps the highest total.
+/// goes on, and keeps the highest total. With a breakdown asked for (VIRTUOSO_BENCH_AGENT_MEMINFO,
+/// a diagnostic: off in field runs), also `dumpsys meminfo` of the first process at each new peak.
 pub struct AgentSampler {
     stop: Arc<AtomicBool>,
     peak: Arc<Mutex<Option<f64>>>,
+    breakdown: Arc<Mutex<Option<String>>>,
     handle: Option<std::thread::JoinHandle<()>>,
+}
+
+/// VIRTUOSO_BENCH_AGENT_MEMINFO's `value` set (not empty): the agents' memory broken down at
+/// their peaks.
+pub fn meminfo_wanted(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| !v.is_empty())
+}
+
+/// Whether a sample of `kb` calls for a breakdown: the first, or 1 MB past the last one taken.
+pub fn worth_a_breakdown(last_taken: Option<f64>, kb: f64) -> bool {
+    last_taken.is_none_or(|was| kb >= was + 1024.0)
+}
+
+/// One look at the agent's memory: its RSS from `ps` kept as the peak, and with a breakdown asked
+/// for, `dumpsys meminfo` of the first process at each new peak. `shell` runs a device command.
+pub struct Sample {
+    pub names: Vec<String>,
+    pub breakdown: bool,
+    pub taken: Option<f64>,
+    pub peak: Arc<Mutex<Option<f64>>>,
+    pub dump: Arc<Mutex<Option<String>>>,
+}
+
+impl Sample {
+    pub fn once(&mut self, shell: &dyn Fn(&str) -> Option<String>) {
+        let Some(kb) = shell("ps -A -o RSS,NAME").and_then(|ps| rss_of(&ps, &self.names)) else { return };
+        let peak = self.peak.lock().unwrap().map_or(kb, |old| old.max(kb));
+        *self.peak.lock().unwrap() = Some(peak);
+        let Some(name) = self.names.first().filter(|_| self.breakdown && worth_a_breakdown(self.taken, kb)) else { return };
+        // None taken (the device did not answer): the next sample asks again.
+        let Some(m) = shell(&breakdown_command(name)) else { return };
+        *self.dump.lock().unwrap() = Some(format!("{name} at {kb:.0} KB RSS\n{m}"));
+        self.taken = Some(kb);
+    }
+}
+
+/// The device command that breaks a process's memory down: `dumpsys meminfo` for an app, and for
+/// a process ActivityManager does not know (virtuoso's and speedrun's agents are app_process
+/// processes the shell starts: "No process found"), its own mappings from /proc, summed by name.
+pub fn breakdown_command(name: &str) -> String {
+    format!(
+        "m=$(dumpsys meminfo {name}); case \"$m\" in *\"No process found\"*) p=$(pidof {name}); \
+         echo \"smaps of {name} ($p)\"; cat /proc/$p/smaps_rollup; \
+         awk '/^[0-9a-f]+-/{{n=$6}} /^Rss:/{{r[n]+=$2}} END{{for(k in r) print r[k], k}}' /proc/$p/smaps | sort -rn | head -40;; \
+         *) echo \"$m\";; esac"
+    )
+}
+
+/// Where a run's breakdown is kept, beside its outputs.
+pub fn meminfo_file(outputs: &std::path::Path, scenario: &str, run: &str) -> std::path::PathBuf {
+    outputs.join("meminfo").join(format!("{}-{run}.txt", scenario.replace('/', "_")))
+}
+
+/// A run's breakdown, if one was taken, written beside its outputs (when they are kept).
+pub fn keep_breakdown(outputs: Option<&std::path::Path>, scenario: &str, run: &str, text: Option<String>) {
+    let (Some(out), Some(text)) = (outputs, text) else { return };
+    let f = meminfo_file(out, scenario, run);
+    let _ = f.parent().map(std::fs::create_dir_all);
+    let _ = std::fs::write(f, text);
 }
 
 /// The total RSS (KB) of the named processes in `ps -A -o RSS,NAME` output.
@@ -296,30 +362,34 @@ pub fn rss_of(ps: &str, names: &[String]) -> Option<f64> {
 }
 
 impl AgentSampler {
-    pub fn start(serial: &str, names: Vec<String>) -> AgentSampler {
+    pub fn start(serial: &str, names: Vec<String>, breakdown: bool) -> AgentSampler {
         let stop = Arc::new(AtomicBool::new(false));
         let peak = Arc::new(Mutex::new(None));
-        let (s, p, serial) = (stop.clone(), peak.clone(), serial.to_string());
+        let dump = Arc::new(Mutex::new(None));
+        let (s, p, d, serial) = (stop.clone(), peak.clone(), dump.clone(), serial.to_string());
         let handle = std::thread::spawn(move || {
+            let adb = |cmd: &str| Command::new("adb").args(["-s", &serial, "shell", cmd]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+            let mut sample = Sample { names, breakdown, taken: None, peak: p, dump: d };
             while !s.load(Ordering::Relaxed) {
-                if let Ok(out) = Command::new("adb").args(["-s", &serial, "shell", "ps -A -o RSS,NAME"]).output() {
-                    if let Some(kb) = rss_of(&String::from_utf8_lossy(&out.stdout), &names) {
-                        let mut g = p.lock().unwrap();
-                        *g = Some(g.map_or(kb, |old: f64| old.max(kb)));
-                    }
-                }
+                sample.once(&adb);
                 std::thread::sleep(Duration::from_millis(500));
             }
         });
-        AgentSampler { stop, peak, handle: Some(handle) }
+        AgentSampler { stop, peak, breakdown: dump, handle: Some(handle) }
     }
 
-    pub fn finish(mut self) -> Option<f64> {
+    pub fn finish(self) -> Option<f64> {
+        self.finish_with_breakdown().0
+    }
+
+    /// The peak, and the breakdown taken at it (with one asked for).
+    pub fn finish_with_breakdown(mut self) -> (Option<f64>, Option<String>) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
-        *self.peak.lock().unwrap()
+        let peak = *self.peak.lock().unwrap();
+        (peak, self.breakdown.lock().unwrap().take())
     }
 }
 
@@ -469,12 +539,26 @@ impl Plan<'_> {
 pub fn execute(plan: &Plan) -> Result<Vec<RunRecord>> {
     let mut runs = Vec::new();
     let tools: Vec<Tool> = plan.tools.iter().map(|t| t.on_device(plan.serial)).collect();
+    // Each virtuoso build's agent, from its version text: on Android a build pushes its own over
+    // another's, and a run that would do that is primed by an unrecorded run first.
+    let mut agents: BTreeMap<String, String> = BTreeMap::new();
     for tool in &tools {
         for i in 0..plan.version_runs {
             let m = measured(run(&tool.runner, &tool.version_argv, &tool.env, &tool.flows_dir));
+            agents.extend(agent_of(&m.output).map(|a| (tool.name.clone(), a.to_string())));
             runs.push(record(tool, "version", i, &m, None, m.exit == 0));
         }
     }
+    let android = plan.platform == crate::tools::Platform::Android;
+    // No recorded version runs (an A/B job's): the agent from one unrecorded.
+    if android && plan.version_runs == 0 {
+        for tool in tools.iter().filter(|t| !t.version_argv.is_empty()) {
+            let m = measured(run(&tool.runner, &tool.version_argv, &tool.env, &tool.flows_dir));
+            agents.extend(agent_of(&m.output).map(|a| (tool.name.clone(), a.to_string())));
+        }
+    }
+    // The agent the device holds: the last run's (a run of a build with none leaves it).
+    let mut on_device: Option<String> = None;
     let ios = plan.platform == crate::tools::Platform::Ios;
     // Whether the run before failed: on iOS the simulator is rebooted before the next run, what
     // the failure left (a system prompt) gone.
@@ -500,6 +584,9 @@ pub fn execute(plan: &Plan) -> Result<Vec<RunRecord>> {
                     let m = measured(run(&tool.runner, argv, &tool.env, dir));
                     failed = !passed(scenario, &m);
                     plan.keep(scenario, &format!("{}-warmup", tool.name), &m);
+                    if let Some(a) = agents.get(&tool.name) {
+                        on_device = Some(a.clone());
+                    }
                 }
                 Step::Run(t, i) => {
                     let (tool, (argv, dir)) = &active[t];
@@ -512,10 +599,23 @@ pub fn execute(plan: &Plan) -> Result<Vec<RunRecord>> {
                         let m = measured(run(&tool.runner, &argv, &tool.env, &dir));
                         plan.keep(scenario, &format!("{}-{i}-rewarm", tool.name), &m);
                     }
+                    // Android: another build's agent last on the device. This build's push and
+                    // its agent's first start go in an unrecorded run, as the warm-up's do in a
+                    // field run.
+                    let agent = agents.get(&tool.name);
+                    if android && agent.is_some() && agent != on_device.as_ref() {
+                        plan.reset();
+                        let m = measured(run(&tool.runner, &argv, &tool.env, &dir));
+                        plan.keep(scenario, &format!("{}-{i}-prime", tool.name), &m);
+                    }
+                    if let Some(a) = agent {
+                        on_device = Some(a.clone());
+                    }
                     plan.reset();
-                    let sampler = (scenario != "invalid" && samples_agent_memory(plan.platform, tool)).then(|| AgentSampler::start(plan.serial, tool.agent_processes.clone()));
+                    let sampler = (scenario != "invalid" && samples_agent_memory(plan.platform, tool)).then(|| AgentSampler::start(plan.serial, tool.agent_processes.clone(), meminfo_wanted(std::env::var_os("VIRTUOSO_BENCH_AGENT_MEMINFO").as_deref())));
                     let m = measured(run(&tool.runner, &argv, &tool.env, &dir));
-                    let agent = sampler.and_then(AgentSampler::finish);
+                    let (agent, breakdown) = sampler.map_or((None, None), AgentSampler::finish_with_breakdown);
+                    keep_breakdown(plan.outputs, scenario, &format!("{}-{i}", tool.name), breakdown);
                     let ok = passed(scenario, &m);
                     failed = !ok;
                     plan.keep(scenario, &format!("{}-{i}", tool.name), &m);
@@ -598,15 +698,24 @@ pub fn newest_build(repo: &std::path::Path, exe: &str) -> Option<std::path::Path
 /// Why the virtuoso builds being compared cannot share a device, if they cannot: each deletes
 /// the other's agent and pushes its own on every run. `versions` are (tool, `--version` text).
 pub fn agent_mismatch(versions: &[(String, String)]) -> Option<String> {
-    let agents: Vec<(&str, &str)> = versions
-        .iter()
-        .filter_map(|(tool, v)| Some((tool.as_str(), v.split("(agent ").nth(1)?.trim_end_matches(')').trim())))
-        .collect();
+    let agents: Vec<(&str, &str)> = versions.iter().filter_map(|(tool, v)| Some((tool.as_str(), agent_of(v)?))).collect();
     let first = agents.first()?;
     agents.iter().any(|(_, a)| a != &first.1).then(|| {
         let list: Vec<String> = agents.iter().map(|(t, a)| format!("{t}: {a}")).collect();
         format!("the virtuoso builds embed different agents ({}); build them with the same VIRTUOSO_AGENT_JAR", list.join(", "))
     })
+}
+
+/// The agent a virtuoso build embeds, from its `--version` text (`virtuoso 0.1.0 (agent 00aa)`).
+pub fn agent_of(version: &str) -> Option<&str> {
+    Some(version.split("(agent ").nth(1)?.split(')').next()?.trim())
+}
+
+/// Whether builds embedding different agents cannot be benchmarked together on the platform.
+/// Android: a run that finds another build's agent last on the device is primed by an
+/// unrecorded run of its own first (`execute`), so an A/B of an agent change can run there.
+pub fn agent_mismatch_refused(platform: crate::tools::Platform) -> bool {
+    platform == crate::tools::Platform::Ios
 }
 
 /// An app suite's flows, as `<suite>/<flow>` scenarios in name order: each `.yaml` in its flows
