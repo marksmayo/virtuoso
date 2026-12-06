@@ -290,7 +290,12 @@ struct MergedScreen: View {
                 Button("SIGN IN") { status = "Signed in" }
                     .buttonStyle(.borderedProminent)
             }
-            .accessibilityElement(children: .combine)
+            // One element whose label holds its children's texts, the button's among them, and
+            // no element for any child, as a React Native view marked `accessible` shows
+            // (tam/flattened_login). `.combine` would not do: it leaves the button, and each
+            // text, an element of its own as well.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Use tester, Email, Password, SIGN IN")
             Text(status).accessibilityIdentifier("merged-status")
             Spacer()
         }
