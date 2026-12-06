@@ -451,10 +451,11 @@ impl WebDevice {
                 let session = self.browser.cdp.call(None, "Target.attachToTarget", json!({"targetId": target, "flatten": true}))?["sessionId"].as_str().unwrap_or_default().to_string();
                 // Its events, the tracker (for its next documents, and its first should it have
                 // begun) and its screen together: one wait (Chrome takes them in order).
+                let tracker = tracker_js(self.browser.is_firefox());
                 let mut calls = vec![
                     ("Page.enable", json!({})),
-                    ("Page.addScriptToEvaluateOnNewDocument", json!({"source": TRACKER_JS})),
-                    ("Runtime.evaluate", json!({"expression": TRACKER_JS})),
+                    ("Page.addScriptToEvaluateOnNewDocument", json!({"source": tracker})),
+                    ("Runtime.evaluate", json!({"expression": tracker})),
                 ];
                 calls.extend(self.screen_calls());
                 self.browser.cdp.calls(Some(session.as_str()), &calls, &|_| false)?;
@@ -472,7 +473,7 @@ impl WebDevice {
             // script can have come after the page began).
             "Page.loadEventFired" if self.opening.as_ref().is_some_and(|(s, _)| e["sessionId"] == s.as_str()) => {
                 let (session, _) = self.opening.take().expect("opening");
-                self.browser.cdp.call(Some(&session), "Runtime.evaluate", json!({"expression": TRACKER_JS}))?;
+                self.browser.cdp.call(Some(&session), "Runtime.evaluate", json!({"expression": tracker_js(self.browser.is_firefox())}))?;
             }
             "Target.detachedFromTarget" | "Target.targetDestroyed" => {
                 let gone = p["targetId"].as_str().or_else(|| p["sessionId"].as_str()).unwrap_or_default();
@@ -567,18 +568,13 @@ impl WebDevice {
     /// Back after `n` frames, with the tracker's state and the screen as they then are, for
     /// the settle and the next read to take (`ahead`): one wait where those were three.
     fn land(&mut self, n: u32) -> Result<()> {
-        // After the frames, two tasks: a page renders what a scroll brought in in a task of its
-        // own after the scroll's frame (React's scheduler posts one), and a read in that frame
-        // still had the rows of before.
-        let looks = format!("r({{state: window.__virtuoso ? window.__virtuoso.state() : null, scrolls: window.__virtuoso ? window.__virtuoso.scrolls : null, screen: {}}})", *SCREEN_AS_JSON);
-        let hops = format!("{{ const after = window.__virtuoso && __virtuoso.after || (f => setTimeout(f, 0)); after(() => after(() => {looks})); }}");
-        let wait = (0..n).fold(hops, |inner, _| format!("requestAnimationFrame(() => {inner})"));
-        let mut v = self.evaluate(&format!("new Promise(r => {wait})"))?;
-        let at = self.round_trips();
+        let mut v = self.evaluate(&land_expression(n, screen_js(self.browser.is_firefox())))?;
         let mut take = |k: &str| v.as_object_mut().and_then(|o| o.remove(k));
         let state = take("state").unwrap_or(Value::Null);
         let scrolls = take("scrolls").and_then(|v| v.as_f64());
-        let screen = take("screen").map(screen_read).filter(Value::is_object);
+        let screen = take("screen");
+        let screen = screen.map(|s| self.or_read_whole(s)).transpose()?.map(screen_read).filter(Value::is_object);
+        let at = self.round_trips();
         self.ahead = Some(Ahead { at, state: Some(state), screen, settled: false });
         if self.wait_scrolls || self.android.is_some() {
             self.scroll_base = scrolls;
@@ -590,16 +586,28 @@ impl WebDevice {
     /// with a lookup next, the screen kept for that lookup (`ahead`). Null when the page cannot
     /// answer (no tracker yet, a navigation under way).
     fn wait_in_page(&mut self, quiet: Duration, up_to: Duration) -> Value {
-        let mut v = match self.evaluate(&until_expression(quiet, up_to, self.next_reads)) {
+        let screen = self.next_reads.then(|| screen_js(self.browser.is_firefox()));
+        let mut v = match self.evaluate(&until_expression(quiet, up_to, screen)) {
             Ok(v) if v.is_object() => v,
             _ => return Value::Null,
         };
         let mut take = |k: &str| v.as_object_mut().and_then(|o| o.remove(k));
         let state = take("state").unwrap_or(Value::Null);
-        if let Some(screen) = take("screen").map(screen_read).filter(Value::is_object) {
+        let screen = take("screen").and_then(|s| self.or_read_whole(s).ok());
+        if let Some(screen) = screen.map(screen_read).filter(Value::is_object) {
             self.ahead = Some(Ahead { at: self.round_trips(), state: None, screen: Some(screen), settled: true });
         }
         state
+    }
+
+    /// A read's screen as the page gave it; a Firefox page's without the screen read it was given
+    /// (`whole_if_missing`), read now with the whole script.
+    fn or_read_whole(&mut self, screen: Value) -> Result<Value> {
+        if !whole_if_missing(&screen) {
+            return Ok(screen);
+        }
+        let mut r = self.page_call("Runtime.evaluate", json!({"expression": *SCREEN_AS_JSON, "returnByValue": true}))?;
+        Ok(r.pointer_mut("/result/value").map(Value::take).unwrap_or(Value::Null))
     }
 
     /// What `ahead` holds of `pick`, while nothing has been sent to Chrome since it was had.
@@ -724,7 +732,7 @@ impl WebDevice {
         let attached = Instant::now();
         self.page = Some(Page { target, session });
         // Its events, the tracker and its screen together: one wait (Chrome takes them in order).
-        let mut calls = vec![("Page.enable", json!({})), ("Page.addScriptToEvaluateOnNewDocument", json!({"source": TRACKER_JS}))];
+        let mut calls = vec![("Page.enable", json!({})), ("Page.addScriptToEvaluateOnNewDocument", json!({"source": tracker_js(self.browser.is_firefox())}))];
         calls.extend(self.screen_calls());
         self.page_calls(&calls)?;
         Ok(attached)
@@ -962,8 +970,23 @@ impl LaunchSplit {
 
 /// A screen read that also brings the tracker's idle check (how long it took, capped or not),
 /// while a launch's settle is still to be seen.
-static SCREEN_WITH_IDLE: std::sync::LazyLock<String> =
-    std::sync::LazyLock::new(|| format!("[{}, window.__virtuoso ? [__virtuoso.idleTook, __virtuoso.idleCapped] : null]", *SCREEN_AS_JSON));
+static SCREEN_WITH_IDLE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| with_idle(&SCREEN_AS_JSON));
+
+/// Firefox's (see `screen_js`).
+static FIREFOX_SCREEN_WITH_IDLE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| with_idle(SCREEN_GIVEN));
+
+fn with_idle(screen: &str) -> String {
+    format!("[{screen}, window.__virtuoso ? [__virtuoso.idleTook, __virtuoso.idleCapped] : null]")
+}
+
+/// The screen read with the idle check, Firefox's or Chrome's.
+fn screen_with_idle(firefox: bool) -> &'static str {
+    if firefox {
+        FIREFOX_SCREEN_WITH_IDLE.as_str()
+    } else {
+        SCREEN_WITH_IDLE.as_str()
+    }
+}
 
 impl WebDevice {
     /// How the last navigation went.
@@ -1011,6 +1034,42 @@ pub fn screen_read(v: Value) -> Value {
 
 /// What a settle reads, installed in every page before its own scripts (see its own comment).
 const TRACKER_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/web_tracker.js"));
+
+/// Firefox's tracker: Chrome's, then the screen read defined for the page's reads to call by name
+/// (`SCREEN_GIVEN`). Defined outside the tracker's closure, it sees the page's globals as a read
+/// sent whole does; and it is defined once a document, not run.
+static FIREFOX_TRACKER_JS: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| format!("{TRACKER_JS}\nif (window.__virtuoso && !__virtuoso.screenJson) __virtuoso.screenJson = () => {};", *SCREEN_AS_JSON));
+
+/// The tracker a page is given: Firefox's carries the screen read.
+fn tracker_js(firefox: bool) -> &'static str {
+    if firefox {
+        FIREFOX_TRACKER_JS.as_str()
+    } else {
+        TRACKER_JS
+    }
+}
+
+/// Firefox: a read calls the screen read the page was given (`FIREFOX_TRACKER_JS`) by name. Sent
+/// whole, its 8.5 KB were parsed, passed on to the page's process and compiled there afresh at
+/// every read (Chrome keeps what it compiled: #31 measured 0.1 ms or less there). 0 where the page
+/// has it not (a document the tracker never reached, a page that took it away): that page is then
+/// read whole.
+const SCREEN_GIVEN: &str = "(window.__virtuoso && __virtuoso.screenJson ? __virtuoso.screenJson() : 0)";
+
+/// A screen read's expression: Firefox's calls the one the page was given, Chrome's is sent whole.
+fn screen_js(firefox: bool) -> &'static str {
+    if firefox {
+        SCREEN_GIVEN
+    } else {
+        SCREEN_AS_JSON.as_str()
+    }
+}
+
+/// Whether a read came back as `SCREEN_GIVEN`'s 0: a page without the read it was given.
+fn whole_if_missing(v: &Value) -> bool {
+    v.as_f64() == Some(0.0)
+}
 
 /// How often a settle looks at a busy page (in the page itself: no round trip), and for a
 /// tracker not there yet.
@@ -1096,10 +1155,10 @@ pub fn still(state: &Value, no_change: Duration) -> (bool, bool) {
 const UNTIL_STRETCH: Duration = Duration::from_secs(2);
 
 /// The expression a settle waits in the page with: the tracker's `until`, answering
-/// `{state, screen}`, the screen read only once still and only when `with_screen` (a lookup is
-/// next). Null before the tracker is there.
-fn until_expression(quiet: Duration, up_to: Duration, with_screen: bool) -> String {
-    let screen = if with_screen { SCREEN_AS_JSON.as_str() } else { "null" };
+/// `{state, screen}`, the screen read (`screen`'s) only once still and only when given (a lookup
+/// is next). Null before the tracker is there.
+fn until_expression(quiet: Duration, up_to: Duration, screen: Option<&str>) -> String {
+    let screen = screen.unwrap_or("null");
     format!(
         "window.__virtuoso && __virtuoso.until ? __virtuoso.until({}, {}, {}).then(([s, still]) => ({{state: s, screen: still ? {screen} : null}})) : null",
         quiet.as_millis(),
@@ -1114,7 +1173,7 @@ fn until_expression(quiet: Duration, up_to: Duration, with_screen: bool) -> Stri
 /// since: its change count, and whether the page had changed then (it is then looked at no
 /// sooner than `SAME_LOOK` on: its changes are not what the wait is for). With none, the page
 /// is given a poll's time (or a change) first. Null before the tracker is there.
-pub fn next_expression(wait: Duration, after: Option<(u64, bool)>) -> String {
+pub fn next_expression(wait: Duration, after: Option<(u64, bool)>, screen: &str) -> String {
     let ms = |d: Duration| d.as_millis();
     let (cap, since, floor) = match after {
         Some((seq, changed)) => (wait.min(SAME_LOOK), seq.to_string(), if changed { wait.min(SAME_LOOK) } else { Duration::ZERO }),
@@ -1124,8 +1183,20 @@ pub fn next_expression(wait: Duration, after: Option<(u64, bool)>) -> String {
         "window.__virtuoso && __virtuoso.next ? (() => {{ const v = __virtuoso, was = {since} === null ? v.seq : {since}; return v.next({}, was, {}).then(() => [v.seq, v.seq !== was, {}]); }})() : null",
         ms(cap),
         ms(floor),
-        SCREEN_AS_JSON.as_str()
+        screen
     )
+}
+
+/// The expression a scroll's landing waits in the page with: back after `n` frames, with the
+/// tracker's state and the screen (`screen`'s read) as they then are.
+fn land_expression(n: u32, screen: &str) -> String {
+    // After the frames, two tasks: a page renders what a scroll brought in in a task of its
+    // own after the scroll's frame (React's scheduler posts one), and a read in that frame
+    // still had the rows of before.
+    let looks = format!("r({{state: window.__virtuoso ? window.__virtuoso.state() : null, scrolls: window.__virtuoso ? window.__virtuoso.scrolls : null, screen: {screen}}})");
+    let hops = format!("{{ const after = window.__virtuoso && __virtuoso.after || (f => setTimeout(f, 0)); after(() => after(() => {looks})); }}");
+    let wait = (0..n).fold(hops, |inner, _| format!("requestAnimationFrame(() => {inner})"));
+    format!("new Promise(r => {wait})")
 }
 
 /// The screen script's answer as a tree: one element per node, the tag as its class (one shared
@@ -1630,15 +1701,22 @@ impl Device for WebDevice {
                 }
                 // While a launch's settle is still to be seen, the read brings the idle check.
                 None if self.launch_untold => {
-                    let mut r = self.page_call("Runtime.evaluate", json!({"expression": *SCREEN_WITH_IDLE, "returnByValue": true}))?;
+                    let mut r = self.page_call("Runtime.evaluate", json!({"expression": screen_with_idle(self.browser.is_firefox()), "returnByValue": true}))?;
                     // [screen, idle] (null under a dialog, which the read then sees).
                     let pair = r.pointer_mut("/result/value").filter(|v| v.is_array()).map(|v| (v[1].take(), v[0].take()));
                     let (idle, screen) = pair.unwrap_or((Value::Null, Value::Null));
                     self.see_idle(&idle, 0);
-                    r["result"]["value"] = screen;
+                    r["result"]["value"] = self.or_read_whole(screen)?;
                     r
                 }
-                None => self.page_call("Runtime.evaluate", json!({"expression": *SCREEN_AS_JSON, "returnByValue": true}))?,
+                None => {
+                    let r = self.page_call("Runtime.evaluate", json!({"expression": screen_js(self.browser.is_firefox()), "returnByValue": true}))?;
+                    if r.pointer("/result/value").is_some_and(whole_if_missing) {
+                        self.page_call("Runtime.evaluate", json!({"expression": *SCREEN_AS_JSON, "returnByValue": true}))?
+                    } else {
+                        r
+                    }
+                }
             };
             if self.dialog.is_none() {
                 let mut v = v;
@@ -1671,10 +1749,12 @@ impl Device for WebDevice {
         // (A read a settle brought, still to be taken, is the look.)
         let held = self.ahead.as_ref().is_some_and(|a| a.screen.is_some() && a.at == at);
         if self.dialog.is_none() && !held && !self.launch_untold {
-            let v = self.page_call("Runtime.evaluate", json!({"expression": next_expression(wait, watch.map(|w| (w.1, w.2))), "returnByValue": true, "awaitPromise": true}));
+            let next = next_expression(wait, watch.map(|w| (w.1, w.2)), screen_js(self.browser.is_firefox()));
+            let v = self.page_call("Runtime.evaluate", json!({"expression": next, "returnByValue": true, "awaitPromise": true}));
             if let Ok(Value::Array(mut look)) = v.and_then(evaluated) {
                 if let (Some(seq), Some(changed), true) = (look[0].as_u64(), look[1].as_bool(), look.len() == 3) {
-                    let tree = self.read(screen_read(look[2].take()))?;
+                    let screen = self.or_read_whole(look[2].take())?;
+                    let tree = self.read(screen_read(screen))?;
                     self.watch = Some((self.round_trips(), seq, changed));
                     return Ok(tree);
                 }
@@ -2500,7 +2580,7 @@ mod tests {
     fn a_waits_look_waits_for_a_change_its_cap_and_its_floor_as_the_look_before_went() {
         let ms = Duration::from_millis;
         let call = |wait, after| {
-            let e = next_expression(ms(wait), after);
+            let e = next_expression(ms(wait), after, screen_js(false));
             let args = e.split("v.next(").nth(1).unwrap().split(')').next().unwrap().to_string();
             (e.contains("was = null === null ? v.seq : null"), args)
         };
@@ -2509,7 +2589,7 @@ mod tests {
         assert_eq!(call(4, None), (true, "4, was, 4".to_string()));
         // After a look at a page that had not changed: its next change at once, or 30 ms.
         assert_eq!(call(200, Some((7, false))), (false, "30, was, 0".to_string()));
-        assert!(next_expression(ms(200), Some((7, false))).contains("was = 7 === null ? v.seq : 7"));
+        assert!(next_expression(ms(200), Some((7, false)), screen_js(false)).contains("was = 7 === null ? v.seq : 7"));
         // After one that had (and not to what the wait is for): no sooner than 30 ms on.
         assert_eq!(call(200, Some((7, true))), (false, "30, was, 30".to_string()));
         assert_eq!(call(12, Some((7, true))), (false, "12, was, 12".to_string()));
@@ -2627,7 +2707,7 @@ mod tests {
 
     #[test]
     fn the_scripts_go_into_the_binary_without_comments_or_indentation() {
-        for js in [SCREEN_JS, TRACKER_JS] {
+        for js in [SCREEN_JS, TRACKER_JS, tracker_js(true)] {
             assert!(js.lines().all(|l| !l.trim_start().starts_with("//")), "a comment line in {js:.80}");
             assert!(js.lines().all(|l| !l.starts_with(' ')), "an indented line in {js:.80}");
             assert!(js.contains("window") || js.contains("document"), "the script itself is there");
@@ -2699,12 +2779,39 @@ mod tests {
     }
 
     #[test]
+    fn firefox_reads_call_the_screen_read_each_page_was_given_and_chrome_sends_it_whole() {
+        // Firefox: the tracker its pages are given carries the screen read, defined once a
+        // document; each read calls it by name (0 where the page has it not, then read whole).
+        let ms = Duration::from_millis;
+        assert_eq!(tracker_js(false), TRACKER_JS, "Chrome's tracker as it was");
+        let given = tracker_js(true);
+        assert!(given.starts_with(TRACKER_JS) && given.contains(SCREEN_JS), "{given:.80}");
+        assert_eq!(screen_js(false), SCREEN_AS_JSON.as_str(), "Chrome's read sent whole");
+        assert_eq!(screen_with_idle(false), SCREEN_WITH_IDLE.as_str());
+        let firefox = [
+            screen_js(true).to_string(),
+            screen_with_idle(true).to_string(),
+            until_expression(ms(30), ms(2000), Some(screen_js(true))),
+            next_expression(ms(200), None, screen_js(true)),
+            land_expression(2, screen_js(true)),
+        ];
+        for e in firefox {
+            assert!(!e.contains(SCREEN_JS), "no screen source sent: {e:.120}");
+            assert!(e.contains("__virtuoso.screenJson()"), "{e}");
+        }
+        assert!(land_expression(2, screen_js(false)).contains(SCREEN_JS), "Chrome's land reads whole");
+        assert_eq!(whole_if_missing(&json!(0)), true, "a page without it");
+        assert_eq!(whole_if_missing(&json!("{}")), false);
+        assert_eq!(whole_if_missing(&Value::Null), false, "a read under a dialog, or none");
+    }
+
+    #[test]
     fn a_settle_waits_in_the_page_its_quiet_its_stretch_and_its_poll_with_the_screen_only_when_asked() {
         let ms = Duration::from_millis;
-        let with = until_expression(ms(30), ms(2000), true);
+        let with = until_expression(ms(30), ms(2000), Some(screen_js(false)));
         assert!(with.contains("__virtuoso.until(30, 2000, 10)"), "{with}");
         assert!(with.contains(SCREEN_JS), "the screen, once still, for the lookup next");
-        let without = until_expression(ms(0), ms(500), false);
+        let without = until_expression(ms(0), ms(500), None);
         assert!(without.contains("__virtuoso.until(0, 500, 10)"), "{without}");
         assert!(!without.contains(SCREEN_JS), "no screen read with no lookup next");
     }
