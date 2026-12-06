@@ -278,6 +278,9 @@ mod unix {
 /// time (the tests run so) and the harness's other children (adb) are never taken, and the
 /// collection gives up KILL_WAIT after the kill. A process that left the session and ended
 /// before the tool did is a zombie whose environment can no longer be read: it is missed.
+/// One caught mid-exec shows an empty environment until the new program's is set up: a child of
+/// the harness's that shows none is looked at again, as it may be the run's, before the
+/// collection ends.
 #[cfg(target_os = "linux")]
 mod linux {
     use anyhow::Result;
@@ -341,7 +344,8 @@ mod linux {
         let give_up = kill_at + KILL_WAIT;
         loop {
             let mut left = 0;
-            for p in members(run, tag.as_bytes(), &mut known) {
+            let (found, unknown) = members(run, me, tag.as_bytes(), &mut known);
+            for p in found {
                 if p.ppid == me {
                     if let Some((cpu, kb)) = reap(p.pid) {
                         got.cpu_ms += cpu;
@@ -356,7 +360,7 @@ mod linux {
                     unsafe { libc::kill(p.pid, libc::SIGKILL) };
                 }
             }
-            if left == 0 || Instant::now() >= give_up {
+            if (left == 0 && unknown == 0) || Instant::now() >= give_up {
                 return got;
             }
             std::thread::sleep(POLL);
@@ -369,30 +373,49 @@ mod linux {
         start: u64,
     }
 
-    /// The run's processes, the tool's own left out. `known` remembers each one found (by ID and
-    /// start time, against a reused ID): a zombie no longer shows its environment.
-    fn members(run: libc::pid_t, tag: &[u8], known: &mut HashSet<(libc::pid_t, u64)>) -> Vec<Proc> {
+    /// The run's processes, the tool's own left out, and how many children of the harness (`me`)
+    /// can't be told yet: running, with no environment to show (mid-exec). `known` remembers each
+    /// one found (by ID and start time, against a reused ID): a zombie no longer shows its
+    /// environment.
+    fn members(run: libc::pid_t, me: libc::pid_t, tag: &[u8], known: &mut HashSet<(libc::pid_t, u64)>) -> (Vec<Proc>, usize) {
         let mut out = Vec::new();
+        let mut unknown = 0;
         for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
             let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<libc::pid_t>().ok()) else { continue };
-            let Some((ppid, group, session, start)) = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|s| stat(&s)) else { continue };
-            if pid != run && (session == run || group == run || known.contains(&(pid, start)) || tagged(pid, tag)) {
+            let Some((state, ppid, group, session, start)) = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|s| stat(&s)) else { continue };
+            if pid == run {
+                continue;
+            }
+            let ours = session == run || group == run || known.contains(&(pid, start)) || match tagged(pid, tag) {
+                Some(t) => t,
+                None => {
+                    unknown += usize::from(ppid == me && state != 'Z');
+                    false
+                }
+            };
+            if ours {
                 known.insert((pid, start));
                 out.push(Proc { pid, ppid, start });
             }
         }
-        out
+        (out, unknown)
     }
 
-    /// From /proc/<pid>/stat: parent, process group, session and start time.
-    fn stat(s: &str) -> Option<(libc::pid_t, libc::pid_t, libc::pid_t, u64)> {
+    /// From /proc/<pid>/stat: state, parent, process group, session and start time.
+    fn stat(s: &str) -> Option<(char, libc::pid_t, libc::pid_t, libc::pid_t, u64)> {
         // After the parenthesised name: state, ppid, pgrp, session, ..., starttime (the 20th).
         let f: Vec<&str> = s.get(s.rfind(')')? + 1..)?.split_whitespace().collect();
-        Some((f.get(1)?.parse().ok()?, f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?, f.get(19)?.parse().ok()?))
+        Some((f.first()?.chars().next()?, f.get(1)?.parse().ok()?, f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?, f.get(19)?.parse().ok()?))
     }
 
-    fn tagged(pid: libc::pid_t, tag: &[u8]) -> bool {
-        std::fs::read(format!("/proc/{pid}/environ")).is_ok_and(|env| env.split(|b| *b == 0).any(|v| v == tag))
+    /// Whether the process carries the run's tag; None when it shows no environment at all
+    /// (mid-exec, a zombie or a kernel thread), Some(false) when it can't be read (another user's).
+    fn tagged(pid: libc::pid_t, tag: &[u8]) -> Option<bool> {
+        match std::fs::read(format!("/proc/{pid}/environ")) {
+            Ok(env) if env.is_empty() => None,
+            Ok(env) => Some(env.split(|b| *b == 0).any(|v| v == tag)),
+            Err(_) => Some(false),
+        }
     }
 
     /// The CPU time (ms) and peak memory (KB) of one of our children, once it has ended.
