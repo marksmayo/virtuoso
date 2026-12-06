@@ -19,6 +19,8 @@ struct FixtureApp: App {
                     NavigationLink("Stubborn") { KeyboardScreen(closesOnTouch: false) }
                     NavigationLink("Middle") { MiddleButtonScreen(closesOnTouch: false) }
                     NavigationLink("Middle touch") { MiddleButtonScreen(closesOnTouch: true) }
+                    NavigationLink("Confetti") { ConfettiScreen() }
+                    NavigationLink("Scroll touch") { ScrollTouchScreen() }
                     AppearanceText()
                     if !link.isEmpty { Text("Opened \(link)") }
                     // A launch argument `-greeting X` is a user default, as on any iOS app.
@@ -115,7 +117,9 @@ struct KeyboardScreen: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .focused($focused)
-                    .accessibilityIdentifier("wizard-email")
+                    // Each screen's field its own id: hideKeyboard remembers per field what
+                    // closed its keyboard, and that nothing does.
+                    .accessibilityIdentifier(closesOnTouch ? "wizard-email" : "stubborn-email")
                 Color.clear
                     .frame(height: 600)
                     .contentShape(Rectangle())
@@ -127,6 +131,42 @@ struct KeyboardScreen: View {
         }
         .scrollDismissesKeyboard(.never)
         .navigationTitle(closesOnTouch ? "Wizard" : "Stubborn")
+    }
+}
+
+/// A field at the top of a long scroll view, under a line that says whether the keyboard is up
+/// (speedrun's Inputs screen: keyboardDismissMode on-drag, keyboardShouldPersistTaps handled):
+/// a drag of the view or a tap beside the field closes the keyboard. A bar over the keyboard
+/// that does not scroll takes the drag from just above it, and Return submits: only a touch
+/// beside closes it, and one that scrolls the view moves the top line.
+struct ScrollTouchScreen: View {
+    @State private var text = ""
+    @State private var submitted = 0
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Keyboard: \(focused ? "shown" : "hidden")").accessibilityIdentifier("scroll-touch-state")
+                TextField("Scroll touch field", text: $text)
+                    .onSubmit { submitted += 1 }
+                    .focused($focused)
+                    .accessibilityIdentifier("scroll-touch-field")
+                Text("Submitted \(submitted)")
+                // Beside the field: a tap here closes the keyboard (a tap does not keep the view
+                // from scrolling, as a drag gesture would).
+                Color.clear
+                    .frame(height: 1600)
+                    .contentShape(Rectangle())
+                    .onTapGesture { focused = false }
+            }
+            .padding(24)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .safeAreaInset(edge: .bottom) {
+            Color.gray.opacity(0.3).frame(height: 60)
+        }
+        .navigationTitle("Scroll touch")
     }
 }
 
@@ -204,5 +244,63 @@ struct LongList: View {
             Text("Row \(i)").accessibilityIdentifier("row-\(i)")
         }
         .navigationTitle("Long list")
+    }
+}
+
+/// A Throw button whose tap counts and throws confetti for three seconds: 40 pieces with no id
+/// or label, thrown anew every 30 ms, each an accessibility element (an Other, as React Native's
+/// views are), as the benchmark app's confetti scene.
+struct ConfettiScreen: View {
+    @State private var thrown = 0
+    @State private var until = Date.distantPast
+
+    var body: some View {
+        ZStack {
+            Pieces(until: until).allowsHitTesting(false)
+            VStack(spacing: 16) {
+                Button("Throw") {
+                    thrown += 1
+                    until = Date(timeIntervalSinceNow: 3)
+                }
+                Text("Thrown: \(thrown)")
+            }
+        }
+        .navigationTitle("Confetti")
+    }
+
+    struct Pieces: UIViewRepresentable {
+        let until: Date
+
+        func makeUIView(context: Context) -> UIView {
+            let v = UIView()
+            context.coordinator.view = v
+            context.coordinator.timer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { _ in context.coordinator.tick() }
+            return v
+        }
+
+        func updateUIView(_ v: UIView, context: Context) {
+            context.coordinator.until = until
+        }
+
+        func makeCoordinator() -> Coordinator { Coordinator() }
+
+        final class Coordinator {
+            weak var view: UIView?
+            var timer: Timer?
+            var until = Date.distantPast
+            deinit { timer?.invalidate() }
+
+            func tick() {
+                guard let v = view else { return }
+                v.subviews.forEach { $0.removeFromSuperview() }
+                guard Date() < until else { return }
+                for _ in 0..<40 {
+                    let p = UIView(frame: CGRect(x: .random(in: 0...max(v.bounds.width - 8, 1)), y: .random(in: 0...max(v.bounds.height - 8, 1)), width: 8, height: 8))
+                    p.backgroundColor = [.systemRed, .systemBlue, .systemGreen, .systemYellow].randomElement()
+                    p.isAccessibilityElement = true
+                    v.addSubview(p)
+                }
+            }
+        }
     }
 }

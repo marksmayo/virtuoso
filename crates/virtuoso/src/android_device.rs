@@ -196,6 +196,10 @@ pub fn launch_script(app: &str, activity: Option<&str>, o: &LaunchOptions) -> St
     script
 }
 
+/// The largest file addMedia sends through the adb server from memory; a bigger one (a long
+/// video) goes by `adb push`, which streams it.
+const WIRE_PUSH_MAX: u64 = 16 * 1024 * 1024;
+
 /// A shell command's output, through the adb server directly when it answers, else `adb shell`.
 fn side_shell(wire: &crate::adb_wire::AdbWire, adb: &Adb, cmd: &str) -> Result<String> {
     match wire.shell(&adb.serial, cmd) {
@@ -206,6 +210,12 @@ fn side_shell(wire: &crate::adb_wire::AdbWire, adb: &Adb, cmd: &str) -> Result<S
         }
         Err(_) => adb.shell(cmd),
     }
+}
+
+/// What `am start -W` said about the start itself (its status and times, in ms), from a
+/// launch's output: the device's share of a launch, for the trace.
+fn am_start_times(out: &str) -> Vec<&str> {
+    out.lines().map(str::trim).filter(|l| ["Status:", "LaunchState:", "TotalTime:", "WaitTime:"].iter().any(|k| l.starts_with(k))).collect()
 }
 
 fn not_launchable(app: &str) -> String {
@@ -232,6 +242,16 @@ fn action_done(action: &Value, reply: &Value) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+/// A request sent again to the agent started in place of a lost one. Typing goes on from what
+/// the field shows: the lost agent may have typed some of it, and all of it again typed those
+/// keys twice.
+fn resent(mut req: Value) -> Value {
+    if req["op"] == "type" {
+        req["resume"] = json!(true);
+    }
+    req
 }
 
 /// A settle request: done once no UI event has come for SETTLE_QUIET_MS (or none at all for
@@ -351,12 +371,17 @@ pub struct AndroidDevice {
     types_next: bool,
     /// The text the next step waits to see (`next_step_expects`).
     expect_next: Option<String>,
+    /// The app a deep link was opened into, for the settle that goes with it
+    /// (`open_link_and_settle`).
+    link_app: Option<String>,
     /// The screen the last settle brought, with the request count then and its event count:
     /// the next read's, when no request went in between.
     kept: Option<(u64, ScreenTree, Option<u64>)>,
     /// The tree the last screen() gave out, with the request count then: while no request goes
     /// in between and no event comes (`last_seq`), the next read is that tree again.
     last_read: Option<(u64, ScreenTree)>,
+    /// The connect's steps, marked on stderr when traced (VIRTUOSO_DEBUG).
+    steps: crate::phases::Steps,
 }
 
 impl AndroidDevice {
@@ -369,12 +394,14 @@ impl AndroidDevice {
     /// `animations_off` turns the device's animations off before either does anything.
     pub fn connect_with(serial: &str, animations_off: bool) -> Result<Self> {
         let adb = Adb::new(serial);
+        let steps = crate::phases::Steps::new(Instant::now(), *TRACE);
         let starting = {
             let adb = adb.clone();
-            std::thread::spawn(move || AndroidAgent::start_with(&adb, animations_off))
+            std::thread::spawn(move || AndroidAgent::start_traced(&adb, animations_off, steps))
         };
         let mut d = Self::on(adb, Boot::Starting(starting), crate::android::Display::default());
         d.animations_off = animations_off;
+        d.steps = steps;
         Ok(d)
     }
 
@@ -405,7 +432,10 @@ impl AndroidDevice {
     fn agent(&mut self) -> Result<&mut AndroidAgent> {
         if let Boot::Starting(_) = self.agent {
             let Boot::Starting(starting) = std::mem::replace(&mut self.agent, Boot::Failed(String::new())) else { unreachable!() };
-            match starting.join().map_err(|_| anyhow!("starting the agent panicked")).and_then(|r| r) {
+            self.steps.mark("waiting on the agent");
+            let joined = starting.join();
+            self.steps.mark("agent joined");
+            match joined.map_err(|_| anyhow!("starting the agent panicked")).and_then(|r| r) {
                 Ok(agent) => {
                     let display = agent.display();
                     (self.width, self.height, self.rotation) = (display.width, display.height, display.rotation);
@@ -442,12 +472,14 @@ impl AndroidDevice {
             pending: None,
             types_next: false,
             expect_next: None,
+            link_app: None,
             requests: 0,
             last_seq: None,
             keyboard_up: None,
             read_next: false,
             kept: None,
             last_read: None,
+            steps: crate::phases::Steps::off(),
         }
     }
 
@@ -524,7 +556,7 @@ impl AndroidDevice {
                     eprintln!("[trace] agent lost ({e:#}): restarting it");
                 }
                 self.agent()?.restart().map_err(|start| anyhow!("{e:#}; restarting the agent failed: {start:#}"))?;
-                self.call_once(req)
+                self.call_once(resent(req))
             }
             r => r,
         }
@@ -878,8 +910,13 @@ impl Device for AndroidDevice {
             self.flush()?;
             return Ok(Settled { changed: true, timed_out: false });
         }
-        let settle = self.settle_req(no_change, timeout);
+        let mut settle = self.settle_req(no_change, timeout);
         self.types_next = false;
+        // After a deep link into the app: settled once its window is in front and quiet
+        // (Settle.LINK_QUIET_MS), the app's main thread not waited for too.
+        if let Some(app) = self.link_app.take() {
+            settle["link"] = json!(app);
+        }
         if self.read_next {
             // The screen comes back with the settle: parsed straight into a tree, and kept.
             let action = self.pending.take();
@@ -947,7 +984,9 @@ impl Device for AndroidDevice {
             // with it (both mostly wait on the device), animations turned off first as the
             // agent's start does. The windows are looked at once the agent is up.
             let prep = if self.animations_off { format!("{}; ", crate::android::animations_off_script()) } else { String::new() };
+            self.steps.mark("launch over adb began");
             let out = side_shell(&self.wire, &self.adb, &format!("{prep}( {script} ); echo \"exit $?\""))?;
+            self.steps.mark("am start returned");
             let (out, code) = match out.trim_end().rsplit_once('\n') {
                 Some((out, last)) => (out, last.trim().strip_prefix("exit ").and_then(|c| c.parse::<i64>().ok())),
                 None => ("", out.trim().strip_prefix("exit ").and_then(|c| c.parse::<i64>().ok())),
@@ -959,6 +998,7 @@ impl Device for AndroidDevice {
             self.call(json!({"op": "exec", "argv": ["sh", "-c", script], "mark": true, "then": {"op": "windows"}}))?
         };
         let out = r["out"].as_str().unwrap_or("");
+        self.steps.mark(&format!("am start said: {}", am_start_times(out).join(", ")));
         if let Some(a) = out.lines().find_map(|l| l.strip_prefix("launcher ")) {
             self.launchers.insert(app.to_string(), a.trim().to_string());
         }
@@ -1005,6 +1045,18 @@ impl Device for AndroidDevice {
         // Held, marking the settle's start: the runner's settle goes with it. A failed start
         // is reported after that settle.
         self.act(json!({"op": "exec", "mark": true, "argv": argv}))
+    }
+
+    /// A deep link into the app (not a browser's) settles once the app's window is in front
+    /// and no event has come for a moment: a screen still loading kept a React Native app's
+    /// main thread busy 0.15-2.4 s past its last event (WHPX), which the usual settle waits out.
+    /// The next step's lookup waits for its element itself.
+    fn open_link_and_settle(&mut self, link: &str, app: Option<&str>, browser: bool, no_change: Duration, timeout: Duration) -> Result<Settled> {
+        self.open_link(link, app, browser)?;
+        self.link_app = app.filter(|_| !browser).map(String::from);
+        let settled = self.settle(no_change, timeout);
+        self.link_app = None;
+        settled
     }
 
     /// The windows say whether a keyboard is up (a few ms); only when none is does a field's
@@ -1143,7 +1195,17 @@ impl Device for AndroidDevice {
             let ext = f.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
             let video = matches!(ext.as_deref(), Some("mp4" | "mov" | "3gp" | "webm" | "mkv"));
             let remote = format!("/sdcard/{}/{name}", if video { "Movies" } else { "Pictures" });
-            self.adb.run(&["push", &f.to_string_lossy(), &remote])?;
+            // Through the adb server, as the agent's jar goes: an `adb push` is an adb process
+            // started for each file (~60 ms on Windows). With the file's own modification time,
+            // as adb sends it. By `adb push` still when the server does not take it, and for a
+            // file too big to hold in memory twice over.
+            let sent = std::fs::metadata(f).ok().filter(|m| m.len() <= WIRE_PUSH_MAX).and_then(|m| {
+                let mtime = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as u32;
+                self.wire.push_at(&self.adb.serial, &std::fs::read(f).ok()?, &remote, 0o644, mtime).ok()
+            });
+            if sent.is_none() {
+                self.adb.run(&["push", &f.to_string_lossy(), &remote])?;
+            }
             let _ = self.exec(&["cmd", "activity", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", &format!("file://{remote}")]);
         }
         Ok(())
@@ -1244,5 +1306,27 @@ pub fn keycode(k: Key) -> i32 {
         Key::MediaPrevious => 88,
         Key::MediaRewind => 89,
         Key::MediaFastForward => 90,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_launchs_trace_keeps_what_am_start_said_about_its_own_time() {
+        let out = "launcher com.android.settings/.Settings\nStarting: Intent { act=android.intent.action.MAIN }\nStatus: ok\nLaunchState: COLD\nActivity: com.android.settings/.Settings\nTotalTime: 1450\nWaitTime: 1463\nComplete";
+        assert_eq!(am_start_times(out), vec!["Status: ok", "LaunchState: COLD", "TotalTime: 1450", "WaitTime: 1463"]);
+        assert!(am_start_times("launcher x/.Y").is_empty());
+    }
+
+    #[test]
+    fn only_typing_sent_again_goes_on_from_what_the_field_shows() {
+        // The lost agent may have typed some of it: all of it again typed those keys twice.
+        let again = resent(json!({"op": "type", "text": "sneaker"}));
+        assert_eq!(again, json!({"op": "type", "text": "sneaker", "resume": true}));
+        // Anything else goes again as it was.
+        let read = json!({"op": "screen", "fresh": true});
+        assert_eq!(resent(read.clone()), read);
     }
 }
