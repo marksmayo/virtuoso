@@ -47,8 +47,9 @@ pub fn find_firefox() -> Result<PathBuf> {
 /// thrown away; the memory cache still caches within the run), no background network services
 /// (remote settings, studies, captive-portal and connectivity checks, safe browsing, update and
 /// region checks), no animations in the browser's own UI, no form autofill or password manager,
-/// no hang monitor, and no accessibility engine a host's client would start (virtuoso reads the
-/// page itself).
+/// no hang monitor, no accessibility engine a host's client would start (virtuoso reads the
+/// page itself), and no telemetry set up (not unified, a release build's is off: the profile
+/// never reports, and the remote agent's turning uploads off no longer sends a deletion request).
 const PREFS: &str = r#"user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("dom.ipc.processPrelaunch.enabled", false);
 user_pref("fission.webContentIsolationStrategy", 0);
@@ -90,6 +91,7 @@ user_pref("extensions.update.enabled", false);
 user_pref("extensions.systemAddon.update.enabled", false);
 user_pref("browser.topsites.contile.enabled", false);
 user_pref("toolkit.telemetry.archive.enabled", false);
+user_pref("toolkit.telemetry.unified", false);
 user_pref("toolkit.cosmeticAnimations.enabled", false);
 user_pref("extensions.formautofill.addresses.enabled", false);
 user_pref("extensions.formautofill.creditCards.enabled", false);
@@ -633,6 +635,16 @@ mod tests {
             ] {
                 assert!(p.contains(pref), "{pref}");
             }
+        }
+    }
+
+    #[test]
+    fn a_profile_starts_with_firefoxs_telemetry_recording_off() {
+        // A throwaway profile reports nothing (the remote agent turns uploads off), so nothing it
+        // records is ever read. Not unified, a release build's telemetry is off: the parent sets
+        // none of it up, and no content process records.
+        for p in [prefs(None), prefs(Some(&crate::web::emulation("pixel-7").unwrap()))] {
+            assert!(p.contains(r#"user_pref("toolkit.telemetry.unified", false);"#), "{p}");
         }
     }
 

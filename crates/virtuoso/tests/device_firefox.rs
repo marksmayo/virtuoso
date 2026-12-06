@@ -224,3 +224,20 @@ fn a_firefox_running_elsewhere_is_driven_over_bidi_from_its_url() {
     let tree = b.cdp.call(None, "Target.getTargets", json!({})).unwrap();
     assert!(tree["targetInfos"].as_array().is_some_and(|t| !t.is_empty()), "{tree}");
 }
+
+#[test]
+fn a_launched_firefox_records_no_telemetry_of_its_own() {
+    // A throwaway profile reports nothing, so its telemetry is never set up: none of its session
+    // state or pings (the remote agent turning uploads off made a deletion request each launch).
+    let Some(path) = firefox() else { return };
+    let mut b = virtuoso::chrome::Browser::firefox(&path, true).unwrap();
+    let profile = b.profile().unwrap().to_path_buf();
+    let tree = b.cdp.call(None, "browsingContext.getTree", json!({})).unwrap();
+    let context = tree["contexts"][0]["context"].as_str().expect("a tab").to_string();
+    let url = serve("<title>quiet</title><p>a page</p>");
+    b.cdp.call(None, "browsingContext.navigate", json!({"context": context, "url": url, "wait": "complete"})).unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    for made in ["saved-telemetry-pings", "datareporting/session-state.json"] {
+        assert!(!profile.join(made).exists(), "{made} in {}", profile.display());
+    }
+}
