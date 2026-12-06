@@ -38,7 +38,7 @@ kind() {
       t=$(echo "$cmd" | grep -o -- '--utility-sub-type=[^ ]*' | head -1); echo "utility:${t#--utility-sub-type=}" ;;
     *--type=*) t=$(echo "$cmd" | grep -o -- '--type=[^ ]*' | head -1); echo "${t#--type=}" ;;
     *[Cc]hrome*|*[Cc]hromium*) echo browser ;;
-    *) set -- $cmd; echo "${1##*/}" ;;
+    *) set -- $cmd ""; t=${1##*/}; echo "${t:-gone}" ;;
   esac
 }
 
@@ -49,7 +49,7 @@ while kill -0 "$root" 2>/dev/null; do
     [ -r "$s" ] || continue
     read -r rss anon file shmem hwm < <(awk '/^VmRSS:/{r=$2} /^RssAnon:/{a=$2} /^RssFile:/{f=$2} /^RssShmem:/{s=$2} /^VmHWM:/{h=$2} END{print r+0, a+0, f+0, s+0, h+0}' "$s")
     [ -n "$rss" ] || continue
-    [ -f "$dir/$p.kind" ] || kind "$p" >"$dir/$p.kind"
+    [ -f "$dir/$p.kind" ] || kind "$p" >"$dir/$p.kind" || true
     old=$(cat "$dir/$p.max" 2>/dev/null || echo 0)
     echo "$hwm" >"$dir/$p.hwm"
     if [ "$rss" -gt "$old" ]; then
