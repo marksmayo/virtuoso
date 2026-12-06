@@ -100,6 +100,43 @@ impl Phases {
 }
 
 /// A duration in milliseconds to a tenth.
+/// An Android device's start, step by step, on stderr when traced (VIRTUOSO_DEBUG). The agent
+/// starts beside the first launch over adb, so every step is timed from the connect: the
+/// offsets show how the two overlap and which one a launch waited on.
+#[derive(Debug, Clone, Copy)]
+pub struct Steps {
+    from: Instant,
+    on: bool,
+}
+
+impl Steps {
+    pub fn new(from: Instant, on: bool) -> Self {
+        Steps { from, on }
+    }
+
+    /// Steps that print nothing.
+    pub fn off() -> Self {
+        Self::new(Instant::now(), false)
+    }
+
+    /// The trace line of `step`, done at `at`.
+    pub fn line(&self, step: &str, at: Instant) -> String {
+        format!("[trace] start +{} {step}", Ms(at.saturating_duration_since(self.from)))
+    }
+
+    /// `step` done now, on `out` when traced.
+    pub fn mark_to(&self, out: &mut dyn std::io::Write, step: &str) {
+        if self.on {
+            let _ = writeln!(out, "{}", self.line(step, Instant::now()));
+        }
+    }
+
+    /// `step` done now, on stderr when traced.
+    pub fn mark(&self, step: &str) {
+        self.mark_to(&mut std::io::stderr(), step);
+    }
+}
+
 struct Ms(Duration);
 
 impl std::fmt::Display for Ms {
@@ -145,6 +182,25 @@ mod tests {
         let s = Sweep { found: 3, removed: 2, held: 1, retries: 0, took: Some(ms(120.5)) };
         assert_eq!(s.summary(1234), "found 3, removed 2, held 1, took 120.5 ms (after virtuoso 1234)");
         assert_eq!(Sweep::default().summary(7), "found 0, removed 0, held 0, took 0.0 ms (after virtuoso 7)");
+    }
+
+    #[test]
+    fn an_android_starts_steps_are_timed_from_the_connect_when_traced() {
+        let t = Instant::now();
+        let steps = Steps::new(t, true);
+        assert_eq!(steps.line("agent listening", t + ms(1234.56)), "[trace] start +1234.6 ms agent listening");
+        let mut out = Vec::new();
+        steps.mark_to(&mut out, "am start returned");
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.starts_with("[trace] start +") && out.ends_with(" ms am start returned\n"), "{out}");
+    }
+
+    #[test]
+    fn an_android_starts_steps_print_nothing_untraced() {
+        let mut out = Vec::new();
+        Steps::new(Instant::now(), false).mark_to(&mut out, "agent listening");
+        Steps::off().mark("agent listening");
+        assert!(out.is_empty());
     }
 
     #[test]
