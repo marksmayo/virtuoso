@@ -567,6 +567,9 @@ const TCC_SERVICES: &[(&str, &str)] = &[
     ("speech", "kTCCServiceSpeechRecognition"),
     ("usertracking", "kTCCServiceUserTracking"),
     ("homekit", "kTCCServiceWillow"),
+    // simctl sets it too, but on the iOS 26.2 runtime its grant of `all` leaves it out: after a
+    // launch that granted everything the app found it denied (M085, tam/permission_prompt).
+    ("microphone", "kTCCServiceMicrophone"),
 ];
 
 /// SQL for the simulator's TCC database (as applesimutils writes it) setting the permissions
