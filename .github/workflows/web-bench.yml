@@ -29,6 +29,9 @@ on:
       browser:
         description: "Browser: chrome, or firefox (bench/web/FIREFOX.md)"
         default: chrome
+      trace:
+        description: "true: virtuoso's runs traced (VIRTUOSO_DEBUG), the trace in each run's output (the web-outputs artifacts); a diagnostic, its times not for the tables"
+        default: ""
       ab_base:
         description: "A/B: a ref whose virtuoso each job runs in turn with this one's, run by run on the same runner (virtuoso alone; read with virtuoso-bench ab). Every flow in one job per system and field unless only names some"
         default: ""
@@ -154,6 +157,10 @@ jobs:
         run: |
           exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
           export VIRTUOSO_WEB_BIN="$PWD/target/release/virtuoso$exe"
+          # Set only when asked: virtuoso reads any value, an empty one too, as traced.
+          if [ "${{ inputs.trace }}" = true ]; then
+            export VIRTUOSO_DEBUG=1
+          fi
           if [ "$VIRTUOSO_BENCH_WEB_BROWSER" = firefox ]; then
             export VIRTUOSO_BENCH_NOT_MEASURED="maestro: its web mode drives Chrome only (chromedriver and the Chrome DevTools Protocol)"
           fi
