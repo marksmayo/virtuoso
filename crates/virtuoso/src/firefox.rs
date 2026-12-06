@@ -159,6 +159,9 @@ impl Firefox {
 /// WebSocket it listens on.
 pub fn start(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> Result<(FirefoxProcess, String)> {
     static N: AtomicU32 = AtomicU32::new(0);
+    // Traced (VIRTUOSO_DEBUG), each step marked on the error output, timed from virtuoso's start.
+    let steps = crate::phases::Steps::run();
+    steps.mark("firefox launch began");
     // Where Chrome's go, and named as the sweep knows: on Linux in memory (/dev/shm, where it has
     // room), on Windows in virtuoso's own folder in the temp folder, left at the stop for the
     // sweep after the run.
@@ -167,13 +170,31 @@ pub fn start(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> 
     let (profile, _) = crate::chrome::fresh_named(&root, "virtuoso-firefox", std::process::id(), &N)?;
     // A warm start: the template's copy (see `template`), its preferences written over it. With
     // none to hand (still being made, or it could not be), the empty profile as before.
-    if let Some(t) = template(path, phone) {
-        if copy_template(&t, &profile).is_err() {
-            let _ = std::fs::remove_dir_all(&profile);
-            let _ = std::fs::create_dir_all(&profile);
-        }
+    let made_here = steps.on() && !template_dir(path, phone).join(TEMPLATE_MARK).exists();
+    let copied = warm_profile(template(path, phone).as_deref(), &profile);
+    steps.mark(&format!("firefox profile ready ({})", warm_text(copied, made_here)));
+    spawn(path, headless, profile, &prefs(phone), steps)
+}
+
+/// `profile` started from a copy of `template`, if there is one: whether the copy went (`None`
+/// with no template). One that failed leaves the profile empty, as with none.
+fn warm_profile(template: Option<&Path>, profile: &Path) -> Option<bool> {
+    let copied = copy_template(template?, profile).is_ok();
+    if !copied {
+        let _ = std::fs::remove_dir_all(profile);
+        let _ = std::fs::create_dir_all(profile);
     }
-    spawn(path, headless, profile, &prefs(phone))
+    Some(copied)
+}
+
+/// A profile's warm start in the trace: from the template (made by this launch or not), or empty.
+fn warm_text(copied: Option<bool>, made_here: bool) -> &'static str {
+    match copied {
+        None => "no template: empty",
+        Some(false) => "template copy failed: empty",
+        Some(true) if made_here => "template made, then copied",
+        Some(true) => "template copied",
+    }
 }
 
 /// What marks a finished template (and a profile copied from one).
@@ -251,7 +272,7 @@ fn make_template(path: &Path, phone: Option<&crate::web::Phone>, dir: &Path) -> 
     let _ = std::fs::remove_dir_all(&making);
     std::fs::create_dir_all(&making)?;
     let made = (|| -> Result<()> {
-        let (mut process, url) = spawn(path, true, making.clone(), &prefs(phone))?;
+        let (mut process, url) = spawn(path, true, making.clone(), &prefs(phone), crate::phases::Steps::off())?;
         // The folder is the template's, not the process's to remove.
         process.profile = None;
         let mut bidi = Cdp::new(WebSocket::connect(&format!("{url}/session"))?);
@@ -313,8 +334,9 @@ fn wait_until(end: Instant, mut done: impl FnMut() -> bool) -> bool {
 }
 
 /// Firefox at `path`, headless or not, on the profile at `profile` with the preferences `prefs`
-/// (written to it as its user.js): removed with the process, or at once if it cannot start.
-fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(FirefoxProcess, String)> {
+/// (written to it as its user.js): removed with the process, or at once if it cannot start. Its
+/// spawn and its port's announcement are marked on `steps`.
+fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str, steps: crate::phases::Steps) -> Result<(FirefoxProcess, String)> {
     {
         let mut args: Vec<String> = Vec::new();
         if headless {
@@ -332,6 +354,7 @@ fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(
                 return Err(e);
             }
         };
+        steps.mark("firefox spawned");
         #[cfg(windows)]
         let tree = crate::chrome::tree::Tree::of(&child);
         // Firefox says where it listens on its error output; read on a thread of its own, which
@@ -357,6 +380,7 @@ fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(
             profile: Some(profile),
         };
         let url = rx.recv_timeout(LISTEN_TIMEOUT).map_err(|_| anyhow!("Firefox did not open its WebDriver BiDi port within {LISTEN_TIMEOUT:?}"))?;
+        steps.mark("firefox listening");
         Ok((process, url))
     }
 }
@@ -515,6 +539,31 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.join("extensions.json")).unwrap(), "e");
         assert!(!to.join("prefs.js").exists() && !to.join("sessionstore-backups").exists());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_profile_is_warmed_from_its_template_or_left_empty_when_the_copy_fails() {
+        let base = std::env::temp_dir().join(format!("virtuoso-warm-test-{}", std::process::id()));
+        let (from, to) = (base.join("from"), base.join("to"));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("extensions.json"), "e").unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        assert_eq!(warm_profile(None, &to), None);
+        assert_eq!(warm_profile(Some(&from), &to), Some(true));
+        assert!(to.join("extensions.json").exists());
+        // A template gone from under it: the profile as empty as with none.
+        assert_eq!(warm_profile(Some(&base.join("gone")), &to), Some(false));
+        assert!(to.is_dir() && std::fs::read_dir(&to).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_traced_profiles_warm_start_is_told_as_it_went() {
+        assert_eq!(warm_text(None, false), "no template: empty");
+        assert_eq!(warm_text(Some(false), false), "template copy failed: empty");
+        assert_eq!(warm_text(Some(true), true), "template made, then copied");
+        assert_eq!(warm_text(Some(true), false), "template copied");
     }
 
     #[test]

@@ -224,3 +224,33 @@ fn a_firefox_running_elsewhere_is_driven_over_bidi_from_its_url() {
     let tree = b.cdp.call(None, "Target.getTargets", json!({})).unwrap();
     assert!(tree["targetInfos"].as_array().is_some_and(|t| !t.is_empty()), "{tree}");
 }
+
+#[test]
+fn a_traced_firefox_run_marks_each_phase_of_its_start_and_stop_in_order() {
+    // Firefox prints no phases line (a Chrome run does): with VIRTUOSO_DEBUG its start and stop
+    // are marked step by step on the error output, each timed from virtuoso's own start, so a
+    // run's time outside its flow is accounted for. Untraced, not one line of it.
+    let Some(path) = firefox() else { return };
+    let url = serve("<title>t</title><p>hello</p>");
+    let dir = tempfile::tempdir().unwrap();
+    let flow = dir.path().join("flow.yaml");
+    std::fs::write(&flow, format!("url: {url}\n---\n- launchApp\n- assertVisible: hello\n")).unwrap();
+    let run = |traced: bool| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_virtuoso"));
+        c.args(["--platform", "web", "--device", "firefox", "test", "--no-ansi"]).arg(&flow).env("VIRTUOSO_FIREFOX", &path).env_remove("VIRTUOSO_DEBUG");
+        if traced {
+            c.env("VIRTUOSO_DEBUG", "1");
+        }
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    let err = run(true);
+    let steps: Vec<&str> = err.lines().filter_map(|l| l.strip_prefix("[trace] run +")).collect();
+    let mut at = 0;
+    for step in ["firefox launch began", "firefox profile ready", "firefox spawned", "firefox listening", "bidi connected", "bidi session.new answered", "bidi subscribed", "device ready", "flow began", "tab opened", "navigation loaded", "flow ended", "close began", "firefox stopped", "closed"] {
+        let found = steps[at..].iter().position(|s| s.ends_with(&format!(" ms {step}")) || s.contains(&format!(" ms {step} "))).unwrap_or_else(|| panic!("no {step:?} after {:?} in:\n{err}", steps.get(at.wrapping_sub(1))));
+        at += found + 1;
+    }
+    assert!(!run(false).contains("[trace] run"), "untraced, nothing is marked");
+}

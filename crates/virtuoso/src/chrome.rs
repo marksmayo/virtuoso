@@ -576,11 +576,16 @@ impl Browser {
 
 /// A WebDriver BiDi session at `ws_url`, under CDP's calls, with the events a web device follows
 /// subscribed to. Dialogs are left open for the flow to answer (a session dismisses them by default).
+/// Traced (VIRTUOSO_DEBUG), each step is marked: connected, the session made, its events subscribed.
 fn bidi_session(ws_url: &str) -> Result<Cdp<Link>> {
+    let steps = crate::phases::Steps::run();
     let link: Link = Box::new(crate::bidi::Bidi::new(WebSocket::connect(ws_url)?));
+    steps.mark("bidi connected");
     let mut cdp = Cdp::new(link);
     cdp.call(None, "session.new", json!({"capabilities": {"alwaysMatch": {"unhandledPromptBehavior": {"default": "ignore"}}}}))?;
+    steps.mark("bidi session.new answered");
     cdp.call(None, "session.subscribe", json!({"events": crate::bidi::EVENTS}))?;
+    steps.mark("bidi subscribed");
     Ok(cdp)
 }
 

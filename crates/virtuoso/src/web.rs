@@ -284,6 +284,7 @@ impl WebDevice {
         if let Some(p) = phone {
             d.emulate(p)?;
         }
+        crate::phases::Steps::run().mark("device ready");
         Ok(d)
     }
 
@@ -805,12 +806,14 @@ impl WebDevice {
                 }
             }
             attached = Some(self.open_page()?);
+            crate::phases::Steps::run().mark("tab opened");
             if opts.clear_state {
                 self.clear_state(app)?;
             }
         }
         let navigating = Instant::now();
         self.navigate(app)?;
+        crate::phases::Steps::run().mark("navigation loaded");
         // `navigate` keeps its navigation's times as it goes.
         let navigation = self.last_navigation.clone().expect("the navigation's times");
         let (attach, setup) = (attached.map(|a| a - began), attached.map(|a| navigating - a));
@@ -1606,6 +1609,12 @@ impl Device for WebDevice {
 
     fn close(&mut self) -> Option<crate::phases::Phases> {
         self.tell_launch();
+        // A Firefox virtuoso launched has no phases line: stopped here, as its drop would a
+        // moment later, so its stop is marked when traced (VIRTUOSO_DEBUG).
+        if self.firefox.is_some() {
+            self.browser.end_firefox();
+            crate::phases::Steps::run().mark("firefox stopped");
+        }
         // A flow's context needs no disposing: it is only ever made in a Chrome virtuoso
         // launched, which goes, with its throwaway profile and every context in it, right now.
         self.browser.close()
