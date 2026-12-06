@@ -276,6 +276,12 @@ impl AndroidAgent {
     /// turn animations off (`animations_off`), start this build (pushed first when missing). The
     /// port forward is set up while the agent boots.
     pub fn start_with(adb: &Adb, animations_off: bool) -> Result<Self> {
+        Self::start_traced(adb, animations_off, crate::phases::Steps::off())
+    }
+
+    /// `start_with`, its steps marked on `steps` (the trace of a launch's start).
+    pub fn start_traced(adb: &Adb, animations_off: bool, steps: crate::phases::Steps) -> Result<Self> {
+        steps.mark("agent start began");
         if AGENT_JAR.is_empty() {
             bail!("this build of virtuoso has no Android agent (built without a JDK or Android SDK)");
         }
@@ -313,6 +319,7 @@ impl AndroidAgent {
             }
             Launched::Running(child, display) => (child, display),
         };
+        steps.mark("agent listening (app_process up)");
 
         if let Some(mut side) = side {
             // Its output to its end: the shell has exited, the settings are written.
@@ -328,6 +335,7 @@ impl AndroidAgent {
         };
         let addr: SocketAddr = ([127, 0, 0, 1], local_port).into();
         let mut client = AgentClient::connect(addr, &token)?;
+        steps.mark("agent socket connected");
         client.set_timeout(Some(Duration::from_secs(60)))?;
         let mut agent = AndroidAgent { adb: adb.clone(), child, client, display, stopped: false };
         if agent.display == Display::default() {

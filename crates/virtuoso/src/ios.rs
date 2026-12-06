@@ -490,6 +490,18 @@ pub fn launched_pid(out: &str) -> Option<i64> {
     out.lines().find_map(|l| l.rsplit_once(": ").and_then(|(_, pid)| pid.trim().parse().ok()))
 }
 
+/// Whether the app fills its rows a moment after it starts, from system services (Apple's own
+/// apps: iOS 26's Settings adds its follow-up and account rows after a cleared launch).
+pub fn rows_come_after_launch(app: &str) -> bool {
+    app.starts_with("com.apple.")
+}
+
+/// An Apple app just launched is looked at to act on once its rows held still this long...
+const ROWS_QUIET: Duration = Duration::from_millis(300);
+/// ...for at most this long in all, or this many settles: then as it is.
+const ROWS_WAIT: Duration = Duration::from_secs(3);
+const ROWS_SETTLES: usize = 6;
+
 /// The permissions an app is launched with: as in Maestro, every one unless the flow says
 /// otherwise.
 pub fn launch_permissions(perms: &[(String, String)]) -> Vec<(String, String)> {
@@ -870,6 +882,9 @@ pub struct IosDevice {
     appearance_by_simctl: bool,
     /// The text the next step waits to see: this step's settles end once the screen shows it.
     expect_next: Option<String>,
+    /// An Apple app was just launched (`rows_come_after_launch`): the first look to act on waits
+    /// for its rows to hold still. Until then, or an action.
+    rows_due: bool,
     /// The agent's trace of the last read or settle (`agent_trace`).
     agent_trace: String,
 }
@@ -1001,6 +1016,12 @@ impl IosDevice {
         &self.agent_trace
     }
 
+    /// A diagnostic request to the agent, as it is, and its answer (the device tests' probes).
+    pub fn probe(&mut self, req: Value) -> Result<Value> {
+        self.pay_due()?;
+        self.agent.client.call(req)
+    }
+
     pub fn connect(udid: &str) -> Result<Self> {
         let mut agent = IosAgent::start(udid)?;
         let info = match agent.info.take() {
@@ -1008,7 +1029,7 @@ impl IosDevice {
             None => agent.client.call(json!({"op": "info"}))?,
         };
         let (width, height) = (info["width"].as_i64().unwrap_or(0) as i32, info["height"].as_i64().unwrap_or(0) as i32);
-        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, agent_trace: String::new() })
+        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, agent_trace: String::new(), rows_due: false })
     }
 
     /// The launched app's wait, if one is due.
@@ -1027,6 +1048,8 @@ impl IosDevice {
         if req["op"] != "settle" {
             self.settled.borrow_mut().clear();
             self.appearance.set(None);
+            // An action has its own settle: the look after it acts on that.
+            self.rows_due = false;
         }
         // The op's name kept only for the trace (it goes with the request).
         let (op, start) = (tracing().then(|| req["op"].as_str().unwrap_or("").to_string()), Instant::now());
@@ -1144,6 +1167,7 @@ impl IosDevice {
         self.pay_due()?;
         self.settled.borrow_mut().clear();
         self.appearance.set(None);
+        self.rows_due = false;
         let held = self.settled.borrow().last_seq();
         let start = Instant::now();
         let (acted, settled) = self.agent.client.call_raw_pair(req, &settle_request(no_change, timeout, held, self.types_next, self.expect_next.as_deref()))?;
@@ -1155,6 +1179,33 @@ impl IosDevice {
             bail!("agent: {}", acted["error"].as_str().unwrap_or("request failed"));
         }
         Ok((acted, self.settled_from(settled)?))
+    }
+
+    /// An Apple app just launched, looked at to act on: read (the launch's wait goes with it),
+    /// then settled from that read until its rows held still for ROWS_QUIET (a settle that saw
+    /// no change), within ROWS_WAIT of the read coming in. iOS 26's Settings adds rows a moment
+    /// after a cleared launch, above General: a tap aimed by the launch's read lands on the row
+    /// that came in. (The wait is timed from the read, not before it: on macos-26 that read,
+    /// the launch's wait with it, took 5-11 s and left a wait timed from before it no settle.)
+    fn rows_held_still(&mut self) -> Result<ScreenTree> {
+        let start = Instant::now();
+        let read = self.fresh_screen()?;
+        let read_in = Instant::now();
+        let mut settles = 0;
+        while settles < ROWS_SETTLES {
+            let Some(left) = ROWS_WAIT.checked_sub(read_in.elapsed()).filter(|l| !l.is_zero()) else { break };
+            let held = self.settled.borrow().last_seq();
+            let body = self.call_raw(&settle_request(ROWS_QUIET, left, held, false, None))?;
+            let s = self.settled_from(body)?;
+            settles += 1;
+            if !s.changed || s.timed_out {
+                break;
+            }
+        }
+        if tracing() {
+            println!("    [ios]   rows: {settles} settles; {} ms with the launch's read", start.elapsed().as_millis());
+        }
+        Ok(self.settled.borrow().get_settled(Instant::now()).unwrap_or(read))
     }
 }
 
@@ -1253,6 +1304,9 @@ impl Device for IosDevice {
 
     /// A settle's screen (it held still), else a fresh read.
     fn screen_to_act_on(&mut self) -> Result<ScreenTree> {
+        if std::mem::take(&mut self.rows_due) {
+            return self.rows_held_still();
+        }
         let kept = self.settled.borrow().get_settled(Instant::now());
         match kept {
             Some(tree) => {
@@ -1408,6 +1462,7 @@ impl Device for IosDevice {
         // same bundle id, and a read of that is "Lost connection to the application".
         let pid = launched_pid(&out).unwrap_or(0);
         self.due = Some(json!({"op": "launched", "app": app, "pid": pid, "timeout": 10000}));
+        self.rows_due = rows_come_after_launch(app);
         Ok(())
     }
 
@@ -1457,8 +1512,11 @@ impl Device for IosDevice {
     /// The settle goes in the same write: the keyboard's own animation out is waited for before
     /// the next step, which then starts on the screen it held still on (a tap goes straight in,
     /// with no fresh read and no rest for a screen still moving).
+    /// The agent's hideKeyboard returns once it has seen the keyboard go (or nothing closed it):
+    /// the settle waits typing's 100 ms of nothing changing, not 300; a change after it is
+    /// waited out as ever.
     fn hide_keyboard_and_settle(&mut self, no_change: Duration, timeout: Duration) -> Result<()> {
-        self.request_and_settle(&json!({"op": "hideKeyboard"}), no_change, timeout).map(|_| ())
+        self.request_and_settle(&json!({"op": "hideKeyboard"}), no_change.min(HIDE_QUIET), timeout).map(|_| ())
     }
 
     /// The screen kept from the last read or settle (an inputText's settle, a moment ago) says
@@ -1639,7 +1697,8 @@ fn clear_app_data(udid: &str, app: &str) -> Result<()> {
         stop_for_clear(udid, app);
         d
     } else {
-        look_up_while_stopping(udid, app)?
+        // An Apple system app has no data folder: stopped, nothing to clear.
+        match look_up_while_stopping(udid, app)? { Some(d) => d, None => return Ok(()) }
     };
     // Three folders apart: cleared at once.
     std::thread::scope(|s| {
@@ -1661,14 +1720,17 @@ fn clear_app_data(udid: &str, app: &str) -> Result<()> {
 }
 
 /// The app's data folder looked up while the app stops (none is remembered: the caller looked).
-fn look_up_while_stopping(udid: &str, app: &str) -> Result<PathBuf> {
+/// None for an Apple system app, which has none (Settings): simctl names no folder for it.
+fn look_up_while_stopping(udid: &str, app: &str) -> Result<Option<PathBuf>> {
     std::thread::scope(|s| {
-        let data = s.spawn(|| -> Result<PathBuf> {
+        let data = s.spawn(|| -> Result<Option<PathBuf>> {
             let d = PathBuf::from(run_simctl(&["get_app_container", udid, app, "data"])?.trim());
-            // A blank answer names no folder: its Documents would be the working folder's.
-            ensure!(d.is_absolute(), "simctl named no data folder for {app}");
-            remember_container(udid, app, &d);
-            Ok(d)
+            // A blank answer names no folder: its Documents would be the working folder's. Only
+            // Apple's own apps are expected to have none; any other app's is an error.
+            ensure!(d.is_absolute() || app.starts_with("com.apple."), "simctl named no data folder for {app}");
+            let known = d.is_absolute().then_some(d);
+            if let Some(d) = &known { remember_container(udid, app, d) }
+            Ok(known)
         });
         stop_for_clear(udid, app);
         data.join().map_err(|_| anyhow!("looking up {app}'s data panicked"))
@@ -1727,6 +1789,9 @@ fn trace(what: &str, start: Instant) {
         println!("    [ios] {what} {} ms", start.elapsed().as_millis());
     }
 }
+
+/// The quiet time of the settle sent with hideKeyboard.
+const HIDE_QUIET: Duration = Duration::from_millis(100);
 
 /// How long a wait leaves a blank screen (`blank`) before it reads it again.
 const BLANK_POLL: Duration = Duration::from_millis(60);

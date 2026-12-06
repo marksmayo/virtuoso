@@ -1246,10 +1246,12 @@ impl<'a> Runner<'a> {
         let wheel = self.dev.scrolls_any_distance() && matches!(dir.as_str(), "UP" | "DOWN");
         let mut wheeling = WheelSteps::default();
         let mut flings = true;
+        // The first look decides whether to scroll, and where: a look to act on, as a tap's.
+        let mut first = true;
         // Whether this scroll has moved the page since it was last waited for still.
         let mut scrolled = false;
         loop {
-            let mut screen = self.dev.screen()?;
+            let mut screen = if std::mem::take(&mut first) { self.dev.screen_to_act_on()? } else { self.dev.screen()? };
             let matches = select(&screen, &sel).map_err(|e| anyhow!(e))?;
             let mut found = shown_of(&screen, &matches);
             let there = if found.is_some() {

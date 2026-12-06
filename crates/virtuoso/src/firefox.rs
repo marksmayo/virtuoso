@@ -4,11 +4,11 @@
 
 use crate::chrome::Cdp;
 use crate::websocket::WebSocket;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::AtomicU32;
 use std::time::{Duration, Instant};
 
 /// Where Firefox is usually installed, in the order to try: `env` looks a variable up.
@@ -39,7 +39,20 @@ pub fn find_firefox() -> Result<PathBuf> {
 /// The preferences a throwaway profile starts with: none of a first run's prompts, reports,
 /// updates, welcome or start pages, session restores or default-browser checks (on a Windows
 /// runner a tab Firefox opened or restored at its start took the place of the flow's). (The remote agent sets its own recommended ones for automation on top.)
+/// No content process prelaunched at the start, nor web content split into a process per site,
+/// as Playwright's Firefox has it: on a Windows runner a fresh Firefox's first tab, handed the
+/// process prelaunched as it started, could wait for ever for a document, and the Firefox
+/// started afresh in its place as well.
+/// And none of a browser's background work a page never sees: no disk cache (the profile is
+/// thrown away; the memory cache still caches within the run), no background network services
+/// (remote settings, studies, captive-portal and connectivity checks, safe browsing, update and
+/// region checks), no animations in the browser's own UI, no form autofill or password manager,
+/// no hang monitor, and no accessibility engine a host's client would start (virtuoso reads the
+/// page itself).
 const PREFS: &str = r#"user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("dom.ipc.processPrelaunch.enabled", false);
+user_pref("fission.webContentIsolationStrategy", 0);
+user_pref("fission.bfcacheInParent", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.aboutwelcome.enabled", false);
 user_pref("datareporting.policy.dataSubmissionEnabled", false);
@@ -62,6 +75,28 @@ user_pref("browser.defaultbrowser.notificationbar", false);
 user_pref("default-browser-agent.enabled", false);
 user_pref("browser.disableResetPrompt", true);
 user_pref("trailhead.firstrun.didSeeAboutWelcome", true);
+user_pref("browser.cache.disk.enable", false);
+user_pref("services.settings.server", "data:,#remote-settings-off");
+user_pref("app.normandy.enabled", false);
+user_pref("network.captive-portal-service.enabled", false);
+user_pref("network.connectivity-service.enabled", false);
+user_pref("browser.safebrowsing.malware.enabled", false);
+user_pref("browser.safebrowsing.phishing.enabled", false);
+user_pref("browser.safebrowsing.downloads.enabled", false);
+user_pref("browser.safebrowsing.update.enabled", false);
+user_pref("media.gmp-manager.updateEnabled", false);
+user_pref("browser.region.update.enabled", false);
+user_pref("extensions.update.enabled", false);
+user_pref("extensions.systemAddon.update.enabled", false);
+user_pref("browser.topsites.contile.enabled", false);
+user_pref("toolkit.telemetry.archive.enabled", false);
+user_pref("toolkit.cosmeticAnimations.enabled", false);
+user_pref("extensions.formautofill.addresses.enabled", false);
+user_pref("extensions.formautofill.creditCards.enabled", false);
+user_pref("signon.rememberSignons", false);
+user_pref("hangmonitor.timeout", 0);
+user_pref("dom.ipc.reportProcessHangs", false);
+user_pref("accessibility.force_disabled", 1);
 "#;
 
 /// The preferences a profile starts with: as a phone, with a finger's touch and pointer (the
@@ -123,27 +158,178 @@ impl Firefox {
 /// and a free port: its process (stopped, and its profile removed, when dropped) and the
 /// WebSocket it listens on.
 pub fn start(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> Result<(FirefoxProcess, String)> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    // Where Chrome's go, and named as the sweep knows: on Linux in memory (/dev/shm, where it has
+    // room), on Windows in virtuoso's own folder in the temp folder, left at the stop for the
+    // sweep after the run.
+    let root = crate::chrome::profiles_root(&crate::chrome::launch_temp());
+    let _ = std::fs::create_dir_all(&root);
+    let (profile, _) = crate::chrome::fresh_named(&root, "virtuoso-firefox", std::process::id(), &N)?;
+    // A warm start: the template's copy (see `template`), its preferences written over it. With
+    // none to hand (still being made, or it could not be), the empty profile as before.
+    if let Some(t) = template(path, phone) {
+        if copy_template(&t, &profile).is_err() {
+            let _ = std::fs::remove_dir_all(&profile);
+            let _ = std::fs::create_dir_all(&profile);
+        }
+    }
+    spawn(path, headless, profile, &prefs(phone))
+}
+
+/// What marks a finished template (and a profile copied from one).
+pub const TEMPLATE_MARK: &str = "virtuoso-template";
+
+/// Where the template for Firefox at `path` with `phone`'s preferences lives: one per Firefox
+/// build (its path, size and time) and preferences, so a new Firefox or new preferences get a new
+/// one.
+pub fn template_dir(path: &Path, phone: Option<&crate::web::Phone>) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    if let Ok(m) = std::fs::metadata(path) {
+        m.len().hash(&mut h);
+        m.modified().ok().hash(&mut h);
+    }
+    prefs(phone).hash(&mut h);
+    std::env::temp_dir().join(format!("virtuoso-firefox-template-{:016x}", h.finish()))
+}
+
+/// What a template keeps of the profile it was made in: not the lock, the preferences (written
+/// afresh for each launch), the session it closed with, the network cache or crash reports.
+fn kept_in_template(name: &str) -> bool {
+    !matches!(
+        name,
+        "parent.lock" | "lock" | ".parentlock" | "prefs.js" | "user.js" | "sessionstore.jsonlz4" | "sessionstore-backups" | "sessionCheckpoints.json" | "cache2" | "crashes" | "minidumps"
+    )
+}
+
+/// `from`'s files and folders into `to`, less what a template leaves out.
+fn copy_template(from: &Path, to: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !kept_in_template(&name.to_string_lossy()) {
+            continue;
+        }
+        let target = to.join(&name);
+        if entry.file_type()?.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            copy_template(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// The template for Firefox at `path` with `phone`'s preferences: a profile a Firefox started
+/// once on about:blank and closed cleanly, never having been to a page (no cookies, storage,
+/// cache or history of any site), its first run's work done. Made the first time it is wanted;
+/// none while another launch is making it, or if it could not be made.
+fn template(path: &Path, phone: Option<&crate::web::Phone>) -> Option<PathBuf> {
+    let dir = template_dir(path, phone);
+    if dir.join(TEMPLATE_MARK).exists() {
+        return Some(dir);
+    }
+    // One launch makes it; the others, meanwhile, start as before. (A claim left by a launch that
+    // died is taken over after a minute.)
+    let claim = dir.with_extension("making");
+    let stale = std::fs::metadata(&claim).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(60));
+    if stale {
+        let _ = std::fs::remove_file(&claim);
+    }
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&claim).ok()?;
+    let made = make_template(path, phone, &dir);
+    let _ = std::fs::remove_file(&claim);
+    made.ok().map(|_| dir)
+}
+
+/// Makes the template at `dir` (see `template`): in a folder of its own, moved into place once
+/// finished.
+fn make_template(path: &Path, phone: Option<&crate::web::Phone>, dir: &Path) -> Result<()> {
+    let making = dir.with_extension(format!("{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&making);
+    std::fs::create_dir_all(&making)?;
+    let made = (|| -> Result<()> {
+        let (mut process, url) = spawn(path, true, making.clone(), &prefs(phone))?;
+        // The folder is the template's, not the process's to remove.
+        process.profile = None;
+        let mut bidi = Cdp::new(WebSocket::connect(&format!("{url}/session"))?);
+        bidi.call(None, "session.new", json!({"capabilities": {}}))?;
+        // Closed cleanly, so what it writes as it closes is written.
+        let _ = bidi.call(None, "browser.close", json!({}));
+        close_template(process, &making, TEMPLATE_CLOSE)?;
+        for entry in std::fs::read_dir(&making)? {
+            let entry = entry?;
+            if !kept_in_template(&entry.file_name().to_string_lossy()) {
+                let p = entry.path();
+                let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            }
+        }
+        std::fs::write(making.join(TEMPLATE_MARK), "")?;
+        std::fs::rename(&making, dir)?;
+        Ok(())
+    })();
+    if made.is_err() {
+        let _ = std::fs::remove_dir_all(&making);
+    }
+    made
+}
+
+/// How long the template's Firefox is given to close (it takes well under a second).
+const TEMPLATE_CLOSE: Duration = Duration::from_secs(15);
+
+/// Waits up to `wait` for the template's Firefox, told to close, to exit and let go of its
+/// profile at `making`. If it does not, it and every process it started are ended, as a run's
+/// Firefox is at its stop, and the half-made template removed (once they let go of it), for the
+/// next launch to make afresh.
+fn close_template(mut process: FirefoxProcess, making: &Path, wait: Duration) -> Result<()> {
+    let end = Instant::now() + wait;
+    // Closed, and (its last processes, on Windows, a moment after) its lock let go of.
+    let locks = ["parent.lock", "lock", ".parentlock"].map(|l| making.join(l));
+    let child = process.child.as_mut().expect("started");
+    let closed = wait_until(end, || !matches!(child.try_wait(), Ok(None))) && wait_until(end, || locks.iter().all(|p| p.symlink_metadata().is_err() || std::fs::remove_file(p).is_ok()));
+    if closed {
+        // Gone by itself: nothing for the stop to end.
+        process.child = None;
+        return Ok(());
+    }
+    drop(process);
+    crate::chrome::remove_profile(making);
+    anyhow::bail!("the template's Firefox did not close and let go of its profile")
+}
+
+/// Whether `done` came true by `end` (asked every 20 ms; once more at the end).
+fn wait_until(end: Instant, mut done: impl FnMut() -> bool) -> bool {
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Firefox at `path`, headless or not, on the profile at `profile` with the preferences `prefs`
+/// (written to it as its user.js): removed with the process, or at once if it cannot start.
+fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(FirefoxProcess, String)> {
     {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let profile = std::env::temp_dir().join(format!("virtuoso-firefox-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        let _ = std::fs::remove_dir_all(&profile);
-        std::fs::create_dir_all(&profile).with_context(|| format!("making a profile folder {}", profile.display()))?;
-        std::fs::write(profile.join("user.js"), prefs(phone))?;
         let mut args: Vec<String> = Vec::new();
         if headless {
             args.push("--headless".into());
         }
         args.extend(["--no-remote".into(), "--profile".into(), profile.display().to_string(), "--remote-debugging-port=0".into(), "about:blank".into()]);
-        let mut child = match Command::new(path)
-            .args(&args)
-            // A desktop's window, the same as Chrome's (headless Firefox's own is 1366 x 768;
-            // headless, it takes its size from these, not from --window-size).
-            .env("MOZ_HEADLESS_WIDTH", "1280")
-            .env("MOZ_HEADLESS_HEIGHT", "800").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn() {
+        let spawned = std::fs::write(profile.join("user.js"), prefs)
+            .map_err(anyhow::Error::from)
+            .and_then(|_| Command::new(path).args(&args).envs(launch_env()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| anyhow!("could not start Firefox at {}: {e}", path.display())));
+        let mut child = match spawned {
             Ok(c) => c,
             Err(e) => {
+                crate::chrome::closed(&profile);
                 let _ = std::fs::remove_dir_all(&profile);
-                bail!("could not start Firefox at {}: {e}", path.display());
+                return Err(e);
             }
         };
         #[cfg(windows)]
@@ -175,6 +361,13 @@ pub fn start(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> 
     }
 }
 
+/// What Firefox's environment is given: a desktop's window, the same as Chrome's (headless
+/// Firefox's own is 1366 x 768; headless, it takes its size from these, not from --window-size),
+/// and no crash reporter (a throwaway browser's crash is not reported; it is not started).
+fn launch_env() -> [(&'static str, &'static str); 3] {
+    [("MOZ_HEADLESS_WIDTH", "1280"), ("MOZ_HEADLESS_HEIGHT", "800"), ("MOZ_CRASHREPORTER_DISABLE", "1")]
+}
+
 /// The WebSocket Firefox says it listens on (`WebDriver BiDi listening on ws://…`).
 pub fn listening_url(line: &str) -> Option<String> {
     let at = line.find("WebDriver BiDi listening on ")?;
@@ -193,14 +386,25 @@ impl Drop for FirefoxProcess {
     fn drop(&mut self) {
         if let Some(mut c) = self.child.take() {
             // The profile is thrown away, nothing in it to save: every process ended at once.
+            // Windows: as Chrome's, ended, they cannot come back; the profile (its files let go
+            // a while after) is left for the sweep after the run (chrome::sweep_after_exit), the
+            // oldest of this process's past a few removed (chrome::left_for_sweep).
             #[cfg(windows)]
-            if let Some(t) = self.tree.take() {
-                t.end();
+            if self.tree.take().is_some_and(|t| t.end()) {
+                if let Some(p) = self.profile.take() {
+                    crate::chrome::left_for_sweep(p);
+                }
+                return;
             }
+            // Linux: the processes under it killed with it, as Chrome's are, not left to find
+            // their parent gone and end by themselves a moment later.
+            #[cfg(target_os = "linux")]
+            crate::chrome::kill_tree(c.id());
             let _ = c.kill();
             let _ = c.wait();
         }
         if let Some(p) = self.profile.take() {
+            crate::chrome::closed(&p);
             // Its last processes hold files a moment after they are ended.
             let end = Instant::now() + Duration::from_secs(5);
             while std::fs::remove_dir_all(&p).is_err() && p.exists() && Instant::now() < end {
@@ -213,6 +417,142 @@ impl Drop for FirefoxProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_firefox_that_cannot_be_started_leaves_no_profile_behind() {
+        let e = start(Path::new("/no/such/firefox"), true, None).err().expect("no Firefox there").to_string();
+        assert!(e.contains("could not start Firefox at"), "{e}");
+        let root = crate::chrome::profiles_root(&crate::chrome::launch_temp());
+        let mine = format!("virtuoso-firefox-{}-", std::process::id());
+        let left: Vec<String> = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with(&mine)).collect();
+        assert!(left.is_empty(), "left behind: {left:?}");
+    }
+
+    #[test]
+    fn firefox_starts_with_no_crash_reporter_and_a_desktops_window() {
+        let env = launch_env();
+        assert!(env.contains(&("MOZ_CRASHREPORTER_DISABLE", "1")), "{env:?}");
+        assert!(env.contains(&("MOZ_HEADLESS_WIDTH", "1280")) && env.contains(&("MOZ_HEADLESS_HEIGHT", "800")), "{env:?}");
+    }
+
+    /// Whether process `pid` is still running (a zombie, ended but not yet reaped, is not).
+    #[cfg(any(windows, target_os = "linux"))]
+    fn alive(pid: u32) -> bool {
+        #[cfg(windows)]
+        return crate::chrome::running(pid);
+        #[cfg(target_os = "linux")]
+        return std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit(')').next().and_then(|r| r.split_whitespace().next()) != Some("Z"));
+    }
+
+    #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn a_template_firefox_that_does_not_close_is_ended_with_its_processes_and_its_folder_removed() {
+        let making = tempfile::tempdir().unwrap().keep();
+        std::fs::write(making.join("parent.lock"), "").unwrap();
+        // A Firefox that does not close: a process that does not end, and one it started, both
+        // working in the folder (which, on Windows, keeps it from being removed while they run).
+        #[cfg(windows)]
+        let mut command = Command::new("cmd");
+        #[cfg(windows)]
+        command.args(["/c", "start /b ping -n 60 127.0.0.1 >nul & ping -n 60 127.0.0.1 >nul"]);
+        #[cfg(target_os = "linux")]
+        let mut command = Command::new("sh");
+        #[cfg(target_os = "linux")]
+        command.args(["-c", "sleep 60 & echo $! > started.tmp && mv started.tmp started; wait"]);
+        let child = command.current_dir(&making).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        // In its job at once, as `spawn` puts Firefox, before it starts the other.
+        #[cfg(windows)]
+        let tree = crate::chrome::tree::Tree::of(&child);
+        #[cfg_attr(windows, allow(unused_mut, clippy::useless_vec))]
+        let mut pids = vec![child.id()];
+        #[cfg(target_os = "linux")]
+        {
+            assert!(wait_until(Instant::now() + Duration::from_secs(5), || making.join("started").exists()));
+            pids.push(std::fs::read_to_string(making.join("started")).unwrap().trim().parse().unwrap());
+        }
+        #[cfg(windows)]
+        std::thread::sleep(Duration::from_millis(500));
+        let process = FirefoxProcess {
+            child: Some(child),
+            #[cfg(windows)]
+            tree,
+            profile: None,
+        };
+
+        let e = close_template(process, &making, Duration::from_millis(300)).expect_err("it did not close").to_string();
+
+        assert!(e.contains("did not close"), "{e}");
+        let gone = wait_until(Instant::now() + Duration::from_secs(5), || pids.iter().all(|&p| !alive(p)));
+        let left: Vec<u32> = pids.iter().copied().filter(|&p| alive(p)).collect();
+        assert!(gone, "still running: {left:?}");
+        assert!(!making.exists(), "the half-made template was left at {}", making.display());
+    }
+
+    #[test]
+    fn a_template_leaves_out_what_belongs_to_one_run() {
+        for left in ["parent.lock", "lock", ".parentlock", "prefs.js", "user.js", "sessionstore.jsonlz4", "sessionstore-backups", "sessionCheckpoints.json", "cache2", "crashes", "minidumps"] {
+            assert!(!kept_in_template(left), "{left}");
+        }
+        for kept in ["extensions.json", "addonStartup.json.lz4", "startupCache", "compatibility.ini", "cert9.db", "storage", TEMPLATE_MARK] {
+            assert!(kept_in_template(kept), "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_folder_is_copied_with_its_folders_less_what_a_template_leaves_out() {
+        let base = std::env::temp_dir().join(format!("virtuoso-copy-test-{}", std::process::id()));
+        let (from, to) = (base.join("from"), base.join("to"));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(from.join("startupCache")).unwrap();
+        std::fs::create_dir_all(from.join("sessionstore-backups")).unwrap();
+        std::fs::write(from.join("startupCache").join("startupCache.8.little"), "s").unwrap();
+        std::fs::write(from.join("sessionstore-backups").join("recovery.jsonlz4"), "r").unwrap();
+        std::fs::write(from.join("extensions.json"), "e").unwrap();
+        std::fs::write(from.join("prefs.js"), "p").unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        copy_template(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("startupCache").join("startupCache.8.little")).unwrap(), "s");
+        assert_eq!(std::fs::read_to_string(to.join("extensions.json")).unwrap(), "e");
+        assert!(!to.join("prefs.js").exists() && !to.join("sessionstore-backups").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_wait_until_ends_when_its_condition_comes_true_or_at_its_end() {
+        let mut asked = 0;
+        assert!(wait_until(Instant::now() + Duration::from_secs(5), || {
+            asked += 1;
+            asked == 3
+        }));
+        assert_eq!(asked, 3);
+        assert!(!wait_until(Instant::now(), || false));
+    }
+
+    #[test]
+    fn a_template_that_cannot_be_made_is_none_and_leaves_nothing_behind_and_a_stale_claim_is_taken_over() {
+        // A Firefox that does not start: no template, the launch starts as before. A claim a
+        // launch that died left is taken over (and let go of) after a minute.
+        let path = std::env::temp_dir().join(format!("no-such-firefox-{}", std::process::id()));
+        let dir = template_dir(&path, None);
+        let claim = dir.with_extension("making");
+        std::fs::write(&claim, "").unwrap();
+        let fresh = template(&path, None);
+        assert!(fresh.is_none() && claim.exists(), "a fresh claim is another launch's: left to it");
+        let old = std::time::SystemTime::now() - Duration::from_secs(120);
+        std::fs::File::options().write(true).open(&claim).unwrap().set_modified(old).unwrap();
+        assert!(template(&path, None).is_none(), "no Firefox to make it with");
+        assert!(!claim.exists(), "the stale claim taken over and let go of");
+        assert!(!dir.exists() && !dir.with_extension(format!("{}", std::process::id())).exists(), "nothing left of the attempt");
+    }
+
+    #[test]
+    fn a_template_is_one_per_firefox_and_preferences() {
+        let exe = std::env::current_exe().unwrap();
+        let phone = crate::web::emulation("pixel-7").unwrap();
+        assert_eq!(template_dir(&exe, None), template_dir(&exe, None));
+        assert_ne!(template_dir(&exe, None), template_dir(&exe, Some(&phone)), "a phone's preferences: a template of its own");
+        assert_ne!(template_dir(&exe, None), template_dir(Path::new("/no/such/firefox"), None), "another Firefox: another");
+    }
 
     #[test]
     fn where_firefox_listens_is_read_from_its_announcement() {
@@ -241,6 +581,59 @@ mod tests {
         }
         assert!(p.starts_with(PREFS), "and a desktop's own");
         assert_eq!(prefs(None), PREFS, "a desktop: a mouse, Firefox's own user agent");
+    }
+
+    #[test]
+    fn a_profile_starts_its_tabs_in_content_processes_of_their_own_making() {
+        // On a Windows runner a fresh Firefox's first tab could wait for ever for a document
+        // (DiscardedBrowsingContextError), and the Firefox started afresh in its place as well: a
+        // tab handed the content process Firefox prelaunched at its start, the race in it.
+        // As Playwright's Firefox has it: no prelaunched process, web content not split per site.
+        for p in [prefs(None), prefs(Some(&crate::web::emulation("pixel-7").unwrap()))] {
+            for pref in [
+                r#"user_pref("dom.ipc.processPrelaunch.enabled", false);"#,
+                r#"user_pref("fission.webContentIsolationStrategy", 0);"#,
+                r#"user_pref("fission.bfcacheInParent", false);"#,
+            ] {
+                assert!(p.contains(pref), "{pref}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_profile_starts_with_firefoxs_background_work_off() {
+        // Work no page sees: the disk cache (the memory cache still caches within the run),
+        // background network services, the browser's own UI animations, form autofill and the
+        // password manager, the hang monitor, and an accessibility engine a host's client would
+        // start (virtuoso reads the page itself).
+        for p in [prefs(None), prefs(Some(&crate::web::emulation("pixel-7").unwrap()))] {
+            for pref in [
+                r#"user_pref("browser.cache.disk.enable", false);"#,
+                r#"user_pref("services.settings.server", "data:,#remote-settings-off");"#,
+                r#"user_pref("app.normandy.enabled", false);"#,
+                r#"user_pref("network.captive-portal-service.enabled", false);"#,
+                r#"user_pref("network.connectivity-service.enabled", false);"#,
+                r#"user_pref("browser.safebrowsing.malware.enabled", false);"#,
+                r#"user_pref("browser.safebrowsing.phishing.enabled", false);"#,
+                r#"user_pref("browser.safebrowsing.downloads.enabled", false);"#,
+                r#"user_pref("browser.safebrowsing.update.enabled", false);"#,
+                r#"user_pref("media.gmp-manager.updateEnabled", false);"#,
+                r#"user_pref("browser.region.update.enabled", false);"#,
+                r#"user_pref("extensions.update.enabled", false);"#,
+                r#"user_pref("extensions.systemAddon.update.enabled", false);"#,
+                r#"user_pref("browser.topsites.contile.enabled", false);"#,
+                r#"user_pref("toolkit.telemetry.archive.enabled", false);"#,
+                r#"user_pref("toolkit.cosmeticAnimations.enabled", false);"#,
+                r#"user_pref("extensions.formautofill.addresses.enabled", false);"#,
+                r#"user_pref("extensions.formautofill.creditCards.enabled", false);"#,
+                r#"user_pref("signon.rememberSignons", false);"#,
+                r#"user_pref("hangmonitor.timeout", 0);"#,
+                r#"user_pref("dom.ipc.reportProcessHangs", false);"#,
+                r#"user_pref("accessibility.force_disabled", 1);"#,
+            ] {
+                assert!(p.contains(pref), "{pref}");
+            }
+        }
     }
 
     #[test]

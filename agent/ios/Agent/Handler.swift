@@ -67,6 +67,9 @@ final class Handler {
             // The lookup's screen, by its hash: still it, the tap goes in this request; else the
             // screen as it is now goes back, untapped.
             if let want = seq(r, "ifSeq") {
+                // Always read, even right after this agent's own settle: a keypad tap made
+                // without it was lost on a screen each tap changes (r4 M078, dropped).
+                Cost.checks += 1
                 let read = try readFront(full: false)
                 if read.seq != want { return (raw(read, extra: ",\"tapped\":false"), nil) }
                 // The app in front, as the read found it a moment ago.
@@ -134,6 +137,10 @@ final class Handler {
         case "terminate":
             XCUIApplication(bundleIdentifier: r["app"] as? String ?? "").terminate()
             return (ok, nil)
+        case "axParameters":
+            // r4 P10's probe (M029, M064): the accessibility client's default snapshot
+            // parameters, as every trimmed snapshot sends them.
+            return (["ok": true, "parameters": Snap.defaultParameters.map { "\($0)" } ?? "none"], nil)
         case "front":
             // The app in front by its bundle id, no snapshot: what openLink waits for.
             return (["ok": true, "app": bundleId(front())], nil)
@@ -218,6 +225,7 @@ final class Handler {
     /// The app in front (findFront), its cost counted for the host's trace.
     private func front() -> XCUIApplication {
         let t = Date()
+        Cost.fronts += 1
         defer { Cost.front += Date().timeIntervalSince(t) }
         return findFront()
     }
@@ -424,7 +432,7 @@ final class Handler {
         return busy
     }
 
-    /// A touch held `ms`, as a tap is made: back 100 ms after the lift (XCTest's own press
+    /// A touch held `ms`, as a tap is made: back 30 ms after the lift (XCTest's own press
     /// waited for the app to idle first, and for testmanagerd's answer).
     private func press(_ r: [String: Any]) throws {
         let seconds = Double(int(r, "ms")) / 1000
@@ -581,8 +589,10 @@ final class Handler {
         // app with every attribute), XCTest's where it found none.
         let look = keyboard(in: a)
         var shown = look.keyboard
-        let field = appId + "|" + look.field
         guard let f = (shown ?? (try? kb.snapshot()))?.frame else { return }
+        // A field with no focus to read (Settings' search field in iOS 26's toolbar) by its
+        // keyboard's height instead.
+        let field = appId + "|" + (look.field.isEmpty ? "keyboard \(Int(f.height))" : look.field)
         // Touches through testmanagerd in screen points where they can be (an XCUICoordinate
         // gesture first looks the app up, and plays at XCTest's own pace); XCTest's otherwise.
         let touch = upright && Touch.available
@@ -658,8 +668,11 @@ final class Handler {
         // was sent by hideKeyboard before the flow's own tap on Submit), the touches only taking
         // focus from the field. Then the one that put this field's keyboard away last time first,
         // the others after it if it does not.
+        // A field whose keyboard nothing closed (Settings' search field on iOS 26: 3.5-5 s a run
+        // of every way failing) is left at once: the same end state, the keyboard up.
         let ways = [tap, drag, beside, keys]
         let last = hideWays[field]
+        if last == Handler.nothingCloses { return }
         if let last = last, ways[last]() { return }
         for (i, way) in ways.enumerated() where i != last {
             if way() {
@@ -667,8 +680,12 @@ final class Handler {
                 return
             }
         }
+        // Never a field some way closed before.
+        if last == nil { hideWays[field] = Handler.nothingCloses }
     }
 
+    /// In hideWays: no way put this field's keyboard away.
+    private static let nothingCloses = -1
     /// The touch beside's moves from its spot, as fractions of the app's frame: sideways, then up.
     static let besideMoves = [CGVector(dx: -0.03, dy: 0), CGVector(dx: 0, dy: -0.03)]
 
@@ -715,11 +732,12 @@ final class Handler {
     /// from a snapshot of only the attributes a screen uses (`trimmed`), else XCTest's; `read`
     /// false when neither can be had.
     /// `field`: the focused field's identifier, else its label ("" with none).
-    private func keyboard(in a: XCUIApplication) -> (read: Bool, trimmed: Bool, keyboard: XCUIElementSnapshot?, field: String) {
-        guard let (s, trimmed) = try? Snap.take(a, pid: pid(of: a), full: false) else { return (false, false, nil, "") }
+    /// `snapshot`: the app's, the look was made in.
+    private func keyboard(in a: XCUIApplication) -> (read: Bool, trimmed: Bool, keyboard: XCUIElementSnapshot?, field: String, snapshot: XCUIElementSnapshot?) {
+        guard let (s, trimmed) = try? Snap.take(a, pid: pid(of: a), full: false) else { return (false, false, nil, "", nil) }
         let focused = Handler.firstFocused(in: s)
         let field = focused.map { $0.identifier.isEmpty ? $0.label : $0.identifier } ?? ""
-        return (true, trimmed, Handler.firstKeyboard(in: s), field)
+        return (true, trimmed, Handler.firstKeyboard(in: s), field, s)
     }
 
     private static func firstKeyboard(in s: XCUIElementSnapshot) -> XCUIElementSnapshot? {
@@ -774,7 +792,13 @@ final class Handler {
             let look = autoreleasepool(invoking: { keyboard(in: a) })
             if look.read {
                 shown = look.keyboard
-                guard let k = look.keyboard else { return true }
+                guard let k = look.keyboard else {
+                    // The screen with the keyboard gone: what the settle after hideKeyboard starts
+                    // from. From the read before it went, its first snapshot always differed, and
+                    // was held 200 ms more.
+                    if let s = look.snapshot { _ = sign(s, trimmed: look.trimmed, app: a) }
+                    return true
+                }
                 if let was, k.frame != was { moved = true }
             } else {
                 shown = nil
@@ -1061,9 +1085,10 @@ final class Handler {
         let bar = inBar || (w.marking && Handler.isScrollBar(a.label))
         // As collect(): the predictive bar not at all, a keyboard by its frame alone.
         let quiet = unmarked || Handler.isInputAssistant(a)
-        if w.marking, !bar, !quiet { mark(a, into: &w) }
+        let children = s.children
+        if w.marking, !bar, !quiet, !(children.isEmpty && Handler.isDecoration(a)) { mark(a, into: &w) }
         let inner = Handler.has(a.type, Handler.isScrolling) ? clip.intersection(a.frame) : clip
-        for c in s.children {
+        for c in children {
             walk(c, depth: depth + 1, window: inKeyboard ? keyboard : window, keyboard: keyboard, clip: inner, inBar: bar, unmarked: quiet || a.type == .keyboard, into: &w)
         }
     }
@@ -1280,10 +1305,16 @@ final class Handler {
         // two that close agree in the middle of a transition that moves nothing the
         // accessibility tree reports (a React Native screen sliding in takes no touch yet).
         var changedAt = Date()
+        // A front-app lookup slower than slowFront (Settings' took 113 ms a call in round 3's
+        // traced run, the React Native apps' 10 ms) is kept for the rest of the settle; a
+        // snapshot that fails drops it (an app switch shows as one). Fast lookups go on as
+        // before: reusing every settle's (I9) was slower on the React Native apps.
+        var kept: XCUIApplication? = nil
         while true {
             let left = Double(timeout) / 1000 - Date().timeIntervalSince(start)
             let q = Date()
-            let app = front()
+            let app = kept ?? front()
+            if kept == nil, Date().timeIntervalSince(q) > Handler.slowFront { kept = app }
             // Capped at 0.6 s: longer than UIKit's transitions (~0.35-0.5 s); what animates
             // longer (Settings' screens, after a push) is left to the signatures.
             // Each iteration's autoreleased garbage (XCTest's, the accessibility client's) goes
@@ -1310,7 +1341,8 @@ final class Handler {
             let afterTouch = Touch.confirmed()
             let sn = Date()
             // The app in front as the idle wait found it, when that was a moment ago.
-            let s = autoreleasepool(invoking: { signature(of: waited < 0.02 ? app : nil) })
+            let s = autoreleasepool(invoking: { signature(of: waited < 0.02 || kept != nil ? app : nil) })
+            if s == nil { kept = nil }
             snapMs += Date().timeIntervalSince(sn) * 1000
             snaps += 1
             let now = Date()
@@ -1393,6 +1425,8 @@ final class Handler {
 
     /// How long a screen that changed must read the same to hold still.
     private static let heldSeconds = 0.2
+    /// A front-app lookup this slow is kept for the rest of its settle (M014).
+    private static let slowFront = 0.04
 
     /// An element by what it is: its kind and id, alike ones told apart by their order.
     struct Kind: Hashable {
@@ -1460,6 +1494,12 @@ final class Handler {
             lastSnapshot = nil
             return nil
         }
+        return sign(s, trimmed: trimmed, app: app)
+    }
+
+    /// The signature of a snapshot of `app` just taken, kept as the last screen seen (and the
+    /// snapshot as the one a settle ends on).
+    private func sign(_ s: XCUIElementSnapshot, trimmed: Bool, app: XCUIApplication) -> Int {
         lastSnapshot = (s, app)
         lastTrimmed = trimmed
         var w = Walk(marking: true)
@@ -1476,11 +1516,21 @@ final class Handler {
         let a = Attrs(s)
         if Handler.isInputAssistant(a) { return }
         let bar = inBar || Handler.isScrollBar(a.label)
-        if !bar { mark(a, into: &w) }
+        let children = s.children
+        if !bar, !(children.isEmpty && Handler.isDecoration(a)) { mark(a, into: &w) }
         if a.type == .keyboard { return }
-        for c in s.children {
+        for c in children {
             collect(c, inBar: bar, into: &w)
         }
+    }
+
+    /// Decoration: a leaf of a kind no selector names by kind (Other, Image) that says nothing
+    /// and has no id: confetti, particles, shimmer blocks. Left out of settle signatures (reads
+    /// still send it), and of the order alike elements are told apart by: thrown anew on every
+    /// read, such pieces changed most of app/timing's marks, so they never counted as restless
+    /// (24-26 snapshots, 2.8 s a confetti tap in round 3's traced run).
+    private static func isDecoration(_ a: Attrs) -> Bool {
+        (a.type == .other || a.type == .image) && a.identifier.isEmpty && a.label.isEmpty && (a.value ?? "").isEmpty && a.other == nil
     }
 
     /// The keyboard's predictive bar: it offers new words a moment after the field shows the
@@ -1639,16 +1689,23 @@ struct JSONOut {
 /// front, its snapshots (how many fetched only the attributes a screen uses), and walking them.
 enum Cost {
     static var front = 0.0, take = 0.0, walk = 0.0, takes = 0, trimmed = 0
+    /// Reads a checked tap made to compare the screen with the host's (`tap` with `ifSeq`).
+    static var checks = 0
     /// XCTest queries of SpringBoard for a system alert (readFront).
     static var alerts = 0
+    /// Lookups of the app in front (`front`).
+    static var fronts = 0
 
     static func reset() {
         (front, take, walk, takes, trimmed, alerts) = (0, 0, 0, 0, 0, 0)
+        checks = 0
+        fronts = 0
     }
 
     static var text: String {
         let cost = "front \(Int(front * 1000)) ms, \(takes) snapshots \(Int(take * 1000)) ms (\(trimmed) trimmed), walks \(Int(walk * 1000)) ms"
-        return alerts == 0 ? cost : cost + ", \(alerts) alert quer" + (alerts == 1 ? "y" : "ies")
+            + (checks == 0 ? "" : ", \(checks) tap check read" + (checks == 1 ? "" : "s"))
+        return (alerts == 0 ? cost : cost + ", \(alerts) alert quer" + (alerts == 1 ? "y" : "ies")) + ", \(fronts) front lookup" + (fronts == 1 ? "" : "s")
     }
 }
 
@@ -1780,6 +1837,13 @@ enum Snap {
     /// result is always of one class), tried first.
     private static var resultKeys = ["rootElementSnapshot", "snapshot"]
 
+    /// The accessibility client's default snapshot parameters, as a request sends them (for
+    /// r4 P10's probe).
+    static var defaultParameters: NSDictionary? {
+        guard let client = Handler.axClient(), client.responds(to: defaultsSel) else { return nil }
+        return client.perform(defaultsSel)?.takeUnretainedValue() as? NSDictionary
+    }
+
     private static func request(_ element: NSObject, attributes: NSArray) -> XCUIElementSnapshot? {
         guard let client = Handler.axClient() else { return nil }
         let request = requestSel
@@ -1812,8 +1876,12 @@ enum Touch {
 
     /// `count` taps at a point, one every `interval` seconds, each held `hold`: one record with
     /// a finger per tap (a second press on one path does not land as a tap). Returns once
-    /// testmanagerd has played them; or, `wait` false, 100 ms after the last lift (its answer,
-    /// ~250 ms after that, is collected before the next touch and before a settle ends).
+    /// testmanagerd has played them; or, `wait` false, afterLift after the last lift (its
+    /// answer, ~250 ms after that, is collected before the next touch and before a settle ends).
+    /// 30 ms, not 100 (r4 M040): the settle after a tap cannot end before that answer anyway,
+    /// and one with no change counts its quiet time from its own start.
+    static let afterLift = 0.03
+
     static func taps(at p: CGPoint, count: Int, interval: TimeInterval, hold: TimeInterval, wait: Bool = true) throws {
         var paths: [NSObject] = []
         for k in 0..<max(count, 1) {
@@ -1824,7 +1892,7 @@ enum Touch {
         }
         let sent = Date()
         try synthesize(try record(with: paths), wait: wait)
-        if !wait { rest(until: Double(max(count, 1) - 1) * interval + hold + 0.1, from: sent) }
+        if !wait { rest(until: Double(max(count, 1) - 1) * interval + hold + afterLift, from: sent) }
     }
 
     /// Sleeps until `seconds` after `start`.
