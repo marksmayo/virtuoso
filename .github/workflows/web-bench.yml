@@ -29,6 +29,9 @@ on:
       browser:
         description: "Browser: chrome, or firefox (bench/web/FIREFOX.md)"
         default: chrome
+      peak_detail:
+        description: "Diagnostic (Linux): each virtuoso run under bench/ci/peak-detail.sh, its processes' peaks and the largest one's make-up in the run's output (web-outputs)"
+        default: ""
       ab_base:
         description: "A/B: a ref whose virtuoso each job runs in turn with this one's, run by run on the same runner (virtuoso alone; read with virtuoso-bench ab). Every flow in one job per system and field unless only names some"
         default: ""
@@ -154,6 +157,11 @@ jobs:
         run: |
           exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
           export VIRTUOSO_WEB_BIN="$PWD/target/release/virtuoso$exe"
+          if [ "${{ inputs.peak_detail }}" = true ]; then
+            export VIRTUOSO_PEAK_REAL_BIN="$VIRTUOSO_WEB_BIN"
+            chmod +x bench/ci/peak-detail.sh bench/ci/virtuoso-peak.sh
+            export VIRTUOSO_WEB_BIN="$PWD/bench/ci/virtuoso-peak.sh"
+          fi
           if [ "$VIRTUOSO_BENCH_WEB_BROWSER" = firefox ]; then
             export VIRTUOSO_BENCH_NOT_MEASURED="maestro: its web mode drives Chrome only (chromedriver and the Chrome DevTools Protocol)"
           fi
