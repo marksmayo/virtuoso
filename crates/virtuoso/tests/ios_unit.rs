@@ -72,6 +72,22 @@ fn what_simctl_cannot_set_goes_into_the_simulators_tcc_database() {
 }
 
 #[test]
+fn a_grant_of_all_writes_the_microphones_row_itself() {
+    // M085: on the iOS 26.2 runtime simctl's `privacy grant all` leaves the microphone out. With
+    // virtuoso alone on a fresh simulator, tam/permission_prompt found it denied, 0/5 on both
+    // sides of A/B 46245059445; in the 7-tool run it passed only after another tool had granted
+    // it. Its row goes into TCC.db, as the camera's does.
+    use virtuoso::ios::tcc_sql;
+    let p = |k: &str, v: &str| (k.to_string(), v.to_string());
+    let sql = tcc_sql("dev.app", &[p("all", "allow")]).unwrap();
+    assert!(sql.contains("VALUES ('kTCCServiceMicrophone', 'dev.app', 0, 2, 2, 1, 0);"), "{sql}");
+    let sql = tcc_sql("dev.app", &[p("microphone", "deny")]).unwrap();
+    assert!(sql.contains("VALUES ('kTCCServiceMicrophone', 'dev.app', 0, 0, 2, 1, 0);"), "{sql}");
+    let sql = tcc_sql("dev.app", &[p("microphone", "unset")]).unwrap();
+    assert!(sql.contains("DELETE FROM access WHERE service = 'kTCCServiceMicrophone'") && !sql.contains("INSERT"), "{sql}");
+}
+
+#[test]
 fn apples_own_apps_fill_their_rows_after_launch() {
     // Settings' rows come from system services after it starts; a third-party app's flow
     // waits for what it draws in its own lookups.
