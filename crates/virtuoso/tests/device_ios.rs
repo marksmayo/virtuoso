@@ -1672,3 +1672,32 @@ fn a_running_app_is_still_stopped_before_its_data_is_cleared() {
     d.clear_state(FIXTURE).unwrap();
     assert_eq!(virtuoso::ios::simctl_runs(), n + 1, "the running app is stopped by simctl");
 }
+
+/// M085: tam/permission_prompt failed 0/5 with virtuoso alone on a fresh macos-26 simulator
+/// (both sides of A/B 46245059445): after a launch that granted every permission, the app found
+/// the microphone denied. The fixture asks for it here; with everything granted, it is allowed
+/// and no prompt shows.
+#[test]
+fn a_launch_with_all_permissions_shows_no_microphone_prompt() {
+    let Some(mut d) = device() else { return };
+    let ask = |d: &mut IosDevice| -> Option<String> {
+        tap_on(d, "Microphone");
+        tap_on(d, "Ask for the microphone");
+        let allowed = wait_for(d, "Microphone: allowed", 5).is_some();
+        let what = seen(d, "microphone");
+        dismiss_prompts(d);
+        (!allowed).then_some(what)
+    };
+    // Never asked (as on a fresh simulator), then denied (as a prompt answered "Don't Allow"
+    // leaves it): a launch's default grant allows it either way.
+    let mut failed = Vec::new();
+    for before in ["unset", "deny"] {
+        d.set_permissions(FIXTURE, &[("microphone".into(), before.into())]).unwrap();
+        dismiss_prompts(&mut d);
+        d.launch_app(FIXTURE, &LaunchOptions { stop_app: true, ..Default::default() }).unwrap();
+        if let Some(what) = ask(&mut d) {
+            failed.push(format!("after {before}: {what}"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}

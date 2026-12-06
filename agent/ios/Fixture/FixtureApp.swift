@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 // What the iOS device tests drive: a form, a long list and a deep link, the surfaces the
@@ -21,6 +22,7 @@ struct FixtureApp: App {
                     NavigationLink("Middle touch") { MiddleButtonScreen(closesOnTouch: true) }
                     NavigationLink("Confetti") { ConfettiScreen() }
                     NavigationLink("Scroll touch") { ScrollTouchScreen() }
+                    NavigationLink("Microphone") { MicrophoneScreen() }
                     AppearanceText()
                     if !link.isEmpty { Text("Opened \(link)") }
                     // A launch argument `-greeting X` is a user default, as on any iOS app.
@@ -302,5 +304,24 @@ struct ConfettiScreen: View {
                 }
             }
         }
+    }
+}
+
+/// Asks for the microphone, as tam/permission_prompt's app does: the system's prompt unless a
+/// launch granted it already.
+struct MicrophoneScreen: View {
+    @State private var status = "not asked"
+
+    var body: some View {
+        List {
+            Button("Ask for the microphone") {
+                AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                    DispatchQueue.main.async { status = granted ? "allowed" : "denied" }
+                }
+            }
+            .accessibilityIdentifier("ask-microphone")
+            Text("Microphone: \(status)").accessibilityIdentifier("microphone-status")
+        }
+        .navigationTitle("Microphone")
     }
 }
