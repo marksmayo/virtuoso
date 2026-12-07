@@ -62,7 +62,6 @@ user_pref("browser.startup.page", 0);
 user_pref("browser.startup.homepage", "about:blank");
 user_pref("startup.homepage_welcome_url", "");
 user_pref("startup.homepage_welcome_url.additional", "");
-user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.newtabpage.enabled", false);
 user_pref("browser.sessionstore.resume_from_crash", false);
 user_pref("browser.sessionstore.max_resumed_crashes", 0);
@@ -315,6 +314,15 @@ fn wait_until(end: Instant, mut done: impl FnMut() -> bool) -> bool {
 /// Firefox at `path`, headless or not, on the profile at `profile` with the preferences `prefs`
 /// (written to it as its user.js): removed with the process, or at once if it cannot start.
 fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(FirefoxProcess, String)> {
+    spawn_within(path, headless, profile, prefs, LISTEN_TIMEOUT)
+}
+
+/// How many of the last lines Firefox wrote to its error output a failed start tells.
+const STDERR_TAIL: usize = 10;
+
+/// `spawn`, waiting up to `listen` for Firefox to say where it listens. One that exits first, or
+/// does not say so in time, fails saying which, with its exit status and its last error lines.
+fn spawn_within(path: &Path, headless: bool, profile: PathBuf, prefs: &str, listen: Duration) -> Result<(FirefoxProcess, String)> {
     {
         let mut args: Vec<String> = Vec::new();
         if headless {
@@ -323,7 +331,14 @@ fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(
         args.extend(["--no-remote".into(), "--profile".into(), profile.display().to_string(), "--remote-debugging-port=0".into(), "about:blank".into()]);
         let spawned = std::fs::write(profile.join("user.js"), prefs)
             .map_err(anyhow::Error::from)
-            .and_then(|_| Command::new(path).args(&args).envs(launch_env()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| anyhow!("could not start Firefox at {}: {e}", path.display())));
+            // Every standard handle a pipe, never the null device: on Windows, Firefox's launcher
+            // leaves a null-device (or console) handle out of what the browser inherits, yet
+            // hands the browser its number as a standard handle. The browser's sandbox passes
+            // its stdout on to each child it starts, and when that stale number names another
+            // handle of the browser's own (as it did now and then on a Windows runner), every
+            // tab, extension and utility process fails to start (ERROR_INVALID_PARAMETER): a new
+            // tab never gets a document, however long it is waited for.
+            .and_then(|_| Command::new(path).args(&args).envs(launch_env()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| anyhow!("could not start Firefox at {}: {e}", path.display())));
         let mut child = match spawned {
             Ok(c) => c,
             Err(e) => {
@@ -334,10 +349,18 @@ fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(
         };
         #[cfg(windows)]
         let tree = crate::chrome::tree::Tree::of(&child);
+        // Nothing is written to its input (closed here: a read there ends at once), and what it
+        // writes to its output is drained and dropped, on a thread of its own.
+        drop(child.stdin.take());
+        let mut stdout = child.stdout.take().expect("piped");
+        std::thread::spawn(move || std::io::copy(&mut stdout, &mut std::io::sink()));
         // Firefox says where it listens on its error output; read on a thread of its own, which
         // keeps the pipe drained for as long as Firefox writes to it.
+        // Its last lines are kept for a start that fails.
         let (tx, rx) = std::sync::mpsc::channel();
         let stderr = child.stderr.take().expect("piped");
+        let tail = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let kept = tail.clone();
         std::thread::spawn(move || {
             use std::io::BufRead;
             let mut tx = Some(tx);
@@ -347,17 +370,41 @@ fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(
                         let _ = tx.send(url);
                     }
                 }
+                if tx.is_some() {
+                    let mut t = kept.lock().unwrap_or_else(|e| e.into_inner());
+                    if t.len() == STDERR_TAIL {
+                        t.pop_front();
+                    }
+                    t.push_back(line);
+                }
             }
         });
         // From here a failure drops the process, which stops it and removes the profile.
-        let process = FirefoxProcess {
+        let mut process = FirefoxProcess {
             child: Some(child),
             #[cfg(windows)]
             tree,
             profile: Some(profile),
         };
-        let url = rx.recv_timeout(LISTEN_TIMEOUT).map_err(|_| anyhow!("Firefox did not open its WebDriver BiDi port within {LISTEN_TIMEOUT:?}"))?;
-        Ok((process, url))
+        let failed = match rx.recv_timeout(listen) {
+            Ok(url) => return Ok((process, url)),
+            // Its error output closed (the reader gone) with no word of the port: it exited.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                let child = process.child.as_mut().expect("started");
+                let status = (0..50).find_map(|_| child.try_wait().ok().flatten().or_else(|| { std::thread::sleep(Duration::from_millis(20)); None }));
+                match status {
+                    Some(s) => format!("Firefox exited ({s}) before opening its WebDriver BiDi port"),
+                    None => "Firefox closed its error output before opening its WebDriver BiDi port".to_string(),
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => format!("Firefox did not open its WebDriver BiDi port within {listen:?}"),
+        };
+        let tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+        if tail.is_empty() {
+            anyhow::bail!("{failed}");
+        }
+        let lines: Vec<&str> = tail.iter().map(String::as_str).collect();
+        anyhow::bail!("{failed}; the last it wrote:\n  {}", lines.join("\n  "))
     }
 }
 
@@ -426,6 +473,106 @@ mod tests {
         let mine = format!("virtuoso-firefox-{}-", std::process::id());
         let left: Vec<String> = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with(&mine)).collect();
         assert!(left.is_empty(), "left behind: {left:?}");
+    }
+
+    /// A stand-in for Firefox at a path of its own in `dir`: it says where it "listens" as Firefox
+    /// does, the address made of what each of its standard handles is (in, out, error): `pipe`, or
+    /// what else it is.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn std_handles_probe(dir: &Path) -> PathBuf {
+        #[cfg(windows)]
+        {
+            // GetFileType: 3 is a pipe, 2 a character device (the null device, a console).
+            let p = dir.join("probe.cmd");
+            let ps = "$s='[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetStdHandle(int n); [DllImport(\"kernel32.dll\")] public static extern int GetFileType(System.IntPtr h);'; \
+                $k=Add-Type -MemberDefinition $s -Name K -Namespace P -PassThru; \
+                $t=(-10,-11,-12 | ForEach-Object { switch ($k::GetFileType($k::GetStdHandle($_))) { 3 {'pipe'} 2 {'char'} 1 {'disk'} default {'other'} } }) -join '-'; \
+                [Console]::Error.WriteLine('WebDriver BiDi listening on ws://' + $t); Start-Sleep 30";
+            std::fs::write(&p, format!("@powershell -NoProfile -NonInteractive -Command \"{}\"\r\n", ps.replace('"', "\\\""))).unwrap();
+            p
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join("probe.sh");
+            std::fs::write(&p, "#!/bin/sh\nt=\nfor f in 0 1 2; do case \"$(readlink /proc/self/fd/$f)\" in pipe:*) k=pipe;; *) k=other;; esac; t=\"$t${t:+-}$k\"; done\necho \"WebDriver BiDi listening on ws://$t\" >&2\nsleep 30\n").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        }
+    }
+
+    #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn firefox_is_given_pipes_for_all_its_standard_handles_never_the_null_device() {
+        // On Windows, Firefox's launcher hands the browser a null-device stdout's raw value but
+        // leaves it out of what the browser inherits: the browser's stdout is then a number that
+        // can name another handle of its own, which its sandbox, passing it on to each child,
+        // is refused (ERROR_INVALID_PARAMETER) for every tab, extension and utility process. On
+        // a Windows runner, now and then, a Firefox whose new tab never got a document.
+        let dir = tempfile::tempdir().unwrap();
+        let probe = std_handles_probe(dir.path());
+        let profile = dir.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let (_process, url) = spawn(&probe, true, profile, "").unwrap();
+        assert_eq!(url, "ws://pipe-pipe-pipe", "what Firefox's standard handles were");
+    }
+
+    /// A stand-in for Firefox in `dir` that writes `lines` to its error output, then exits with
+    /// status 3, or (`stays`) runs on without saying where it listens.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn failing_firefox(dir: &Path, lines: &[&str], stays: bool) -> PathBuf {
+        #[cfg(windows)]
+        {
+            let p = dir.join("firefox.cmd");
+            let said: String = lines.iter().map(|l| format!("@(echo {l})>&2\r\n")).collect();
+            let end = if stays { "@ping -n 30 127.0.0.1 >nul\r\n" } else { "@exit /b 3\r\n" };
+            std::fs::write(&p, format!("{said}{end}")).unwrap();
+            p
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join("firefox.sh");
+            let said: String = lines.iter().map(|l| format!("echo '{l}' >&2\n")).collect();
+            let end = if stays { "exec sleep 30\n" } else { "exit 3\n" };
+            std::fs::write(&p, format!("#!/bin/sh\n{said}{end}")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        }
+    }
+
+    #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn a_firefox_that_exits_at_its_start_says_so_with_its_status_and_last_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let lines: Vec<String> = (1..=12).map(|n| format!("line {n}")).collect();
+        let mut said: Vec<&str> = lines.iter().map(String::as_str).collect();
+        said.push("Error: no DISPLAY environment variable specified");
+        let firefox = failing_firefox(dir.path(), &said, false);
+        let profile = dir.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let started = Instant::now();
+        let e = spawn(&firefox, true, profile, "").err().expect("it exited").to_string();
+        assert!(started.elapsed() < Duration::from_secs(10), "told at once, not after the wait for the port: {:?}", started.elapsed());
+        assert!(e.starts_with("Firefox exited (") && e.contains('3') && e.contains("before opening its WebDriver BiDi port"), "{e}");
+        assert!(e.ends_with("no DISPLAY environment variable specified"), "its last line: {e}");
+        assert!(e.contains("line 4") && !e.contains("line 3"), "its last ten lines: {e}");
+        // One that wrote nothing: the exit alone.
+        let quiet = tempfile::tempdir().unwrap();
+        let firefox = failing_firefox(quiet.path(), &[], false);
+        let e = spawn(&firefox, true, quiet.path().to_path_buf(), "").err().expect("it exited").to_string();
+        assert!(e.starts_with("Firefox exited (") && e.ends_with("before opening its WebDriver BiDi port"), "{e}");
+    }
+
+    #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn a_firefox_that_never_says_where_it_listens_fails_at_the_wait_with_its_last_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let firefox = failing_firefox(dir.path(), &["starting"], true);
+        let profile = dir.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let e = spawn_within(&firefox, true, profile, "", Duration::from_millis(1500)).err().expect("it never listened").to_string();
+        assert!(e.starts_with("Firefox did not open its WebDriver BiDi port within 1.5s") && e.ends_with("starting"), "{e}");
     }
 
     #[test]
@@ -634,6 +781,15 @@ mod tests {
                 assert!(p.contains(pref), "{pref}");
             }
         }
+    }
+
+    #[test]
+    fn each_preference_is_set_once() {
+        let mut names: Vec<&str> = PREFS.lines().filter_map(|l| l.strip_prefix("user_pref(\"")?.split('"').next()).collect();
+        let all = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), all, "a preference set twice");
     }
 
     #[test]
