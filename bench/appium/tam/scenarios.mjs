@@ -238,7 +238,8 @@ export const SCENARIOS = {
     await expectText(s, id('tap-count'), /^2 taps/);
     await s.tap(await into(s, id('tap-pad')));
     await expectText(s, id('pad-status'), /^pad: (?!none)/);
-    await mobile(s, 'swipeGesture', { elementId: await s.find(await into(s, id('swipe-pad'))), direction: 'right', percent: 0.8 });
+    // Leftward, as bench/tam-flows: on iOS 26 a rightward pan is the full-width back swipe.
+    await mobile(s, 'swipeGesture', { elementId: await s.find(await into(s, id('swipe-pad'))), direction: 'left', percent: 0.8 });
     await expectText(s, id('swipe-status'), /^swipe: .* to /);
   },
 };
