@@ -221,16 +221,16 @@ fn process_types(b: &mut Browser) -> Vec<String> {
 }
 
 #[test]
-fn a_launched_chrome_runs_its_network_in_the_browser_process_on_linux_and_windows() {
+fn a_launched_chrome_runs_its_network_in_the_browser_process_on_windows_alone() {
     // A process less to start and to switch to for every request the page makes. On Windows a
     // network process of its own opened its first socket ~2.3 s late in most fresh launches,
-    // the first page waiting on it. On macOS the browser process is the largest, and the
-    // network made it larger still: its own process there.
+    // the first page waiting on it. On Linux and macOS the browser process is the largest (a
+    // tool's peak memory), and the network made it larger still: its own process there.
     let Some(path) = chrome() else { return };
     let mut b = Browser::launch(&path, true).unwrap();
     background_targets(&mut b);
     let types = process_types(&mut b);
-    assert_eq!(types.iter().any(|t| t.contains("NetworkService")), cfg!(target_os = "macos"), "{types:?}");
+    assert_eq!(types.iter().any(|t| t.contains("NetworkService")), !cfg!(windows), "{types:?}");
 }
 
 #[test]
