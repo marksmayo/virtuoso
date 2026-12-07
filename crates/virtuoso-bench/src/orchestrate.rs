@@ -763,6 +763,43 @@ pub fn combine_results(jobs: Vec<Results>) -> Results {
     all
 }
 
+/// Several benchmark runs of one field as one (`virtuoso-bench merge --pool`): every run in a
+/// single batch, so each tool and scenario is scored on all of its runs together, the same for
+/// every tool (unpooled, virtuoso is scored on its latest batch and the competition on its best).
+/// The meta's iterations line gives the pooled count. A tool recorded at different versions in
+/// different inputs is an error: scoring would drop the runs of every version but one.
+pub fn pool_results(inputs: Vec<Results>) -> Result<Results> {
+    let mut versions: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
+    for input in &inputs {
+        let recorded = input.statics.iter().map(|(t, s)| (t, &s.version)).chain(input.runs.iter().filter_map(|r| r.version.as_ref().map(|v| (&r.tool, v))));
+        for (tool, version) in recorded {
+            versions.entry(tool.clone()).or_default().insert(version.clone());
+        }
+    }
+    if let Some((tool, vs)) = versions.iter().find(|(_, vs)| vs.len() > 1) {
+        anyhow::bail!("{tool} was recorded at different versions ({}): runs of different versions cannot be pooled", vs.iter().cloned().collect::<Vec<_>>().join(", "));
+    }
+    let count = inputs.len();
+    let mut all = combine_results(inputs);
+    let batch = all.runs.iter().filter_map(|r| r.batch.clone()).min_by_key(|b| b.parse::<u64>().unwrap_or(u64::MAX));
+    for r in &mut all.runs {
+        r.batch = batch.clone();
+    }
+    // The usual number of recorded runs of a tool's scenario, its `--version` runs aside.
+    let mut per: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for r in all.runs.iter().filter(|r| r.scenario != "version") {
+        *per.entry((&r.tool, &r.scenario)).or_default() += 1;
+    }
+    let mut tally: BTreeMap<usize, usize> = BTreeMap::new();
+    for n in per.values() {
+        *tally.entry(*n).or_default() += 1;
+    }
+    if let Some((n, _)) = tally.iter().max_by_key(|(n, c)| (**c, **n)) {
+        all.meta.insert("Iterations".into(), format!("{n} recorded runs per tool and scenario, pooled from {count} benchmark runs, after one warm-up each"));
+    }
+    Ok(all)
+}
+
 pub fn merge_tools(old: &[String], new: &[String]) -> Vec<String> {
     let mut out = old.to_vec();
     out.extend(new.iter().filter(|t| !old.contains(t)).cloned());

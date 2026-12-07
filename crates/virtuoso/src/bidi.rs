@@ -176,12 +176,12 @@ pub fn plan(method: &str, params: &Value, session: Option<&str>, worlds: &mut Ha
             cmd("browsingContext.handleUserPrompt", p, Reply::Empty)
         }
         "Input.dispatchMouseEvent" => {
-            let actions = pointer_actions(params["type"].as_str().unwrap_or_default(), round(&params["x"]), round(&params["y"]), &mut pointers.mouse);
+            let actions = pointer_actions(params["type"].as_str().unwrap_or_default(), round(&params["x"]), round(&params["y"]), pointers.mouse.entry(ctx.to_string()).or_default());
             cmd("input.performActions", json!({"context": ctx, "actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": actions}]}), Reply::Empty)
         }
         "Input.dispatchTouchEvent" => {
             let at = &params["touchPoints"][0];
-            let actions = pointer_actions(params["type"].as_str().unwrap_or_default(), round(&at["x"]), round(&at["y"]), &mut pointers.touch);
+            let actions = pointer_actions(params["type"].as_str().unwrap_or_default(), round(&at["x"]), round(&at["y"]), pointers.touch.entry(ctx.to_string()).or_default());
             cmd("input.performActions", json!({"context": ctx, "actions": [{"type": "pointer", "id": "touch", "parameters": {"pointerType": "touch"}, "actions": actions}]}), Reply::Empty)
         }
         "Input.dispatchKeyEvent" => {
@@ -277,11 +277,12 @@ pub fn cdp_event(e: &Value) -> Option<Value> {
     }
 }
 
-/// Where the mouse and the finger are, as the browser has them.
+/// Where the mouse and the finger are, as the browser has them: in each tab (by its browsing
+/// context), as BiDi keeps a pointer's place per tab.
 #[derive(Debug, Default)]
 pub struct Pointers {
-    pub mouse: Option<(i64, i64)>,
-    pub touch: Option<(i64, i64)>,
+    pub mouse: HashMap<String, Option<(i64, i64)>>,
+    pub touch: HashMap<String, Option<(i64, i64)>>,
 }
 
 /// The CDP client's transport over a BiDi one (see the module).
@@ -462,6 +463,24 @@ mod tests {
         assert_eq!(press("mouseReleased"), json!([{"type": "pointerUp", "button": 0}]));
         assert_eq!(press("mousePressed"), json!([{"type": "pointerDown", "button": 0}]));
         assert_eq!(press("mouseMoved").as_array().unwrap().len(), 1, "an asked-for move is always made");
+    }
+
+    #[test]
+    fn a_pointer_in_another_tab_moves_there_first_each_tab_keeping_its_own() {
+        // BiDi keeps a pointer's place per tab: a finger at (5, 6) in one tab is nowhere yet in
+        // another, so a touch there moves first (or it lands at (0, 0)).
+        let mut worlds = HashMap::new();
+        let mut at = Pointers::default();
+        let actions = |p: Plan| if let Plan::Command(_, p, _) = p { p["actions"][0]["actions"].clone() } else { Value::Null };
+        let mut press = |method: &str, tab: &str| {
+            let params = json!({"type": if method == "Input.dispatchMouseEvent" { "mousePressed" } else { "touchStart" }, "x": 5, "y": 6, "touchPoints": [{"x": 5, "y": 6}]});
+            actions(plan(method, &params, Some(tab), &mut worlds, &mut at).unwrap()).as_array().unwrap().len()
+        };
+        for method in ["Input.dispatchMouseEvent", "Input.dispatchTouchEvent"] {
+            assert_eq!(press(method, "tab-1"), 2, "{method}: moves there first");
+            assert_eq!(press(method, "tab-2"), 2, "{method}: another tab's pointer is not there yet");
+            assert_eq!(press(method, "tab-1"), 1, "{method}: the first tab's is still where it was");
+        }
     }
 
     #[test]

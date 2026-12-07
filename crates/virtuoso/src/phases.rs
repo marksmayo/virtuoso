@@ -99,7 +99,6 @@ impl Phases {
     }
 }
 
-/// A duration in milliseconds to a tenth.
 /// An Android device's start, step by step, on stderr when traced (VIRTUOSO_DEBUG). The agent
 /// starts beside the first launch over adb, so every step is timed from the connect: the
 /// offsets show how the two overlap and which one a launch waited on.
@@ -107,11 +106,27 @@ impl Phases {
 pub struct Steps {
     from: Instant,
     on: bool,
+    /// What the offsets are from: `start` (an Android connect) or `run` (virtuoso's own start).
+    from_what: &'static str,
 }
+
+/// Whether a run is traced (VIRTUOSO_DEBUG).
+pub static TRACED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("VIRTUOSO_DEBUG").is_some());
 
 impl Steps {
     pub fn new(from: Instant, on: bool) -> Self {
-        Steps { from, on }
+        Steps { from, on, from_what: "start" }
+    }
+
+    /// A run's steps (a launched Firefox's start and stop, the flows between), timed from
+    /// virtuoso's own start (see `mark_process_start`), printed when `on`.
+    pub fn of_run(on: bool) -> Self {
+        Steps { from: process_start().unwrap_or_else(Instant::now), on, from_what: "run" }
+    }
+
+    /// A run's steps, printed when the run is traced (VIRTUOSO_DEBUG).
+    pub fn run() -> Self {
+        Self::of_run(*TRACED)
     }
 
     /// Steps that print nothing.
@@ -119,9 +134,14 @@ impl Steps {
         Self::new(Instant::now(), false)
     }
 
+    /// Whether these steps are printed.
+    pub fn on(&self) -> bool {
+        self.on
+    }
+
     /// The trace line of `step`, done at `at`.
     pub fn line(&self, step: &str, at: Instant) -> String {
-        format!("[trace] start +{} {step}", Ms(at.saturating_duration_since(self.from)))
+        format!("[trace] {} +{} {step}", self.from_what, Ms(at.saturating_duration_since(self.from)))
     }
 
     /// `step` done now, on `out` when traced.
@@ -137,6 +157,7 @@ impl Steps {
     }
 }
 
+/// A duration in milliseconds to a tenth.
 struct Ms(Duration);
 
 impl std::fmt::Display for Ms {
@@ -193,6 +214,16 @@ mod tests {
         steps.mark_to(&mut out, "am start returned");
         let out = String::from_utf8(out).unwrap();
         assert!(out.starts_with("[trace] start +") && out.ends_with(" ms am start returned\n"), "{out}");
+    }
+
+    #[test]
+    fn a_runs_steps_are_timed_from_virtuosos_own_start() {
+        // A Firefox run's start and stop, marked step by step: the offsets place each in the run.
+        mark_process_start();
+        let start = process_start().unwrap();
+        let steps = Steps::of_run(true);
+        assert_eq!(steps.line("firefox spawned", start + ms(812.04)), "[trace] run +812.0 ms firefox spawned");
+        assert!(!Steps::of_run(false).on);
     }
 
     #[test]
