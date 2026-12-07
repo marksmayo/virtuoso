@@ -165,12 +165,32 @@
   window.clearInterval = function (id) { v.timers.delete(id); v.intervals.delete(id); return ci.call(this, id); };
   // A tab the page opens (window.open, a link to a new tab) is work pending for up to 5 s: a
   // browser that tells of the tab a moment after the tap's answer (Firefox) has the settle wait
-  // for it, not end on the old page.
+  // for it, not end on the old page. Only a new tab: not this one, its parent or top, a frame
+  // that has the target's name, a link its handler stopped, or a popup the browser blocked.
+  const opensTab = (t) => {
+    t = String(t).trim();
+    const k = t.toLowerCase();
+    if (k === '_blank') return true;
+    if (k === '' || k === '_self' || k === '_parent' || k === '_top' || t === window.name) return false;
+    for (const f of document.querySelectorAll('iframe[name], frame[name]')) if (f.name === t) return false;
+    return true;
+  };
   const wo = window.open;
-  window.open = function (...a) { v.opened = performance.now(); return wo.apply(this, a); };
+  window.open = function (...a) {
+    const w = wo.apply(this, a);
+    // A new tab's window is a top one of its own; with no opener (noopener) the page is handed
+    // none, though the tab opens.
+    const target = a.length > 1 && a[1] !== undefined && String(a[1]) !== '' ? a[1] : '_blank';
+    const fresh = w ? w === w.top && w !== window.top : String(a[2] || '').split(',').some((f) => /^\s*no(opener|referrer)\s*(=|$)/i.test(f)) && opensTab(target);
+    if (fresh) v.opened = performance.now();
+    return w;
+  };
   document.addEventListener('click', (e) => {
-    const l = e.target && e.target.closest && e.target.closest('a[target]');
-    if (l && l.target !== '_self' && l.target !== '_parent' && l.target !== '_top') v.opened = performance.now();
+    const l = e.target && e.target.closest && e.target.closest('a[target][href], area[target][href]');
+    if (!l || l.hasAttribute('download') || !opensTab(l.getAttribute('target'))) return;
+    const at = v.opened = performance.now();
+    // A handler after this one can stop the link: once the click is done with, it is looked at.
+    v.after(() => { if (e.defaultPrevented && v.opened === at) v.opened = 0; });
   }, true);
   v.state = () => {
     const now = performance.now();

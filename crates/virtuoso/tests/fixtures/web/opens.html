@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Opens</title>
+<style>body{font:16px system-ui;margin:16px} button,a{display:block;margin:6px 0;padding:6px;width:240px} iframe{width:240px;height:60px}</style></head>
+<body>
+<!-- Links and scripts that name a target, and open no new tab: a frame's, this tab's, a link its handler stops. -->
+<a id="toframe" href="second.html" target="pane">Into the frame</a>
+<a id="emptytarget" href="#here" target="">An empty target</a>
+<a id="prevented" href="second.html" target="_blank">A link its handler stops</a>
+<button id="openself" onclick="window.open('#self', '_self')">Open in this tab</button>
+<button id="openframe" onclick="window.open('second.html', 'pane')">Open in the frame</button>
+<iframe name="pane" src="about:blank"></iframe>
+<script>document.getElementById('prevented').addEventListener('click', e => e.preventDefault())</script>
+</body></html>

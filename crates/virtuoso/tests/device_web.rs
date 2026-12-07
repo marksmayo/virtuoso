@@ -221,16 +221,16 @@ fn process_types(b: &mut Browser) -> Vec<String> {
 }
 
 #[test]
-fn a_launched_chrome_runs_its_network_in_the_browser_process_on_linux_and_windows() {
+fn a_launched_chrome_runs_its_network_in_the_browser_process_on_windows_alone() {
     // A process less to start and to switch to for every request the page makes. On Windows a
     // network process of its own opened its first socket ~2.3 s late in most fresh launches,
-    // the first page waiting on it. On macOS the browser process is the largest, and the
-    // network made it larger still: its own process there.
+    // the first page waiting on it. On Linux and macOS the browser process is the largest (a
+    // tool's peak memory), and the network made it larger still: its own process there.
     let Some(path) = chrome() else { return };
     let mut b = Browser::launch(&path, true).unwrap();
     background_targets(&mut b);
     let types = process_types(&mut b);
-    assert_eq!(types.iter().any(|t| t.contains("NetworkService")), cfg!(target_os = "macos"), "{types:?}");
+    assert_eq!(types.iter().any(|t| t.contains("NetworkService")), !cfg!(windows), "{types:?}");
 }
 
 #[test]
@@ -1980,6 +1980,54 @@ fn a_key_with_a_lookup_next_settles_without_waiting_for_quiet() {
 }
 
 #[test]
+fn a_tap_with_a_lookup_next_skips_the_quiet() {
+    // As with a key: Chrome answers a click once the page has handled it, the tracker holds the
+    // settle for the work the click set going (its frames, posted tasks, timers, requests), and
+    // the lookup that follows polls for what it wants itself.
+    // Chrome's rule: Firefox keeps the quiet, and its click (input.performActions) comes back
+    // after the quiet has passed anyway (3.5-4.2 ms settles after it, either way): nothing to time.
+    if on_firefox() {
+        return;
+    }
+    let Some(mut d) = device() else { return };
+    launch(&mut d, &serve(INPUT), false);
+    let (x, y) = centre(&mut d, "b");
+    let quiet = virtuoso::web::web_quiet(false);
+    // The quickest of five: a busy machine can slow a settle, never speed one up.
+    let quickest = |d: &mut WebDevice, reads: bool| {
+        (0..5)
+            .map(|_| {
+                d.next_step_types(false);
+                d.next_step_reads(reads);
+                d.tap(x, y).unwrap();
+                let t = std::time::Instant::now();
+                d.settle(std::time::Duration::from_millis(300), std::time::Duration::from_secs(5)).unwrap();
+                t.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    let took = quickest(&mut d, true);
+    assert!(took < quiet, "took {took:?}");
+    // Anything else next (another tap, a key, a swipe) waits for the quiet as before.
+    let took = quickest(&mut d, false);
+    assert!(took >= quiet, "took {took:?}");
+}
+
+#[test]
+fn a_tap_with_a_lookup_next_still_waits_for_the_work_it_starts() {
+    let Some(mut d) = device() else { return };
+    let url = serve_fixtures();
+    launch(&mut d, &format!("{url}/settle.html"), false);
+    let (x, y) = centre(&mut d, "fetch");
+    d.next_step_reads(true);
+    d.tap(x, y).unwrap();
+    let s = d.settle(std::time::Duration::from_millis(300), std::time::Duration::from_secs(5)).unwrap();
+    assert!(!s.timed_out && s.changed, "{s:?}");
+    assert_eq!(out(&mut d), "Fetched ok");
+}
+
+#[test]
 fn typing_with_a_lookup_next_still_waits_for_the_work_it_starts() {
     let Some(mut d) = device() else { return };
     let url = serve_fixtures();
@@ -2562,7 +2610,7 @@ fn a_popup_whose_page_is_slow_to_answer_is_waited_for_not_read_while_it_is_still
 
 #[test]
 fn a_new_tab_is_followed_and_closing_it_comes_back() {
-    for opener in ["newtab", "popup"] {
+    for opener in ["newtab", "popup", "noopener"] {
         let Some(mut d) = opened("dialogs.html") else { return };
         let (x, y) = centre(&mut d, opener);
         d.tap(x, y).unwrap();
@@ -2572,6 +2620,33 @@ fn a_new_tab_is_followed_and_closing_it_comes_back() {
         d.tap(x, y).unwrap();
         d.settle(std::time::Duration::from_millis(200), std::time::Duration::from_secs(10)).unwrap();
         assert!(d.screen().unwrap().elements.iter().any(|e| e.id == "dialogs-marker" || e.text == "Nothing yet"), "{opener}: back on the first tab");
+    }
+}
+
+#[test]
+fn a_link_or_script_that_names_a_target_but_opens_no_new_tab_holds_no_settle() {
+    // A tab the page opens is work pending for up to 5 s (Firefox tells of it after the tap's
+    // answer). A link into a frame, an empty target, a link its handler stops, and window.open
+    // into this tab or a frame open none: the settle after each has nothing to wait for.
+    let Some(mut d) = opened("opens.html") else { return };
+    let before = tabs(&mut d).len();
+    for id in ["toframe", "emptytarget", "prevented", "openself", "openframe"] {
+        let (x, y) = centre(&mut d, id);
+        d.mark().unwrap();
+        d.tap(x, y).unwrap();
+        let t = std::time::Instant::now();
+        let s = d.settle(std::time::Duration::from_millis(100), std::time::Duration::from_secs(10)).unwrap();
+        let took = t.elapsed();
+        assert!(!s.timed_out && took < std::time::Duration::from_millis(2500), "{id}: {s:?} after {took:?}");
+    }
+    assert_eq!(tabs(&mut d).len(), before, "no tab opened");
+    // A popup the browser blocked (a script's with no tap behind it, where popups are blocked):
+    // window.open's null, and no tab to wait for.
+    if d.evaluate("window.open('second.html', '_blank') === null").unwrap() == json!(true) {
+        d.mark().unwrap();
+        let t = std::time::Instant::now();
+        let s = d.settle(std::time::Duration::from_millis(100), std::time::Duration::from_secs(10)).unwrap();
+        assert!(!s.timed_out && t.elapsed() < std::time::Duration::from_millis(2500), "blocked: {s:?} after {:?}", t.elapsed());
     }
 }
 
@@ -2958,16 +3033,19 @@ fn a_waits_look_at_a_quiet_page_is_one_wait_on_chrome_of_30_ms() {
         let began = std::time::Instant::now();
         s = d.screen_after_change(s, ms(200)).unwrap();
         let took = began.elapsed();
-        // (The CI Mac's round trip alone is near these: run 46105796125 took 128 ms.)
-        if !cfg!(target_os = "macos") {
+        // (The CI Mac's round trip alone is near these: run 46105796125 took 128 ms.) Not on
+        // Firefox either: the 30 ms is Chrome's in-page wait, and Firefox's look is a BiDi script
+        // call with no such wait.
+        if !cfg!(target_os = "macos") && !on_firefox() {
             assert!(took >= ms(25) && took < ms(120), "a look at a quiet page took {took:?}");
         }
     }
     assert_eq!(d.round_trips() - before, 3, "one wait on Chrome a look");
-    // No longer than the wait has left.
+    // No longer than the wait has left. (Not on Firefox: a BiDi round trip alone came to 29 ms
+    // on busy Linux and Windows runners.)
     let began = std::time::Instant::now();
     d.screen_after_change(s, ms(4)).unwrap();
-    if !cfg!(target_os = "macos") {
+    if !cfg!(target_os = "macos") && !on_firefox() {
         assert!(began.elapsed() < ms(25), "a look with 4 ms left took {:?}", began.elapsed());
     }
     // A value typed by script changes no DOM: seen at the next 30 ms look.
