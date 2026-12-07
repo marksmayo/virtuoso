@@ -158,8 +158,12 @@ fn each_step_is_told_whether_the_step_after_it_types() {
 - inputText: hi
 - eraseText: 1
 - assertVisible: Welcome
+- setClipboard: hi
+- tapOn: Welcome
+- pasteText
 ");
-    assert_eq!(d.next_types, [true, true, true, false, false]);
+    // pasteText types the copied text as inputText does: the tap before it is told so.
+    assert_eq!(d.next_types, [true, true, true, false, false, false, true, false]);
 }
 
 #[test]

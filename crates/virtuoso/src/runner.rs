@@ -1823,9 +1823,9 @@ fn starts_with_a_lookup(cmd: &Cmd) -> bool {
     }
 }
 
-/// Whether the command only types: a key, text or an erase.
+/// Whether the command only types: a key, text (a paste types the copied text) or an erase.
 fn types(cmd: &Cmd) -> bool {
-    matches!(cmd, Cmd::PressKey { .. } | Cmd::InputText { .. } | Cmd::InputRandom { .. } | Cmd::EraseText { .. })
+    matches!(cmd, Cmd::PressKey { .. } | Cmd::InputText { .. } | Cmd::InputRandom { .. } | Cmd::PasteText | Cmd::EraseText { .. })
 }
 
 /// Whether a command may change what the app shows (an `evalScript` may, through the
