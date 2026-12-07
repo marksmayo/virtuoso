@@ -179,8 +179,7 @@ fn bound_port(s: &mut TcpStream) -> Result<AdbOutput> {
         Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof) => String::new(),
         Err(e) => return Err(e),
     };
-    let stdout = if port.is_empty() { Vec::new() } else { format!("{port}
-").into_bytes() };
+    let stdout = if port.is_empty() { Vec::new() } else { format!("{port}\n").into_bytes() };
     Ok(AdbOutput { success: true, stdout, stderr: Vec::new() })
 }
 

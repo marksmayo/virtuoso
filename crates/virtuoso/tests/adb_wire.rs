@@ -285,6 +285,8 @@ fn adb_shell_gives_the_commands_output_and_exit_status() {
     let mut answer = b"OKAY".to_vec();
     answer.extend(packet(1, b"hel"));
     answer.extend(packet(2, b"warning\n"));
+    // A packet of a kind this doesn't use (a window size) is passed over.
+    answer.extend(packet(5, b"24x80"));
     answer.extend(packet(1, b"lo\n"));
     answer.extend(packet(3, &[0]));
     let (port, server) = fake_server(vec![("host:transport:", b"OKAY".to_vec()), ("shell,v2,", answer)], 1);
@@ -314,4 +316,73 @@ fn a_shell_cut_off_before_its_exit_status_is_an_error() {
     answer.extend(packet(1, b"partial"));
     let (port, _s) = fake_server(vec![("host:transport:", b"OKAY".to_vec()), ("shell,v2,", answer)], 1);
     assert!(AdbWire::at(port).adb("emulator-5554", &["shell", "sleep 9"]).unwrap().is_err());
+}
+
+/// A stand-in for starting `adb`: the arguments it was started with, answered `answer`.
+fn spawned(answer: anyhow::Result<String>) -> (std::cell::RefCell<Vec<String>>, std::cell::RefCell<Option<anyhow::Result<String>>>) {
+    (std::cell::RefCell::new(Vec::new()), std::cell::RefCell::new(Some(answer)))
+}
+
+#[test]
+fn with_no_server_listening_adb_is_started_and_its_result_is_the_result() {
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let adb = virtuoso::android::Adb::new("emulator-5554");
+    let (calls, answer) = spawned(Ok("40123\n".into()));
+    let spawn = |a: &[&str]| {
+        calls.borrow_mut().push(a.join(" "));
+        answer.borrow_mut().take().unwrap()
+    };
+    let out = adb.call_via(&AdbWire::at(port), &["forward", "tcp:0", "localabstract:chrome_devtools_remote"], &spawn).unwrap();
+    assert_eq!(out, "40123\n");
+    assert_eq!(calls.into_inner(), vec!["forward tcp:0 localabstract:chrome_devtools_remote"]);
+    // adb's error is the error.
+    let (calls, answer) = spawned(Err(anyhow::anyhow!("adb shell x failed: nope")));
+    let spawn = |a: &[&str]| {
+        calls.borrow_mut().push(a.join(" "));
+        answer.borrow_mut().take().unwrap()
+    };
+    let e = adb.call_via(&AdbWire::at(port), &["shell", "x"], &spawn).unwrap_err();
+    assert_eq!(e.to_string(), "adb shell x failed: nope");
+    assert_eq!(calls.into_inner().len(), 1);
+}
+
+#[test]
+fn a_server_that_answers_means_no_adb_is_started() {
+    let (port, _s) = fake_server(vec![("host-serial:", b"OKAYOKAY000540123".to_vec())], 1);
+    let adb = virtuoso::android::Adb::new("emulator-5554");
+    let out = adb.call_via(&AdbWire::at(port), &["forward", "tcp:0", "localabstract:chrome_devtools_remote"], &|a| panic!("adb started: {a:?}")).unwrap();
+    assert_eq!(out, "40123\n");
+}
+
+#[test]
+fn a_refused_request_or_a_command_the_server_does_not_speak_starts_adb() {
+    let adb = virtuoso::android::Adb::new("emulator-5554");
+    let (port, _s) = fake_server(vec![("host:transport:", b"OKAY".to_vec()), ("reverse:", b"OKAYFAIL0014cannot bind listener".to_vec())], 1);
+    let started = std::cell::Cell::new(0);
+    let spawn = |_: &[&str]| {
+        started.set(started.get() + 1);
+        Ok(String::new())
+    };
+    adb.call_via(&AdbWire::at(port), &["reverse", "tcp:4280", "tcp:4280"], &spawn).unwrap();
+    adb.call_via(&AdbWire::at(1), &["install", "a.apk"], &spawn).unwrap();
+    assert_eq!(started.get(), 2);
+}
+
+#[test]
+fn a_shell_that_fails_through_the_server_fails_as_it_does_through_adb() {
+    let mut answer = b"OKAY".to_vec();
+    answer.extend(packet(1, b"out\n"));
+    answer.extend(packet(2, b"rm: denied\n"));
+    answer.extend(packet(3, &[1]));
+    let (port, _s) = fake_server(vec![("host:transport:", b"OKAY".to_vec()), ("shell,v2,", answer)], 1);
+    let adb = virtuoso::android::Adb::new("emulator-5554");
+    let e = adb.call_via(&AdbWire::at(port), &["shell", "rm /x"], &|a| panic!("adb started: {a:?}")).unwrap_err();
+    // Adb::run's error: the arguments, then adb's stdout and stderr.
+    assert_eq!(e.to_string(), "adb shell rm /x failed: out\nrm: denied\n");
+}
+
+#[test]
+fn a_garbled_port_after_a_forward_is_an_error() {
+    let (port, _s) = fake_server(vec![("host-serial:", b"OKAYOKAYzzzz".to_vec())], 1);
+    assert!(AdbWire::at(port).adb("emulator-5554", &["forward", "tcp:0", "localabstract:x"]).unwrap().is_err());
 }
