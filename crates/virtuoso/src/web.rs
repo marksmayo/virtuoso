@@ -343,12 +343,6 @@ impl WebDevice {
         WebDevice::on(browser, true)
     }
 
-    /// A device on a browser virtuoso launched, as it is (a unit test's scripted one).
-    #[cfg(test)]
-    pub(crate) fn on_browser(browser: Browser) -> Result<WebDevice> {
-        WebDevice::on(browser, true)
-    }
-
     /// Whether a drag target's swipe goes in batched sends (the default off an Android device).
     #[doc(hidden)]
     pub fn set_batched_drags(&mut self, on: bool) {
