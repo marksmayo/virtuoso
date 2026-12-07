@@ -343,6 +343,12 @@ impl WebDevice {
         WebDevice::on(browser, true)
     }
 
+    /// A device on a browser virtuoso launched, as it is (a unit test's scripted one).
+    #[cfg(test)]
+    pub(crate) fn on_browser(browser: Browser) -> Result<WebDevice> {
+        WebDevice::on(browser, true)
+    }
+
     /// Whether a drag target's swipe goes in batched sends (the default off an Android device).
     #[doc(hidden)]
     pub fn set_batched_drags(&mut self, on: bool) {
@@ -385,9 +391,9 @@ impl WebDevice {
 
     /// Whether the flow's tabs open in a browser context of their own, in a Chrome virtuoso
     /// launched (by default on the systems `flow_contexts` names), before its first launch: the
-    /// tests run that way on every system.
+    /// tests run that way on every system. Never a Firefox's (see `on`).
     pub fn use_flow_contexts(&mut self, on: bool) {
-        self.contexts = self.launched && on;
+        self.contexts = self.launched && on && !self.browser.is_firefox();
     }
 
     /// Calls on the page sent at once (see `Cdp::calls`): the last one's result.
@@ -3140,6 +3146,17 @@ mod tests {
         assert_eq!(as_string.elements[1].text, "Alpha \"A\"");
         assert_eq!(format!("{:?}", as_string.elements), format!("{:?}", as_object.elements));
         assert!(screen_read(Value::String("not json".into())).is_null(), "a string that is no read is none");
+    }
+
+    #[test]
+    fn a_firefox_runs_no_flow_in_a_context_of_its_own_even_when_asked_to() {
+        // Contexts per flow are Chrome's (see `flow_contexts`): Firefox's were never driven.
+        let mut d = crate::scripted::device(true, Box::new(|m| vec![crate::scripted::usual(m)]));
+        d.use_flow_contexts(true);
+        assert!(!d.contexts);
+        let mut d = crate::scripted::device(false, Box::new(|m| vec![crate::scripted::usual(m)]));
+        d.use_flow_contexts(true);
+        assert!(d.contexts, "a Chrome virtuoso launched does");
     }
 
     #[test]
