@@ -1,7 +1,7 @@
 //! Pieces of the benchmark run that need no device.
 
 use virtuoso_bench::measure::Measurement;
-use virtuoso_bench::orchestrate::{install_bytes, passed, rss_of};
+use virtuoso_bench::orchestrate::{install_bytes, passed, rss_of, Results};
 
 #[test]
 fn agent_memory_sums_the_named_processes() {
@@ -152,6 +152,7 @@ fn an_android_run_whose_agent_is_not_on_the_device_is_primed_by_an_unrecorded_ru
         iterations: 2,
         // An A/B job records no version runs (run-android.sh): the agent is still read.
         version_runs: 0,
+        first_round: 0,
         progress: &|_| {},
         checkpoint: &|_| {},
         outputs: Some(d.path()),
@@ -189,6 +190,7 @@ fn builds_with_the_same_agent_are_never_primed() {
         scenarios: &["app/x".to_string()],
         iterations: 2,
         version_runs: 1,
+        first_round: 0,
         progress: &|_| {},
         checkpoint: &|_| {},
         outputs: Some(d.path()),
@@ -322,6 +324,7 @@ fn a_run_of_some_tools_still_stops_the_agents_the_others_left_behind() {
         scenarios: &[],
         iterations: 0,
         version_runs: 0,
+        first_round: 0,
         progress: &|_| {},
         checkpoint: &|_| {},
         outputs: None,
@@ -446,6 +449,7 @@ fn each_runs_whole_output_is_kept_when_asked() {
         scenarios: &["app/x".to_string()],
         iterations: 2,
         version_runs: 0,
+        first_round: 0,
         progress: &|_| {},
         checkpoint: &|_| {},
         outputs: Some(d.path()),
@@ -525,6 +529,7 @@ fn on_ios_every_run_after_a_failure_starts_on_a_rebooted_simulator() {
         scenarios: &["app/x".to_string()],
         iterations: 3,
         version_runs: 0,
+        first_round: 0,
         progress: &|line| said.borrow_mut().push(line.to_string()),
         checkpoint: &|_| {},
         outputs: Some(d.path()),
@@ -659,6 +664,7 @@ fn plan_on<'a>(platform: virtuoso_bench::tools::Platform, web_android_browser: O
         scenarios: &[],
         iterations: 0,
         version_runs: 0,
+        first_round: 0,
         progress: &say_nothing,
         checkpoint: &keep_nothing,
         outputs: None,
@@ -767,6 +773,45 @@ fn the_plan_runs_both_builds_in_turn_when_an_ab_base_is_given() {
     // In either order of the tools.
     let steps = schedule(Platform::Web, &[AB_BASE, "virtuoso"], 2);
     assert_eq!(steps, vec![Step::Warmup(0), Step::Warmup(1), Step::Run(0, 0), Step::Run(1, 0), Step::Run(1, 1), Step::Run(0, 1)]);
+}
+
+#[test]
+fn an_ab_run_a_round_at_a_time_alternates_who_goes_first_by_its_round() {
+    // run-web-android.sh runs a round per harness run (the emulator crashes now and then, and a
+    // lost round is run again): each is iteration 0 of its own, so the round it is says who goes
+    // first, or virtuoso would always run first.
+    use virtuoso_bench::orchestrate::{schedule, schedule_from, Step, AB_BASE};
+    use virtuoso_bench::tools::Platform;
+    let ab = ["virtuoso", AB_BASE];
+    assert_eq!(schedule_from(Platform::Web, &ab, 1, 0), vec![Step::Warmup(0), Step::Warmup(1), Step::Run(0, 0), Step::Run(1, 0)]);
+    assert_eq!(schedule_from(Platform::Web, &ab, 1, 1), vec![Step::Warmup(0), Step::Warmup(1), Step::Run(1, 0), Step::Run(0, 0)]);
+    assert_eq!(schedule_from(Platform::Web, &ab, 2, 3), vec![Step::Warmup(0), Step::Warmup(1), Step::Run(1, 0), Step::Run(0, 0), Step::Run(0, 1), Step::Run(1, 1)]);
+    // From round 0 it is the schedule as it was; and a run that is no A/B keeps its order.
+    assert_eq!(schedule_from(Platform::Web, &ab, 3, 0), schedule(Platform::Web, &ab, 3));
+    assert_eq!(schedule_from(Platform::Web, &["a", "b"], 1, 1), schedule(Platform::Web, &["a", "b"], 1));
+}
+
+#[test]
+fn the_plan_runs_its_first_iteration_as_the_round_it_is_given() {
+    use virtuoso_bench::orchestrate::{execute, AB_BASE};
+    use virtuoso_bench::tools::Platform;
+    let echoer = |name: &str| {
+        let mut t = tool(Some("."), &[]);
+        t.name = name.into();
+        t.test_argv = if cfg!(windows) { vec!["cmd".into(), "/c".into(), "echo".into(), "step".into()] } else { vec!["echo".into(), "step".into()] };
+        t.flows_dir = ".".into();
+        t
+    };
+    let tools = [echoer("virtuoso"), echoer(AB_BASE)];
+    let mut plan = plan_on(Platform::Web, None);
+    plan.tools = &tools;
+    plan.known = &tools;
+    let scenarios = ["app/x".to_string()];
+    plan.scenarios = &scenarios;
+    plan.iterations = 1;
+    plan.first_round = 1;
+    let order: Vec<String> = execute(&plan).unwrap().into_iter().map(|r| r.tool).collect();
+    assert_eq!(order, [AB_BASE, "virtuoso"]);
 }
 
 #[test]
@@ -882,4 +927,97 @@ fn a_runs_breakdown_is_written_beside_its_outputs() {
     assert!(!dir.join("meminfo").join("launch-virtuoso-0.txt").exists(), "none taken");
     keep_breakdown(None, "launch", "virtuoso-1", Some("x".into()));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One benchmark run's results for `pool_results`: virtuoso and playwright, `web/login_form`
+/// five times each at the given times, in a batch of the run's own.
+fn pool_input(batch: &str, virtuoso_ms: f64, playwright_ms: f64, playwright_version: &str) -> Results {
+    use std::collections::BTreeMap;
+    use virtuoso_bench::metrics::{RunRecord, StaticInfo};
+    let version = |t: &str| if t == "playwright" { playwright_version.to_string() } else { "virtuoso 0.1.0 (agent 00aa)".to_string() };
+    let runs = [("virtuoso", virtuoso_ms), ("playwright", playwright_ms)]
+        .iter()
+        .flat_map(|(t, ms)| {
+            (0..5).map(move |i| RunRecord {
+                tool: t.to_string(),
+                scenario: "web/login_form".into(),
+                iteration: i,
+                wall_ms: *ms,
+                passed: true,
+                batch: Some(batch.to_string()),
+                version: Some(version(t)),
+                ..Default::default()
+            })
+        })
+        .collect();
+    Results {
+        meta: BTreeMap::from([
+            ("Iterations".to_string(), "5 recorded runs per tool and scenario, after one warm-up".to_string()),
+            ("Started (Unix time)".to_string(), batch.to_string()),
+        ]),
+        tools: vec!["virtuoso".into(), "playwright".into()],
+        statics: ["virtuoso", "playwright"].iter().map(|t| (t.to_string(), StaticInfo { install_bytes: Some(1.0), version: version(t) })).collect(),
+        runs,
+    }
+}
+
+#[test]
+fn pooled_runs_are_scored_as_one_batch_for_every_tool() {
+    use virtuoso_bench::metrics::compute;
+    use virtuoso_bench::orchestrate::pool_results;
+    let pooled = pool_results(vec![pool_input("100", 1000.0, 2000.0, "playwright 1.65.1"), pool_input("200", 3000.0, 4000.0, "playwright 1.65.1")]).unwrap();
+    assert_eq!(pooled.runs.len(), 20, "every run of both");
+    let batches: std::collections::BTreeSet<_> = pooled.runs.iter().map(|r| r.batch.clone()).collect();
+    assert_eq!(batches.len(), 1, "one batch: {batches:?}");
+    let ms = compute(&pooled.runs, &pooled.statics, &pooled.tools);
+    let flow = ms.iter().find(|m| m.key == "web-login_form").unwrap();
+    // The median of all ten runs, for each tool alike: not virtuoso's latest batch (3.0 s) and
+    // the competition's best (2.0 s).
+    assert_eq!(flow.values["virtuoso"], Some(2.0));
+    assert_eq!(flow.values["playwright"], Some(3.0));
+    assert_eq!(pooled.meta["Iterations"], "10 recorded runs per tool and scenario, pooled from 2 benchmark runs, after one warm-up each");
+}
+
+#[test]
+fn pooling_runs_of_different_tool_versions_fails() {
+    use virtuoso_bench::orchestrate::pool_results;
+    let e = pool_results(vec![pool_input("100", 1000.0, 2000.0, "playwright 1.65.1"), pool_input("200", 3000.0, 4000.0, "playwright 1.66.0")]).unwrap_err();
+    let msg = format!("{e:#}");
+    assert!(msg.contains("playwright") && msg.contains("playwright 1.65.1") && msg.contains("playwright 1.66.0"), "{msg}");
+}
+
+#[test]
+fn merge_pools_with_pool_and_keeps_each_batch_without() {
+    let d = tempfile::tempdir().unwrap();
+    let a = d.path().join("a.json");
+    let b = d.path().join("b.json");
+    std::fs::write(&a, serde_json::to_string(&pool_input("100", 1000.0, 2000.0, "playwright 1.65.1")).unwrap()).unwrap();
+    std::fs::write(&b, serde_json::to_string(&pool_input("200", 3000.0, 4000.0, "playwright 1.65.1")).unwrap()).unwrap();
+    let merge = |extra: &[&str], out: &std::path::Path| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_virtuoso-bench")).arg("merge").args(extra).arg(out).arg(&a).arg(&b).output().unwrap()
+    };
+    let read = |p: &std::path::Path| -> Results { serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap() };
+    let batches = |r: &Results| r.runs.iter().map(|r| r.batch.clone()).collect::<std::collections::BTreeSet<_>>().len();
+
+    let pooled = d.path().join("pooled.json");
+    let o = merge(&["--pool"], &pooled);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let r = read(&pooled);
+    assert_eq!((r.runs.len(), batches(&r)), (20, 1));
+    assert!(r.meta["Iterations"].starts_with("10 recorded runs"), "{}", r.meta["Iterations"]);
+
+    let plain = d.path().join("plain.json");
+    let o = merge(&[], &plain);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let r = read(&plain);
+    assert_eq!((r.runs.len(), batches(&r)), (20, 2), "without --pool, each job keeps its batch");
+    assert_eq!(r.meta["Iterations"], "5 recorded runs per tool and scenario, after one warm-up");
+
+    // Different versions: merge --pool fails and writes nothing.
+    std::fs::write(&b, serde_json::to_string(&pool_input("200", 3000.0, 4000.0, "playwright 1.66.0")).unwrap()).unwrap();
+    let failed = d.path().join("failed.json");
+    let o = merge(&["--pool"], &failed);
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("playwright 1.66.0"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!failed.exists());
 }

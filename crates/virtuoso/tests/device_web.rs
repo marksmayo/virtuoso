@@ -932,6 +932,86 @@ fn clear_state_forgets_what_the_site_stored_and_a_plain_launch_keeps_it() {
     assert_eq!(d.evaluate("document.cookie").unwrap(), json!(""));
 }
 
+/// A whole response: 200, of `kind`, with `body`.
+fn response(kind: &str, body: &str) -> String {
+    format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+}
+
+/// A server on a free port that answers each request with what `answer` makes of its path (the
+/// whole response): its base URL.
+fn serve_by(answer: impl Fn(&str) -> String + Send + Sync + 'static) -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let answer = std::sync::Arc::new(answer);
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            let answer = answer.clone();
+            std::thread::spawn(move || {
+                let path = request_path(&mut s).unwrap_or_default();
+                let _ = s.write_all(answer(&path).as_bytes());
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+#[test]
+fn clear_state_on_a_site_whose_unknown_pages_alert_still_clears_it() {
+    // Firefox clears a site's storage from a page of its own origin that the site has no page
+    // for: one that alerts there (a "not found" alert) is answered, and the clearing goes on.
+    let Some(mut d) = device() else { return };
+    let url = serve("<!doctype html><title>Probe</title><script>if (location.pathname !== '/') alert('Not found')</script><p id=greeting>hello</p>");
+    launch(&mut d, &url, false);
+    d.evaluate("localStorage.setItem('k', 'v')").unwrap();
+    launch(&mut d, &url, true);
+    assert_eq!(d.evaluate("localStorage.getItem('k')").unwrap(), json!(null), "gone after clearState");
+}
+
+#[test]
+fn clear_state_on_a_site_whose_unknown_pages_redirect_clears_no_other_site() {
+    // A site that sends a page it does not have to another site: that site's storage is not
+    // the flow's to clear. The site's own first page clears its own instead; a site that sends
+    // that away too keeps what it stored (its cookies are cleared all the same). (Firefox's: a
+    // Chrome clears a site's data itself, or drops the flow's whole context.)
+    if !on_firefox() {
+        return;
+    }
+    for own_first_page in [true, false] {
+        let Some(mut d) = device() else { return };
+        let other = serve(PROBE);
+        let to = format!("{other}/");
+        let url = serve_by(move |path| {
+            if path == "/app" || (own_first_page && path == "/") {
+                response("text/html; charset=utf-8", PROBE)
+            } else {
+                format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            }
+        });
+        let app = format!("{url}/app");
+        launch(&mut d, &other, false);
+        d.evaluate("localStorage.setItem('k', 'other')").unwrap();
+        launch(&mut d, &app, false);
+        d.evaluate("localStorage.setItem('k', 'mine')").unwrap();
+        launch(&mut d, &app, true);
+        if own_first_page {
+            assert_eq!(d.evaluate("localStorage.getItem('k')").unwrap(), json!(null), "the site's own storage cleared");
+        }
+        launch(&mut d, &other, false);
+        assert_eq!(d.evaluate("localStorage.getItem('k')").unwrap(), json!("other"), "the other site's kept (own first page: {own_first_page})");
+    }
+}
+
+#[test]
+fn clear_state_unregisters_the_sites_service_workers() {
+    let Some(mut d) = device() else { return };
+    let url = serve_by(|path| if path == "/sw.js" { response("text/javascript", "self.addEventListener('fetch', () => {});") } else { response("text/html; charset=utf-8", PROBE) });
+    launch(&mut d, &url, false);
+    assert_eq!(d.evaluate("navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => navigator.serviceWorker.getRegistrations()).then(r => r.length)").unwrap(), json!(1));
+    launch(&mut d, &url, true);
+    assert_eq!(d.evaluate("navigator.serviceWorker.getRegistrations().then(r => r.length)").unwrap(), json!(0), "gone after clearState");
+}
+
 #[test]
 fn a_fresh_browsers_first_clear_state_launch_clears_nothing_there_is_none() {
     // A Chrome virtuoso launched has a new profile and has been nowhere: nothing to forget.
@@ -1005,6 +1085,25 @@ fn a_restarted_firefox_as_a_phone_is_the_phone_from_its_start_touch_and_all() {
     assert!(num(&mut d, "navigator.maxTouchPoints") > 0.0, "touch");
     assert_eq!(d.evaluate("matchMedia('(pointer: coarse)').matches").unwrap(), json!(true), "a finger, not a mouse");
     assert_eq!(d.evaluate("innerWidth").unwrap(), json!(412), "the phone's screen");
+}
+
+#[test]
+fn a_restarted_firefox_keeps_the_permissions_and_the_input_check_the_flow_set() {
+    // What the flow set on the device is the new browser's too: a permission it allowed, and
+    // the check that a page takes input before the first input after a navigation.
+    if !on_firefox() {
+        return;
+    }
+    let Some(mut d) = device() else { return };
+    let url = serve(PROBE);
+    launch(&mut d, &url, false);
+    d.set_permissions(&url, &[("location".to_string(), "allow".to_string())]).unwrap();
+    d.confirm_input_delivery(true);
+    d.restart_browser().unwrap();
+    d.launch_app(&url, &LaunchOptions::default()).unwrap();
+    assert_eq!(d.evaluate("navigator.permissions.query({name: 'geolocation'}).then(p => p.state)").unwrap(), json!("granted"));
+    d.tap(5, 5).unwrap();
+    assert_eq!(d.evaluate("window.__virtuosoMoved !== undefined").unwrap(), json!(true), "the input checked first");
 }
 
 /// The browser's tabs, as Chrome lists them to the page's session.

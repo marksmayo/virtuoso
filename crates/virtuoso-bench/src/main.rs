@@ -51,6 +51,7 @@ fn main() -> Result<()> {
                 })
                 .unwrap_or_else(|| DEVICE_SCENARIOS.iter().map(|s| s.to_string()).chain(["trivial".into(), "invalid".into()]).collect());
             let version_runs: usize = arg(&args, "--version-runs").map(|s| s.parse()).transpose()?.unwrap_or(10);
+            let first_round: usize = arg(&args, "--first-round").map(|s| s.parse()).transpose()?.unwrap_or(0);
             let iterations: usize = arg(&args, "--iterations").map(|s| s.parse()).transpose()?.unwrap_or(5);
             let out = PathBuf::from(arg(&args, "--out").unwrap_or_else(|| "bench/results/results.json".into()));
 
@@ -103,7 +104,7 @@ fn main() -> Result<()> {
             // The web field on an Android device: its browser, reset before every run.
             let browser = virtuoso_bench::orchestrate::android_browser_package(std::env::var("VIRTUOSO_ANDROID_BROWSER").ok().as_deref());
             let web_android_browser = (platform == Platform::Web && virtuoso_bench::tools::web_on_android()).then_some(browser.as_str());
-            let plan = Plan { serial: &serial, platform, web_android_browser, tools: &chosen, known: &all, scenarios: &scenarios, iterations, version_runs, progress: &progress, checkpoint: &save, outputs: outputs.as_deref() };
+            let plan = Plan { serial: &serial, platform, web_android_browser, tools: &chosen, known: &all, scenarios: &scenarios, iterations, version_runs, first_round, progress: &progress, checkpoint: &save, outputs: outputs.as_deref() };
             let mut runs = execute(&plan)?;
             for r in &mut runs {
                 r.batch = Some(started.to_string());
@@ -128,17 +129,21 @@ fn main() -> Result<()> {
         // An A/B job's results (web-bench's ab_base): the PR's virtuoso against the base's.
         Some("ab") => print!("{}", virtuoso_bench::ab::command(&args[1..])?),
         Some("merge") => {
-            // The results files of separate jobs (one per group of scenarios) as one.
-            let usage = "virtuoso-bench merge <out.json> <results.json>...";
-            let out = args.get(1).context(usage)?;
-            let jobs = args[2..]
+            // The results files of separate jobs (one per group of scenarios) as one; with --pool,
+            // whole runs of one field, every run scored together as one batch.
+            let usage = "virtuoso-bench merge [--pool] <out.json> <results.json>...";
+            let pool = args.iter().any(|a| a == "--pool");
+            let files: Vec<&String> = args[1..].iter().filter(|a| *a != "--pool").collect();
+            let out = files.first().context(usage)?;
+            let jobs = files[1..]
                 .iter()
                 .map(|f| Ok(serde_json::from_str(&std::fs::read_to_string(f).with_context(|| format!("reading {f}"))?)?))
                 .collect::<Result<Vec<Results>>>()?;
             if jobs.is_empty() {
                 bail!("{usage}");
             }
-            std::fs::write(out, serde_json::to_string_pretty(&virtuoso_bench::orchestrate::combine_results(jobs))?)?;
+            let merged = if pool { virtuoso_bench::orchestrate::pool_results(jobs)? } else { virtuoso_bench::orchestrate::combine_results(jobs) };
+            std::fs::write(out, serde_json::to_string_pretty(&merged)?)?;
             println!("wrote {out}");
         }
         Some("readme") => {
