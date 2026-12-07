@@ -337,6 +337,12 @@ impl WebDevice {
         Ok(WebDevice { browser, page: None, last_navigation: None, under: Vec::new(), dialog: None, last: None, known, worlds: Default::default(), viewport: None, phone: None, android: None, view: (0.0, 0.0, false), ahead: None, recording: None, typed: false, next_types: false, tapped: false, spare, launched, contexts, context: None, granted: Vec::new(), been_nowhere: launched, batched_drags: true, next_reads: false, settled_read: None, read_at: None, watch: None, launch_split: None, launch_untold: false, confirm_input: false, unconfirmed: false, opening: None, firefox: None, wait_scrolls: false, scroll_base: None })
     }
 
+    /// A device on a browser virtuoso launched, as it is (a unit test's scripted one).
+    #[cfg(test)]
+    pub(crate) fn on_browser(browser: Browser) -> Result<WebDevice> {
+        WebDevice::on(browser, true)
+    }
+
     /// Whether a drag target's swipe goes in batched sends (the default off an Android device).
     #[doc(hidden)]
     pub fn set_batched_drags(&mut self, on: bool) {
@@ -2403,7 +2409,11 @@ impl Device for WebDevice {
     fn launch_app(&mut self, app: &str, opts: &LaunchOptions) -> Result<()> {
         // A Firefox stuck (see `browser_stuck`: seen on Windows runners, where a new tab never
         // had a document in it however long it was waited for, nor did the next) is started
-        // afresh, and the launch made once more there.
+        // afresh, and the launch made once more there. Only a Firefox virtuoso launched can be:
+        // any other's failed launch is its failure, as it is.
+        if self.firefox.is_none() {
+            return self.launch_once(app, opts);
+        }
         with_one_restart(|again| {
             if again {
                 eprintln!("the browser was stuck: restarted");
@@ -3144,6 +3154,25 @@ mod tests {
         assert_eq!((t.elements[1].depth, t.elements[1].text.as_str()), (1, ""));
         assert_eq!(tree_from(json!({"w": 1}), "o").unwrap_err().to_string(), "the page's screen came back without its nodes");
         assert_eq!(tree_from(json!({"nodes": [3]}), "o").unwrap_err().to_string(), "a screen node that is not a list");
+    }
+
+    #[test]
+    fn a_chrome_launch_never_answered_fails_with_its_own_error_and_is_made_once() {
+        // Only a Firefox virtuoso launched is restarted (see `with_one_restart`): a Chrome's stuck
+        // launch says what went wrong, not that a Chrome is not restarted.
+        let navigations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = navigations.clone();
+        let mut d = crate::scripted::device(false, Box::new(move |m| {
+            if m["method"] == "Page.navigate" {
+                n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return vec![];
+            }
+            vec![crate::scripted::usual(m)]
+        }));
+        let e = format!("{:#}", d.launch_app("http://127.0.0.1:1/", &LaunchOptions::default()).unwrap_err());
+        assert!(e.contains("Chrome did not answer Page.navigate within"), "{e}");
+        assert!(!e.contains("restarted"), "{e}");
+        assert_eq!(navigations.load(std::sync::atomic::Ordering::SeqCst), 1, "made once");
     }
 
     #[test]
