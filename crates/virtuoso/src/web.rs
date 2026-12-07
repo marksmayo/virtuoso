@@ -64,7 +64,7 @@ pub struct WebDevice {
     /// That context (as Playwright and e2e run a test): made by the first page, kept by a plain
     /// launch, dropped for a new one by a clearState launch; it goes with the browser.
     context: Option<String>,
-    /// The permissions the flow set in its context (see `set_permission`).
+    /// The permissions the flow set (see `set_permission`).
     granted: Vec<Value>,
     /// A Chrome virtuoso launched (a new profile) that no page has been to yet: no site has
     /// stored anything in it.
@@ -212,6 +212,12 @@ pub fn tab_not_ready(error: &str) -> bool {
     error.contains("DiscardedBrowsingContextError: BrowsingContext does no longer exist")
 }
 
+/// Whether a call on a Firefox tab failed only because the tab was between documents: the one
+/// it went to gone before it answered (its frame's actor destroyed), or the next not yet there.
+fn between_documents(error: &str) -> bool {
+    tab_not_ready(error) || error.contains("destroyed before query")
+}
+
 /// `call` made until the tab it is on is ready for it (see `tab_not_ready`), a pause between
 /// tries, until `wait` is up: its answer.
 pub fn when_tab_ready<T>(wait: Duration, pause: Duration, mut call: impl FnMut() -> Result<T>) -> Result<T> {
@@ -243,6 +249,17 @@ pub fn with_one_restart<T>(mut launch: impl FnMut(bool) -> Result<T>) -> Result<
     match launch(false) {
         Err(e) if browser_stuck(&e) => launch(true).map_err(|e| if browser_stuck(&e) { e.context("the browser was stuck again after a restart: a new tab of its had no document in it either") } else { e }),
         r => r,
+    }
+}
+
+/// What a launch tells of a stuck browser it restarted. A launch that keeps what the site
+/// stored (no clearState) goes on without it: said so, loudly.
+pub fn restart_notice(clear_state: bool) -> String {
+    let notice = "the browser was stuck: restarted";
+    if clear_state {
+        notice.to_string()
+    } else {
+        format!("WARNING: {notice} in a fresh profile, without the cookies and storage the flow's sites had kept (this launch keeps them, no clearState)")
     }
 }
 
@@ -290,8 +307,9 @@ impl WebDevice {
         Ok(d)
     }
 
-    /// The Firefox virtuoso launched, stopped and started afresh: no tab of the old one is kept.
-    /// A phone it was emulating is the new one's from its start (its touch is set at launch).
+    /// The Firefox virtuoso launched, stopped and started afresh: no tab of the old one is kept,
+    /// nor anything a site stored (a new profile). A phone it was emulating is the new one's
+    /// from its start (its touch is set at launch); the permissions the flow set are set again.
     #[doc(hidden)]
     pub fn restart_browser(&mut self) -> Result<()> {
         let Some((path, headless)) = self.firefox.clone() else { bail!("only a Firefox virtuoso launched is restarted") };
@@ -300,6 +318,11 @@ impl WebDevice {
         let mut fresh = WebDevice::launch_firefox_as(&path, headless, self.phone.take())?;
         // What the flow set on the device, kept for the new browser's tabs.
         (fresh.viewport, fresh.batched_drags, fresh.next_types, fresh.next_reads) = (self.viewport, self.batched_drags, self.next_types, self.next_reads);
+        (fresh.confirm_input, fresh.wait_scrolls) = (self.confirm_input, self.wait_scrolls);
+        for p in &self.granted {
+            fresh.browser.cdp.call(None, "Browser.setPermission", p.clone())?;
+        }
+        fresh.granted = std::mem::take(&mut self.granted);
         *self = fresh;
         Ok(())
     }
@@ -482,7 +505,16 @@ impl WebDevice {
             // script can have come after the page began).
             "Page.loadEventFired" if self.opening.as_ref().is_some_and(|(s, _)| e["sessionId"] == s.as_str()) => {
                 let (session, _) = self.opening.take().expect("opening");
-                self.browser.cdp.call(Some(&session), "Runtime.evaluate", json!({"expression": tracker_js(self.browser.is_firefox())}))?;
+                // Not under a dialog (the page runs no script until it is answered); one the page
+                // opens meanwhile ends the wait, kept for the screen. A failure fails no step: the
+                // page gone on to another document has the tracker from its preload script.
+                if self.dialog.is_none() {
+                    let opening = |e: &Value| e["method"] == "Page.javascriptDialogOpening" && e["sessionId"] == session.as_str();
+                    let tracker = json!({"expression": tracker_js(self.browser.is_firefox())});
+                    if let Ok(crate::chrome::Answer::Stopped(e)) = self.browser.cdp.call_until(Some(&session), "Runtime.evaluate", tracker, &opening) {
+                        self.on_event(&e)?;
+                    }
+                }
             }
             "Target.detachedFromTarget" | "Target.targetDestroyed" => {
                 let gone = p["targetId"].as_str().or_else(|| p["sessionId"].as_str()).unwrap_or_default();
@@ -684,6 +716,18 @@ impl WebDevice {
         }
     }
 
+    /// Every dialog the page has open dismissed, as it opens them (a few at most).
+    fn dismiss_dialogs(&mut self) -> Result<()> {
+        for _ in 0..5 {
+            self.pump()?;
+            if self.dialog.is_none() {
+                break;
+            }
+            self.answer_dialog(false)?;
+        }
+        Ok(())
+    }
+
     /// The dialog's answer: accepted or not, with a prompt's text.
     fn answer_dialog(&mut self, accept: bool) -> Result<()> {
         let Some(d) = self.dialog.take() else { return Ok(()) };
@@ -769,12 +813,15 @@ impl WebDevice {
 
     /// A permission set for the flow's sites (`Browser.setPermission`'s parameters), in its
     /// context when it has one, and kept for a context made after.
+    /// And kept for a browser started afresh (see `restart_browser`): the last one set for each
+    /// permission and site.
     fn set_permission(&mut self, params: Value) -> Result<()> {
         let mut call = params.clone();
         if let Some(c) = self.flow_context()? {
             call["browserContextId"] = json!(c);
-            self.granted.push(params);
         }
+        self.granted.retain(|g| g["permission"] != params["permission"] || g["origin"] != params["origin"]);
+        self.granted.push(params);
         self.browser.cdp.call(None, "Browser.setPermission", call)?;
         Ok(())
     }
@@ -1280,6 +1327,26 @@ impl WebDevice {
         Ok(tree)
     }
 
+    /// The screen script's answer from the page. A Firefox tab between documents can fail it,
+    /// the document it went to gone before it answered or the next not there yet: no read then
+    /// (null), for the caller to read again.
+    fn screen_call(&mut self) -> Result<Value> {
+        let r = self.screen_eval(screen_js(self.browser.is_firefox()))?;
+        if r.pointer("/result/value").is_some_and(whole_if_missing) {
+            self.screen_eval(SCREEN_AS_JSON.as_str())
+        } else {
+            Ok(r)
+        }
+    }
+
+    /// One screen read by `expression`: nothing (null) from a Firefox tab between documents.
+    fn screen_eval(&mut self, expression: &str) -> Result<Value> {
+        match self.page_call("Runtime.evaluate", json!({"expression": expression, "returnByValue": true})) {
+            Err(e) if self.browser.is_firefox() && between_documents(&format!("{e:#}")) => Ok(Value::Null),
+            r => r,
+        }
+    }
+
     /// The mouse moved to a point and pressed there: together, one wait on Chrome.
     fn move_and_press(&mut self, x: i32, y: i32) -> Result<()> {
         let m = "Input.dispatchMouseEvent";
@@ -1718,14 +1785,7 @@ impl Device for WebDevice {
                     r["result"]["value"] = self.or_read_whole(screen)?;
                     r
                 }
-                None => {
-                    let r = self.page_call("Runtime.evaluate", json!({"expression": screen_js(self.browser.is_firefox()), "returnByValue": true}))?;
-                    if r.pointer("/result/value").is_some_and(whole_if_missing) {
-                        self.page_call("Runtime.evaluate", json!({"expression": *SCREEN_AS_JSON, "returnByValue": true}))?
-                    } else {
-                        r
-                    }
-                }
+                None => self.screen_call()?,
             };
             if self.dialog.is_none() {
                 let mut v = v;
@@ -1735,10 +1795,13 @@ impl Device for WebDevice {
                 let deadline = Instant::now() + Duration::from_secs(2);
                 while self.browser.is_firefox() && !v["nodes"].is_array() && Instant::now() < deadline && self.dialog.is_none() {
                     std::thread::sleep(SETTLE_POLL);
-                    let r = self.page_call("Runtime.evaluate", json!({"expression": *SCREEN_AS_JSON, "returnByValue": true}))?;
+                    let r = self.screen_call()?;
                     v = screen_read(r.pointer("/result/value").cloned().unwrap_or(Value::Null));
                 }
-                return self.read(v);
+                // The new document's dialog, should it have opened one meanwhile.
+                if self.dialog.is_none() {
+                    return self.read(v);
+                }
             }
         }
         Ok(self.screen_with_dialog())
@@ -2416,7 +2479,7 @@ impl Device for WebDevice {
         }
         with_one_restart(|again| {
             if again {
-                eprintln!("the browser was stuck: restarted");
+                eprintln!("{}", restart_notice(opts.clear_state));
                 self.restart_browser()?;
             }
             self.launch_once(app, opts)
@@ -2455,8 +2518,22 @@ impl Device for WebDevice {
             // WebDriver BiDi clears cookies alone: the rest of what the site stored is cleared
             // from a page of its own origin (a path the site has no page for), before the flow's
             // page loads.
-            self.navigate(&format!("{origin}/.virtuoso-clear-state"))?;
-            self.evaluate(CLEAR_SITE_JS)?;
+            // A dialog that page opens (a "not found" alert) is dismissed, and the clearing is
+            // made only on the site's own origin: one that sends the page to another site is not
+            // that site's storage to clear. Sent away, the site's own first page is tried.
+            let mut cleared = false;
+            for page in [".virtuoso-clear-state", ""] {
+                self.navigate(&format!("{origin}/{page}"))?;
+                self.dismiss_dialogs()?;
+                cleared = self.evaluate(&format!("{CLEAR_SITE_JS}({})", json!(origin)))? != json!(false);
+                self.dismiss_dialogs()?;
+                if cleared {
+                    break;
+                }
+            }
+            if !cleared {
+                eprintln!("clearState: {origin}'s pages went to another site: what it stored in the browser was not cleared, only its cookies");
+            }
         }
         self.page_call("Storage.clearDataForOrigin", json!({"origin": origin, "storageTypes": "all"}))?;
         Ok(())
@@ -2467,8 +2544,10 @@ impl Device for WebDevice {
 /// something draggable was there to drag.
 const HTML5_DRAG_JS: &str = "(fx, fy, tx, ty) => { const at = document.elementFromPoint(fx, fy); const src = at && at.closest('[draggable=\"true\"]'); if (!src) return false; const to = document.elementFromPoint(tx, ty) || document.body; const dt = new DataTransfer(); const fire = (el, type, x, y) => el.dispatchEvent(new DragEvent(type, {bubbles: true, cancelable: true, composed: true, dataTransfer: dt, clientX: x, clientY: y})); fire(src, 'dragstart', fx, fy); fire(to, 'dragenter', tx, ty); fire(to, 'dragover', tx, ty); fire(to, 'drop', tx, ty); fire(src, 'dragend', tx, ty); return true; }";
 
-/// What a site keeps in the browser besides cookies, cleared from one of its own pages.
-const CLEAR_SITE_JS: &str = "(async () => { try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} if (self.indexedDB && indexedDB.databases) for (const d of await indexedDB.databases()) await new Promise(r => { const q = indexedDB.deleteDatabase(d.name); q.onsuccess = q.onerror = q.onblocked = () => r(); }); if (self.caches) for (const k of await caches.keys()) await caches.delete(k); })()";
+/// What a site keeps in the browser besides cookies (its storage, databases, caches and service
+/// workers), cleared from one of its own pages: called with the site's origin, true once cleared,
+/// false on a page of another origin (nothing cleared there).
+const CLEAR_SITE_JS: &str = "(async (origin) => { if (location.origin !== origin) return false; try { localStorage.clear(); sessionStorage.clear(); } catch (e) {} if (self.indexedDB && indexedDB.databases) for (const d of await indexedDB.databases()) await new Promise(r => { const q = indexedDB.deleteDatabase(d.name); q.onsuccess = q.onerror = q.onblocked = () => r(); }); if (self.caches) for (const k of await caches.keys()) await caches.delete(k); if (navigator.serviceWorker) for (const w of await navigator.serviceWorker.getRegistrations()) await w.unregister(); return true; })";
 
 #[cfg(test)]
 mod tests {
@@ -2594,6 +2673,97 @@ mod tests {
         let e = format!("{:#}", r.unwrap_err());
         assert!(e.contains("DiscardedBrowsingContextError") && e.contains("not ready"), "{e}");
         assert!(tries > 1 && start.elapsed() >= Duration::from_millis(60), "{tries} tries in {:?}", start.elapsed());
+    }
+
+    /// A scripted Firefox whose evaluates `evaluate` answers (by how many came before), every
+    /// other call as a working one does, with tab `tab` the page.
+    fn firefox_on(evaluate: impl FnMut(&Value, usize) -> Vec<Value> + Send + 'static) -> WebDevice {
+        let mut evaluate = evaluate;
+        let mut n = 0;
+        let mut d = crate::scripted::device(true, Box::new(move |m| {
+            if m["method"] == "Runtime.evaluate" {
+                n += 1;
+                return evaluate(m, n - 1);
+            }
+            vec![crate::scripted::usual(m)]
+        }));
+        d.page = Some(Page { target: "tab".into(), session: "tab".into() });
+        d
+    }
+
+    /// A dialog the page in tab `tab` opened.
+    fn dialog_opened(message: &str) -> Value {
+        json!({"method": "Page.javascriptDialogOpening", "sessionId": "tab", "params": {"type": "alert", "message": message}})
+    }
+
+    #[test]
+    fn a_firefox_read_of_a_tab_between_documents_is_the_dialog_its_new_page_opened() {
+        // The first read finds no document; the next is held up by the new page's alert.
+        let mut d = firefox_on(|m, n| if n == 0 { vec![crate::scripted::reply(m, json!({"result": {"value": null}}))] } else { vec![dialog_opened("Welcome")] });
+        let s = d.screen().unwrap();
+        assert!(s.elements.iter().any(|e| e.text == "Welcome"), "the dialog: {:?}", s.elements.iter().map(|e| &e.text).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_firefox_read_of_a_tab_between_documents_is_made_again_after_its_frame_went() {
+        // The document the read went to went before it answered: read again, from the next.
+        let mut d = firefox_on(|m, n| match n {
+            0 => vec![crate::scripted::reply(m, json!({"result": {"value": null}}))],
+            1 => vec![json!({"id": m["id"], "error": {"message": "unknown error: AbortError: Actor 'MessageHandlerFrame' destroyed before query 'MessageHandlerFrameParent:sendCommand' was resolved"}})],
+            2 => vec![json!({"id": m["id"], "error": {"message": format!("no such frame: {NOT_READY}")}})],
+            _ => vec![crate::scripted::reply(m, json!({"result": {"value": "{\"w\": 320, \"h\": 200, \"nodes\": []}"}}))],
+        });
+        let s = d.screen().unwrap();
+        assert_eq!((s.width, s.height), (320, 200));
+        // Any other failure is the read's.
+        let mut d = firefox_on(|m, _| vec![json!({"id": m["id"], "error": {"message": "invalid argument: no"}})]);
+        assert!(d.screen().unwrap_err().to_string().contains("invalid argument"));
+    }
+
+    /// The news that the tab the page opened (`tab`, still on its blank first document) has loaded.
+    fn opened_tab_loaded(d: &mut WebDevice) -> Result<()> {
+        d.opening = Some(("tab".into(), Instant::now()));
+        d.on_event(&json!({"method": "Page.loadEventFired", "sessionId": "tab", "params": {}}))
+    }
+
+    #[test]
+    fn a_tab_the_page_opened_that_loads_with_a_dialog_has_it_on_the_screen_and_fails_no_step() {
+        // Making sure of the tracker there: held up by the page's dialog, the dialog is the screen.
+        let mut d = firefox_on(|_, _| vec![dialog_opened("Hello from the popup")]);
+        opened_tab_loaded(&mut d).unwrap();
+        assert_eq!(d.dialog.as_ref().map(|d| d.message.as_str()), Some("Hello from the popup"));
+        // Failing there (the page gone on to another document) fails nothing: its preload script
+        // has the tracker in its next.
+        let mut d = firefox_on(|m, _| vec![json!({"id": m["id"], "error": {"message": "no such frame: gone"}})]);
+        opened_tab_loaded(&mut d).unwrap();
+        assert!(d.opening.is_none());
+    }
+
+    #[test]
+    fn a_tab_the_page_opened_that_loads_under_a_dialog_is_sent_no_script() {
+        let mut d = firefox_on(|m, _| vec![crate::scripted::usual(m)]);
+        d.dialog = Some(Dialog { kind: "alert".into(), message: "Hi".into(), typed: String::new() });
+        let before = d.round_trips();
+        opened_tab_loaded(&mut d).unwrap();
+        assert_eq!(d.round_trips(), before, "the page runs no script under its dialog");
+    }
+
+    #[test]
+    fn a_restart_under_a_launch_that_keeps_stored_state_warns_it_is_gone() {
+        assert_eq!(restart_notice(true), "the browser was stuck: restarted");
+        let n = restart_notice(false);
+        assert!(n.starts_with("WARNING: the browser was stuck: restarted") && n.contains("cookies and storage"), "{n}");
+    }
+
+    #[test]
+    fn a_permission_the_flow_sets_is_kept_once_for_a_browser_started_afresh() {
+        let mut d = firefox_on(|m, _| vec![crate::scripted::usual(m)]);
+        let allow = |v: &str| vec![("location".to_string(), v.to_string())];
+        d.set_permissions("http://a.example/", &allow("allow")).unwrap();
+        d.set_permissions("http://a.example/x", &allow("deny")).unwrap();
+        d.set_permissions("http://b.example/", &allow("allow")).unwrap();
+        let kept: Vec<(Value, Value)> = d.granted.iter().map(|g| (g["origin"].clone(), g["setting"].clone())).collect();
+        assert_eq!(kept, [(json!("http://a.example"), json!("denied")), (json!("http://b.example"), json!("granted"))]);
     }
 
     #[test]
