@@ -7,27 +7,47 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 pub struct AdbWire {
-    port: u16,
+    /// None: a server this client can't reach (a Unix socket): `adb` is started instead.
+    addr: Option<SocketAddr>,
 }
 
 impl AdbWire {
-    /// The adb server this machine's `adb` uses (ANDROID_ADB_SERVER_PORT, else 5037).
+    /// The adb server this machine's `adb` uses (ADB_SERVER_SOCKET, else
+    /// ANDROID_ADB_SERVER_PORT, else 5037).
     pub fn local() -> AdbWire {
-        let port = std::env::var("ANDROID_ADB_SERVER_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(5037);
-        AdbWire { port }
+        let var = |v| std::env::var(v).ok();
+        AdbWire::from_env(var("ADB_SERVER_SOCKET").as_deref(), var("ANDROID_ADB_SERVER_PORT").as_deref())
+    }
+
+    /// The server `adb` finds from ADB_SERVER_SOCKET (`socket`: `tcp:<port>` or
+    /// `tcp:<host>:<port>`) and ANDROID_ADB_SERVER_PORT (`port`), as adb reads them.
+    pub fn from_env(socket: Option<&str>, port: Option<&str>) -> AdbWire {
+        let addr = match socket {
+            Some(s) => s.strip_prefix("tcp:").and_then(|rest| match rest.rsplit_once(':') {
+                Some((host, p)) => (host, p.parse::<u16>().ok()?).to_socket_addrs().ok()?.next(),
+                None => Some(SocketAddr::from(([127, 0, 0, 1], rest.parse::<u16>().ok()?))),
+            }),
+            None => Some(SocketAddr::from(([127, 0, 0, 1], port.and_then(|p| p.parse().ok()).unwrap_or(5037)))),
+        };
+        AdbWire { addr }
     }
 
     pub fn at(port: u16) -> AdbWire {
-        AdbWire { port }
+        AdbWire { addr: Some(SocketAddr::from(([127, 0, 0, 1], port))) }
+    }
+
+    /// Where the server is, if this client can reach it.
+    pub fn addr(&self) -> Option<SocketAddr> {
+        self.addr
     }
 
     fn connect(&self) -> Result<TcpStream> {
-        let addr: SocketAddr = ([127, 0, 0, 1], self.port).into();
-        let s = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).with_context(|| format!("no adb server on port {}", self.port))?;
+        let addr = self.addr.ok_or_else(|| anyhow!("ADB_SERVER_SOCKET names no TCP address"))?;
+        let s = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).with_context(|| format!("no adb server at {addr}"))?;
         s.set_nodelay(true)?;
         s.set_read_timeout(Some(Duration::from_secs(10)))?;
         Ok(s)

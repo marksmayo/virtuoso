@@ -179,3 +179,24 @@ fn push_sends_the_given_mtime() {
     let (_, _, at) = server.join().unwrap();
     assert!(at >= before && at <= before + 5, "{at} vs {before}");
 }
+
+#[test]
+fn the_server_is_where_adb_finds_it_adb_server_socket_first() {
+    use std::net::SocketAddr;
+    let at = |socket: Option<&str>, port: Option<&str>| AdbWire::from_env(socket, port).addr();
+    let local = |p: u16| Some(SocketAddr::from(([127, 0, 0, 1], p)));
+    assert_eq!(at(None, None), local(5037));
+    assert_eq!(at(None, Some("5038")), local(5038));
+    // ADB_SERVER_SOCKET wins over ANDROID_ADB_SERVER_PORT, as it does for adb.
+    assert_eq!(at(Some("tcp:5039"), Some("5038")), local(5039));
+    assert_eq!(at(Some("tcp:127.0.0.1:5040"), None), local(5040));
+    assert_eq!(at(Some("tcp:localhost:5041"), None).map(|a| a.port()), Some(5041));
+    // One this client can't reach (a Unix socket, or nonsense): `adb` is started instead.
+    assert_eq!(at(Some("localfilesystem:/tmp/adb.sock"), None), None);
+    assert_eq!(at(Some("tcp:"), None), None);
+}
+
+#[test]
+fn a_server_this_client_cant_reach_is_an_error() {
+    assert!(AdbWire::from_env(Some("localfilesystem:/tmp/adb.sock"), None).devices().is_err());
+}
