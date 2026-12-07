@@ -569,6 +569,22 @@ fn a_hide_keyboard_the_agent_saw_through_settles_with_100_ms_quiet() {
     assert_eq!(settle.req["timeout"], 10000, "{:?}", settle.req);
 }
 
+#[test]
+fn hide_keyboard_takes_the_agents_account_of_its_time() {
+    // R7-M-01: the agent answers hideKeyboard with where its time went; the host takes the
+    // answer whether it says anything or not (it is printed only with VIRTUOSO_IOS_TRACE), on
+    // its own and with the settle in the same write.
+    let _one = serial();
+    let (mut d, log) = device("hidetrace", Duration::ZERO, |req| match req["op"].as_str() {
+        Some("hideKeyboard") => r#"{"ok":true,"trace":"look 40 ms, tap 610 ms gone"}"#.to_string(),
+        Some("settle") => r#"{"ok":true,"changed":false,"timedOut":false}"#.to_string(),
+        _ => ok(req),
+    });
+    d.hide_keyboard().unwrap();
+    d.hide_keyboard_and_settle(Duration::from_millis(300), Duration::from_secs(10)).unwrap();
+    assert_eq!(ops(&log), vec!["info", "hideKeyboard", "hideKeyboard", "settle"]);
+}
+
 /// A screen with a focused field, and the keyboard up or not.
 fn typing(seq: u64, keyboard: bool) -> String {
     let kb = if keyboard { r#",{"d":1,"w":1,"k":"Keyboard","b":[0,500,390,844]}"# } else { "" };

@@ -162,8 +162,9 @@ final class Handler {
             coverSheet = true
             return (ok, nil)
         case "hideKeyboard":
-            hideKeyboard()
-            return (ok, nil)
+            // Where its time went (its first look, each way tried with its time, and whether the
+            // keyboard went), for the host's trace (VIRTUOSO_IOS_TRACE).
+            return (["ok": true, "trace": hideKeyboard()], nil)
         case "orientation":
             try orientation(r["value"] as? String ?? "")
             return (ok, nil)
@@ -583,8 +584,12 @@ final class Handler {
     /// field keeps its keyboard whatever is tried, and a flow goes on fine).
     /// Not optimized: Swift 6.3.3 (Xcode 26.6) crashes in its CopyPropagation pass on this
     /// function ("Found ownership error"); its time is the keyboard's, not its own code's.
+    /// Its answer: where the time went, e.g. "look 40 ms, tap 610 ms up, drag 820 ms gone".
     @_optimize(none)
-    private func hideKeyboard() {
+    private func hideKeyboard() -> String {
+        var notes: [String] = []
+        let started = Date()
+        let ms = { (since: Date) in Int(Date().timeIntervalSince(since) * 1000) }
         let a = front()
         let kb = a.keyboards.firstMatch
         // The keyboard as the last look at the app found it: from a snapshot of only the
@@ -592,7 +597,8 @@ final class Handler {
         // app with every attribute), XCTest's where it found none.
         let look = keyboard(in: a)
         var shown = look.keyboard
-        guard let f = (shown ?? (try? kb.snapshot()))?.frame else { return }
+        guard let f = (shown ?? (try? kb.snapshot()))?.frame else { return "look \(ms(started)) ms, no keyboard" }
+        notes.append("look \(ms(started)) ms")
         // A field with no focus to read (Settings' search field in iOS 26's toolbar) by its
         // keyboard's height instead.
         let field = appId + "|" + (look.field.isEmpty ? "keyboard \(Int(f.height))" : look.field)
@@ -641,8 +647,10 @@ final class Handler {
             // keyboard (a form's Submit in the middle was pressed, and the form sent).
             // No snapshot: the middle, as before. A screen with no free spot: no touch (its middle
             // is pressable; the Middle fixture's button was pressed).
+            let spotAt = Date()
             let found = (try? Snap.take(a, pid: self.pid(of: a), full: false)).map { Handler.freeSpot(in: $0.0, keyboardTop: f.minY) }
-            guard let spot = found ?? CGVector(dx: 0.5, dy: 0.5) else { return false }
+            notes.append("spot \(ms(spotAt)) ms")
+            guard let spot = found ?? CGVector(dx: 0.5, dy: 0.5) else { notes.append("no free spot"); return false }
             // Sideways first: a list that scrolls up and down does not move with it. The touch
             // going up scrolled one (XCTest's drag ends in a flick), carrying the line a flow
             // looked for next off the screen (speedrun's Inputs, "Keyboard: hidden").
@@ -660,8 +668,9 @@ final class Handler {
             // sequential onboarding, 16 of 16 hides, ~0.6 s against the XCTest press's ~0.9 s),
             // though not testmanagerd's swipes. Only where testmanagerd's touches can be sent
             // and a free spot is found: the touch beside covers the rest.
-            guard touch, let (s, _) = try? Snap.take(a, pid: self.pid(of: a), full: false),
-                  let spot = Handler.freeSpot(in: s, keyboardTop: f.minY) else { return false }
+            guard touch else { return false }
+            guard let (s, _) = try? Snap.take(a, pid: self.pid(of: a), full: false),
+                  let spot = Handler.freeSpot(in: s, keyboardTop: f.minY) else { notes.append("no free spot"); return false }
             let at = CGPoint(x: s.frame.minX + s.frame.width * spot.dx, y: s.frame.minY + s.frame.height * spot.dy)
             guard (try? Touch.taps(at: at, count: 1, interval: 0, hold: 0.05, wait: true)) != nil else { return false }
             return self.gone(a, kb, shown: &shown)
@@ -674,17 +683,28 @@ final class Handler {
         // A field whose keyboard nothing closed (Settings' search field on iOS 26: 3.5-5 s a run
         // of every way failing) is left at once: the same end state, the keyboard up.
         let ways = [tap, drag, beside, keys]
+        let names = ["tap", "drag", "beside", "keys"]
+        let tried = { (i: Int) -> Bool in
+            let at = Date()
+            let gone = ways[i]()
+            notes.append("\(names[i]) \(ms(at)) ms \(gone ? "gone" : "up")")
+            return gone
+        }
         let last = hideWays[field]
-        if last == Handler.nothingCloses { return }
-        if let last = last, ways[last]() { return }
-        for (i, way) in ways.enumerated() where i != last {
-            if way() {
+        if last == Handler.nothingCloses {
+            notes.append("left up (nothing closed it before)")
+            return notes.joined(separator: ", ")
+        }
+        if let last = last, tried(last) { return notes.joined(separator: ", ") }
+        for i in ways.indices where i != last {
+            if tried(i) {
                 hideWays[field] = i
-                return
+                return notes.joined(separator: ", ")
             }
         }
         // Never a field some way closed before.
         if last == nil { hideWays[field] = Handler.nothingCloses }
+        return notes.joined(separator: ", ")
     }
 
     /// In hideWays: no way put this field's keyboard away.

@@ -245,6 +245,34 @@ fn the_android_workflows_run_an_ab_of_two_builds_only_when_asked_and_a_plain_run
 }
 
 #[test]
+fn the_emulator_field_runs_an_ab_of_two_builds_only_when_asked_and_a_plain_run_is_as_before() {
+    // web-android-bench's ab_base, as web-bench's: the base ref's virtuoso built beside this one,
+    // the two taking turns run by run on the job's emulator, read with virtuoso-bench ab.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let wf = std::fs::read_to_string(root.join(".github/workflows/web-android-bench.yml")).unwrap();
+    let input = wf.find("      ab_base:").expect("an ab_base input");
+    assert!(wf[input..].lines().take(3).any(|l| l.trim() == "default: \"\""), "ab_base is empty by default");
+    let build = wf.find("git worktree add ../base").expect("the base built in a worktree");
+    let step = wf[..build].rfind("- name:").unwrap();
+    assert!(wf[step..build].contains("if: inputs.ab_base != ''"), "the base's build runs only for an A/B");
+    // The base's binary handed to the harness, and virtuoso alone on both sides, only for an A/B.
+    assert!(wf.contains("VIRTUOSO_WEB_BASE_BIN: ${{ inputs.ab_base != '' && "), "the base's binary, only for an A/B");
+    assert!(wf.contains("inputs.ab_base != '' && 'virtuoso,virtuoso-base' || inputs.tools"), "the A/B's two tools, else the tools asked for");
+    // The reading in the report job, and only for an A/B.
+    let ab = wf.find("virtuoso-bench ab web-android.json").expect("the A/B table");
+    assert!(wf[..ab].rfind("if [ -n \"${{ inputs.ab_base }}\" ]").is_some_and(|i| i > wf.find("  report:").unwrap()), "only for an A/B, in the report");
+    assert!(wf.contains("report/ab-web-android.txt"), "the table kept with the report");
+
+    // The script: in an A/B, no version runs and each round says which it is (who goes first
+    // alternates by round); a plain run's arguments as before.
+    let script = std::fs::read_to_string(root.join("bench/ci/run-web-android.sh")).unwrap();
+    let ab = script.find("if [ -n \"${VIRTUOSO_WEB_BASE_BIN:-}\" ]").expect("the script's A/B arguments, only with a base");
+    let ab_args = &script[ab..ab + script[ab..].find("\n      fi").unwrap()];
+    assert!(ab_args.contains("--version-runs 0") && ab_args.contains("--first-round \"$round\""), "{ab_args}");
+    assert!(script.contains("args=(run --platform web --device emulator-5554 --iterations 1 --scenarios \"$flow\" --out \"rounds/$name.json\" --outputs \"outputs/$name\")"), "a round's run as before");
+}
+
+#[test]
 fn a_phone_field_runs_a_flows_phone_copy_where_there_is_one() {
     // bench/web-flows/<phone>/<flow>.yaml stands in for a flow whose screen points are the
     // desktop's; every other flow is the desktop one.

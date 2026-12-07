@@ -30,5 +30,6 @@ steps:
   - tap: { id: tap-pad }
   - assert: { text: { in: { id: pad-status }, matches: '^pad: [^n]' } }
   - scroll-to: { target: { id: swipe-pad }, direction: down }
-  - swipe: { from: { id: swipe-pad }, direction: right }
+  # Leftward, as bench/tam-flows: on iOS 26 a rightward pan is the full-width back swipe.
+  - swipe: { from: { id: swipe-pad }, direction: left }
   - assert: { text: { in: { id: swipe-status }, matches: '^swipe: .* to ' } }

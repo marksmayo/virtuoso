@@ -49,8 +49,10 @@ name: Control Inventory
 - scrollUntilVisible:
     element:
       id: swipe-pad
+# Leftward: on iOS 26 a rightward pan anywhere on a navigation stack's content is the system's
+# full-width back swipe, which takes the touch and pops this screen. The pad reports either way.
 - swipe:
     from:
       id: swipe-pad
-    direction: RIGHT
+    direction: LEFT
 - assertVisible: "swipe: .* to .*"
