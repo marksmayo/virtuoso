@@ -1659,6 +1659,40 @@ fn a_step_is_told_the_text_the_next_step_waits_to_see() {
 }
 
 #[test]
+fn a_step_is_told_an_escaped_literal_the_next_step_waits_to_see() {
+    // A text that escapes every regex metacharacter matches one string only, as a plain text
+    // does: the settle before it may end on that string (speedrun's gestures asserts
+    // `Last swipe: LEFT \(1\)` after each swipe). A real pattern (`\$.*`, `\d+`) still gets none.
+    let mut d = FakeDevice::new();
+    d.add_screen(
+        "pad",
+        FakeScreen::new(vec![
+            node("Pad", [0, 0, 1080, 100]),
+            node("Last swipe: LEFT (1)", [0, 100, 1080, 200]),
+            node("Total $5.00", [0, 200, 1080, 300]),
+            node("42", [0, 300, 1080, 400]),
+            node(r"C:\temp", [0, 400, 1080, 500]),
+        ]),
+    );
+    d.show("pad");
+    passes(
+        &mut d,
+        r#"- tapOn: Pad
+- assertVisible: 'Last swipe: LEFT \(1\)'
+- tapOn: Pad
+- assertVisible: 'Total \$.*'
+- tapOn: Pad
+- assertVisible: '\d+'
+- tapOn: Pad
+- assertVisible: 'C:\\temp'
+"#,
+    );
+    let want: Vec<Option<String>> =
+        vec![Some("Last swipe: LEFT (1)".into()), None, None, None, None, None, Some(r"C:\temp".into()), None];
+    assert_eq!(d.expects, want);
+}
+
+#[test]
 fn an_ios_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet_too() {
     // As on Android: it moves only the caret (Tester Army's onboarding taps its focused fields
     // three times, 0.2 s each of waiting for a change that never comes).
