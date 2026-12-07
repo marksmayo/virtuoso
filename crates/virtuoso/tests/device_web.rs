@@ -2859,16 +2859,19 @@ fn a_waits_look_at_a_quiet_page_is_one_wait_on_chrome_of_30_ms() {
         let began = std::time::Instant::now();
         s = d.screen_after_change(s, ms(200)).unwrap();
         let took = began.elapsed();
-        // (The CI Mac's round trip alone is near these: run 46105796125 took 128 ms.)
-        if !cfg!(target_os = "macos") {
+        // (The CI Mac's round trip alone is near these: run 46105796125 took 128 ms.) Not on
+        // Firefox either: the 30 ms is Chrome's in-page wait, and Firefox's look is a BiDi script
+        // call with no such wait.
+        if !cfg!(target_os = "macos") && !on_firefox() {
             assert!(took >= ms(25) && took < ms(120), "a look at a quiet page took {took:?}");
         }
     }
     assert_eq!(d.round_trips() - before, 3, "one wait on Chrome a look");
-    // No longer than the wait has left.
+    // No longer than the wait has left. (Not on Firefox: a BiDi round trip alone came to 29 ms
+    // on busy Linux and Windows runners.)
     let began = std::time::Instant::now();
     d.screen_after_change(s, ms(4)).unwrap();
-    if !cfg!(target_os = "macos") {
+    if !cfg!(target_os = "macos") && !on_firefox() {
         assert!(began.elapsed() < ms(25), "a look with 4 ms left took {:?}", began.elapsed());
     }
     // A value typed by script changes no DOM: seen at the next 30 ms look.

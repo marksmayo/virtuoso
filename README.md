@@ -493,13 +493,13 @@ Each of the 126 performance events is a medal event. A performance metric is an 
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 117 | 5 | 1 | 123 |
-| [playwright](https://github.com/microsoft/playwright) | 11 | 35 | 35 | 81 |
-| [puppeteer](https://github.com/puppeteer/puppeteer) | 9 | 60 | 38 | 107 |
-| [selenium](https://github.com/SeleniumHQ/selenium) | 8 | 16 | 48 | 72 |
-| [e2e](https://github.com/tester-army/e2e) | 6 | 3 | 3 | 12 |
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 120 | 3 | 1 | 124 |
+| [playwright](https://github.com/microsoft/playwright) | 8 | 34 | 39 | 81 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 8 | 18 | 49 | 75 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 7 | 65 | 33 | 105 |
+| [e2e](https://github.com/tester-army/e2e) | 6 | 4 | 2 | 12 |
 | [maestro](https://github.com/mobile-dev-inc/maestro) | 3 | 0 | 0 | 3 |
-| [cypress](https://github.com/cypress-io/cypress) | 0 | 6 | 5 | 11 |
+| [cypress](https://github.com/cypress-io/cypress) | 0 | 6 | 4 | 10 |
 
 ### Chrome (Linux runner)
 
@@ -576,13 +576,13 @@ Chrome for Testing 158.0.8127.88, headless, 1280 x 800; GitHub Windows runner.
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 38 | 2 | 1 | 41 |
-| [playwright](https://github.com/microsoft/playwright) | 5 | 29 | 5 | 39 |
-| [puppeteer](https://github.com/puppeteer/puppeteer) | 4 | 7 | 22 | 33 |
-| [e2e](https://github.com/tester-army/e2e) | 2 | 1 | 2 | 5 |
-| [selenium](https://github.com/SeleniumHQ/selenium) | 2 | 0 | 10 | 12 |
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 41 | 0 | 1 | 42 |
+| [playwright](https://github.com/microsoft/playwright) | 2 | 28 | 9 | 39 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 2 | 12 | 17 | 31 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 2 | 2 | 11 | 15 |
+| [e2e](https://github.com/tester-army/e2e) | 2 | 2 | 1 | 5 |
 | [maestro](https://github.com/mobile-dev-inc/maestro) | 1 | 0 | 0 | 1 |
-| [cypress](https://github.com/cypress-io/cypress) | 0 | 2 | 2 | 4 |
+| [cypress](https://github.com/cypress-io/cypress) | 0 | 2 | 1 | 3 |
 
 ![Chrome (Windows runner): every scenario](docs/bench/chrome-windows-runner-scenarios.svg)
 
@@ -590,47 +590,47 @@ Chrome for Testing 158.0.8127.88, headless, 1280 x 800; GitHub Windows runner.
 
 | Metric | virtuoso | maestro | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Install size | **2.4 MB** | 396.3 MB | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 78.4 MB |
-| CLI start (--version) | **4 ms** | 1338 ms | 283 ms | 150 ms | 105 ms | 34 ms | 35 ms |
-| Peak host memory | **6.4 MB** | 265.5 MB | 96.1 MB | 58.6 MB | 50.9 MB | 36.4 MB | 38.1 MB |
-| Host CPU time, whole suite | **52.36 s** | 857.36 s | 97.00 s | 92.83 s | 106.58 s | 815.86 s | 254.70 s |
+| Install size | **2.5 MB** | 396.3 MB | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 78.4 MB |
+| CLI start (--version) | **5 ms** | 1531 ms | 321 ms | 178 ms | 125 ms | 43 ms | 42 ms |
+| Peak host memory | **6.4 MB** | 265.8 MB | 97.3 MB | 58.8 MB | 51.5 MB | 36.5 MB | 38.3 MB |
+| Host CPU time, whole suite | **42.81 s** | 727.88 s | 78.89 s | 78.05 s | 90.92 s | 673.94 s | 215.41 s |
 | Runs passed | **100%** | 59% | **100%** | **100%** | **100%** | 97% | **100%** |
-| Run-to-run variation | 12.1% (SD 284 ms) | **3.2%** (SD 559 ms) | 11.8% (SD 303 ms) | 10.7% (SD 268 ms) | 6.9% (SD 166 ms) | 5.5% (SD 632 ms) | 4.9% (SD 217 ms) |
-| aria_hidden_flow | **1.45 s** | 15.61 s | 1.77 s | 1.92 s | 2.03 s | 10.23 s | 3.73 s |
-| async_states | 4.19 s | — | 3.87 s | **3.78 s** | 4.67 s | 10.38 s | 5.33 s |
-| cart_totals | **1.47 s** | 16.72 s | 1.90 s | 2.06 s | 2.02 s | 9.95 s | 3.83 s |
-| checkout_review | **1.60 s** | 13.91 s | 2.05 s | 2.26 s | 2.63 s | 10.40 s | 3.63 s |
-| context_menu_trap | **1.45 s** | 24.51 s | 1.78 s | 2.28 s | 2.11 s | 10.20 s | 3.95 s |
-| control_inventory | **2.05 s** | — | **2.02 s** | 2.47 s | 2.84 s | 7.87 s | 3.31 s |
-| date_picker | **1.49 s** | 27.91 s | 1.79 s | 1.97 s | 2.21 s | 10.24 s | 3.98 s |
-| debounced_search | 3.07 s | 15.47 s | **2.68 s** | 3.01 s | 3.48 s | 9.70 s | 4.23 s |
-| deferred_dialog | **2.32 s** | — | 2.75 s | 2.49 s | 3.05 s | — | 4.69 s |
-| div_soup | **1.78 s** | 28.61 s | 1.97 s | 2.30 s | 2.45 s | 10.73 s | 4.09 s |
-| filter_deep_link | **1.39 s** | 13.13 s | 1.73 s | 1.93 s | 1.97 s | 10.05 s | 3.58 s |
-| gift_card_purchase | **1.24 s** | — | 1.40 s | 1.61 s | 1.69 s | 6.50 s | 2.43 s |
-| iframe_form | **1.49 s** | — | 1.82 s | 2.00 s | 2.10 s | 10.25 s | 4.08 s |
-| infinite_scroll | **3.41 s** | — | **3.41 s** | 3.88 s | 4.46 s | 11.40 s | 5.64 s |
-| kanban_board | **1.51 s** | 16.55 s | 1.90 s | 1.90 s | 2.89 s | 10.49 s | 4.03 s |
-| login_form | **1.67 s** | 25.51 s | 2.02 s | 2.32 s | 2.35 s | 10.68 s | 3.80 s |
-| lying_labels | **1.34 s** | 19.67 s | 1.76 s | 1.88 s | 2.03 s | 10.20 s | 3.73 s |
-| native_dialogs | **1.18 s** | — | 1.41 s | 1.68 s | 1.58 s | 6.65 s | 2.45 s |
-| new_tab_flow | **1.46 s** | — | 1.79 s | 2.02 s | 2.15 s | 10.30 s | 3.89 s |
-| newsletter_signup | **1.41 s** | 18.21 s | 1.71 s | 1.76 s | 1.82 s | 8.13 s | 2.85 s |
-| onboarding_wizard | **2.20 s** | — | 2.69 s | 2.60 s | 4.40 s | 14.00 s | 6.04 s |
-| order_history | **1.63 s** | 19.37 s | 1.95 s | 2.14 s | 2.27 s | 10.48 s | 3.76 s |
-| otp_auto_advance | **1.64 s** | — | 2.25 s | 1.92 s | 2.29 s | 10.31 s | 3.93 s |
-| overlay_trap | **1.66 s** | 13.76 s | 1.77 s | 1.75 s | 2.26 s | 6.85 s | 2.91 s |
-| playbook_cleanup | **1.42 s** | 25.24 s | 1.83 s | 2.03 s | 2.16 s | 10.39 s | 3.89 s |
-| price_sorting | **1.47 s** | 10.21 s | 1.79 s | 2.07 s | 1.84 s | 7.95 s | 2.77 s |
-| product_reviews | **1.37 s** | 12.21 s | 1.80 s | 1.87 s | 1.90 s | 10.01 s | 3.66 s |
-| promo_storefront | 2.85 s | 24.21 s | 2.92 s | **2.79 s** | 3.42 s | 11.65 s | 4.81 s |
-| saved_addresses | **1.36 s** | 16.57 s | 1.81 s | 2.08 s | 1.98 s | 10.23 s | 3.77 s |
-| shadow_dom_form | **1.24 s** | — | 1.49 s | 1.71 s | 1.90 s | 6.85 s | 2.54 s |
-| stale_dom | **1.41 s** | — | 1.82 s | 2.14 s | 2.12 s | 10.35 s | 3.90 s |
-| sticky_chrome | **1.45 s** | — | 1.68 s | 1.87 s | 1.86 s | 8.23 s | 2.93 s |
-| virtualized_table | **4.58 s** | — | 8.32 s | 15.21 s | 15.85 s | 82.40 s | 25.65 s |
-| wishlist | **1.67 s** | 22.58 s | 1.99 s | 2.15 s | 2.30 s | 10.70 s | 3.98 s |
-| Whole app suite (sum) | **62.93 s** | — | 75.63 s | 87.87 s | 97.11 s | — | 151.79 s |
+| Run-to-run variation | 13.6% (SD 99 ms) | **4.4%** (SD 661 ms) | 27.5% (SD 800 ms) | 19.2% (SD 495 ms) | 20.1% (SD 564 ms) | 14.6% (SD 1865 ms) | 7.4% (SD 287 ms) |
+| aria_hidden_flow | **0.66 s** | 14.00 s | 1.94 s | 2.08 s | 2.04 s | 8.14 s | 3.16 s |
+| async_states | **2.46 s** | — | 3.27 s | 3.17 s | 3.79 s | 8.70 s | 4.49 s |
+| cart_totals | **0.68 s** | 15.66 s | 2.00 s | 2.14 s | 2.14 s | 8.18 s | 3.43 s |
+| checkout_review | **0.53 s** | 11.82 s | 1.81 s | 1.82 s | 1.83 s | 8.02 s | 2.90 s |
+| context_menu_trap | **0.61 s** | 23.54 s | 1.69 s | 1.95 s | 2.11 s | 8.91 s | 3.25 s |
+| control_inventory | **1.48 s** | — | 2.67 s | 2.49 s | 3.42 s | 11.60 s | 4.60 s |
+| date_picker | **0.75 s** | 26.90 s | 1.77 s | 2.20 s | 2.42 s | 8.54 s | 3.37 s |
+| debounced_search | **1.68 s** | 13.25 s | 2.26 s | 2.32 s | 2.85 s | 8.00 s | 3.72 s |
+| deferred_dialog | **1.45 s** | — | 2.48 s | 2.24 s | 3.34 s | — | 3.99 s |
+| div_soup | **0.61 s** | 26.49 s | 1.82 s | 1.81 s | 1.99 s | 8.09 s | 3.08 s |
+| filter_deep_link | **0.58 s** | 12.14 s | 1.63 s | 1.88 s | 1.83 s | 8.51 s | 3.09 s |
+| gift_card_purchase | **0.68 s** | — | 1.75 s | 1.94 s | 2.03 s | 10.17 s | 3.66 s |
+| iframe_form | **0.57 s** | — | 2.06 s | 2.09 s | 2.18 s | 8.04 s | 3.30 s |
+| infinite_scroll | **2.55 s** | — | 3.27 s | 3.65 s | 3.96 s | 9.55 s | 5.16 s |
+| kanban_board | **0.86 s** | 14.84 s | 1.66 s | 1.90 s | 2.98 s | 8.45 s | 3.18 s |
+| login_form | **0.57 s** | 23.13 s | 1.84 s | 2.07 s | 2.14 s | 8.13 s | 2.86 s |
+| lying_labels | **0.61 s** | 18.88 s | 1.64 s | 1.90 s | 1.93 s | 8.82 s | 3.27 s |
+| native_dialogs | **0.67 s** | — | 1.78 s | 1.92 s | 1.85 s | 10.36 s | 3.64 s |
+| new_tab_flow | **0.68 s** | — | 1.83 s | 2.20 s | 2.31 s | 8.77 s | 3.30 s |
+| newsletter_signup | **0.52 s** | 16.99 s | 1.43 s | 1.62 s | 1.63 s | 6.71 s | 2.53 s |
+| onboarding_wizard | **1.38 s** | — | 2.45 s | 2.32 s | 3.62 s | 11.72 s | 4.92 s |
+| order_history | **0.54 s** | 16.24 s | 1.55 s | 1.81 s | 1.73 s | 7.82 s | 2.90 s |
+| otp_auto_advance | **0.87 s** | — | 2.00 s | 1.93 s | 2.32 s | 8.94 s | 3.50 s |
+| overlay_trap | **1.12 s** | 16.98 s | 2.28 s | 2.09 s | 2.30 s | 10.40 s | 3.94 s |
+| playbook_cleanup | **0.65 s** | 23.22 s | 1.80 s | 2.38 s | 2.36 s | 8.36 s | 3.28 s |
+| price_sorting | **0.41 s** | 9.46 s | 1.42 s | 1.69 s | 1.59 s | 6.66 s | 2.35 s |
+| product_reviews | **0.54 s** | 10.87 s | 2.38 s | 3.15 s | 2.18 s | 8.56 s | 2.88 s |
+| promo_storefront | **1.76 s** | 21.92 s | 2.91 s | 2.51 s | 3.19 s | 10.76 s | 4.00 s |
+| saved_addresses | **0.58 s** | 15.23 s | 1.66 s | 1.75 s | 1.85 s | 8.47 s | 3.21 s |
+| shadow_dom_form | **0.64 s** | — | 1.83 s | 1.87 s | 2.00 s | 10.05 s | 3.56 s |
+| stale_dom | **0.52 s** | — | 1.96 s | 1.91 s | 2.13 s | 8.31 s | 3.16 s |
+| sticky_chrome | **0.52 s** | — | 1.42 s | 1.65 s | 1.56 s | 6.78 s | 2.45 s |
+| virtualized_table | **3.71 s** | — | 7.98 s | 15.26 s | 15.88 s | 66.30 s | 24.77 s |
+| wishlist | **0.67 s** | 20.50 s | 2.20 s | 2.54 s | 2.95 s | 8.33 s | 3.13 s |
+| Whole app suite (sum) | **33.11 s** | — | 74.44 s | 86.26 s | 94.43 s | — | 138.02 s |
 | App flows passed | **100%** | 59% | **100%** | **100%** | **100%** | 97% | **100%** |
 
 </details>
@@ -755,14 +755,14 @@ Each of the 168 performance events is a medal event. A performance metric is an 
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 151 | 12 | 1 | 164 |
-| [playwright](https://github.com/microsoft/playwright) | 28 | 67 | 45 | 140 |
-| [puppeteer](https://github.com/puppeteer/puppeteer) | 6 | 66 | 45 | 117 |
-| [e2e](https://github.com/tester-army/e2e) | 6 | 4 | 4 | 14 |
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 155 | 9 | 0 | 164 |
+| [playwright](https://github.com/microsoft/playwright) | 23 | 73 | 45 | 141 |
+| [e2e](https://github.com/tester-army/e2e) | 6 | 2 | 6 | 14 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 4 | 65 | 46 | 115 |
 | [maestro](https://github.com/mobile-dev-inc/maestro) | 3 | 0 | 0 | 3 |
 | [appium](https://github.com/appium/appium) | 1 | 1 | 5 | 7 |
-| [selenium](https://github.com/SeleniumHQ/selenium) | 0 | 13 | 52 | 65 |
-| [cypress](https://github.com/cypress-io/cypress) | 0 | 5 | 4 | 9 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 0 | 13 | 55 | 68 |
+| [cypress](https://github.com/cypress-io/cypress) | 0 | 5 | 3 | 8 |
 
 ### Chrome as a Pixel 7 (Linux runner)
 
@@ -839,13 +839,13 @@ Chrome for Testing 158.0.8127.88, headless, emulating a pixel-7; GitHub Windows 
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 37 | 3 | 1 | 41 |
-| [playwright](https://github.com/microsoft/playwright) | 7 | 28 | 4 | 39 |
-| [puppeteer](https://github.com/puppeteer/puppeteer) | 4 | 6 | 26 | 36 |
-| [e2e](https://github.com/tester-army/e2e) | 2 | 2 | 1 | 5 |
+| [virtuoso](https://github.com/marksmayo/virtuoso) | 41 | 0 | 0 | 41 |
+| [playwright](https://github.com/microsoft/playwright) | 2 | 34 | 4 | 40 |
+| [puppeteer](https://github.com/puppeteer/puppeteer) | 2 | 5 | 27 | 34 |
+| [e2e](https://github.com/tester-army/e2e) | 2 | 0 | 3 | 5 |
 | [maestro](https://github.com/mobile-dev-inc/maestro) | 1 | 0 | 0 | 1 |
-| [cypress](https://github.com/cypress-io/cypress) | 0 | 2 | 2 | 4 |
-| [selenium](https://github.com/SeleniumHQ/selenium) | 0 | 1 | 3 | 4 |
+| [cypress](https://github.com/cypress-io/cypress) | 0 | 2 | 1 | 3 |
+| [selenium](https://github.com/SeleniumHQ/selenium) | 0 | 1 | 6 | 7 |
 
 ![Chrome as a Pixel 7 (Windows runner): every scenario](docs/bench/chrome-as-a-pixel-7-windows-runner-scenarios.svg)
 
@@ -853,47 +853,47 @@ Chrome for Testing 158.0.8127.88, headless, emulating a pixel-7; GitHub Windows 
 
 | Metric | virtuoso | maestro | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Install size | **2.4 MB** | 396.3 MB | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 78.4 MB |
-| CLI start (--version) | **4 ms** | 1293 ms | 294 ms | 159 ms | 116 ms | 39 ms | 40 ms |
-| Peak host memory | **6.4 MB** | 264.9 MB | 97.3 MB | 58.9 MB | 51.2 MB | 36.5 MB | 38.2 MB |
-| Host CPU time, whole suite | **43.48 s** | 735.17 s | 83.20 s | 81.92 s | 93.94 s | 718.44 s | 222.53 s |
+| Install size | **2.5 MB** | 396.3 MB | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 78.4 MB |
+| CLI start (--version) | **6 ms** | 1415 ms | 312 ms | 165 ms | 120 ms | 40 ms | 42 ms |
+| Peak host memory | **6.5 MB** | 265.8 MB | 97.3 MB | 59.0 MB | 52.1 MB | 36.6 MB | 38.3 MB |
+| Host CPU time, whole suite | **44.28 s** | 751.50 s | 83.75 s | 84.08 s | 96.34 s | 732.89 s | 228.31 s |
 | Runs passed | **100%** | 59% | **100%** | **100%** | 97% | 97% | **100%** |
-| Run-to-run variation | 8.3% (SD 145 ms) | **2.3%** (SD 422 ms) | 9.9% (SD 205 ms) | 12.9% (SD 283 ms) | 16.7% (SD 648 ms) | 3.4% (SD 311 ms) | 2.7% (SD 87 ms) |
-| aria_hidden_flow | **1.45 s** | 13.97 s | 1.72 s | 1.87 s | 2.13 s | 8.33 s | 3.11 s |
-| async_states | **3.46 s** | — | **3.38 s** | **3.43 s** | 4.16 s | 9.16 s | 4.92 s |
-| cart_totals | **1.43 s** | 16.77 s | 1.76 s | 2.01 s | 2.13 s | 9.95 s | 3.61 s |
-| checkout_review | **1.41 s** | 12.18 s | 1.67 s | 1.83 s | 1.98 s | 8.10 s | 2.97 s |
-| context_menu_trap | **1.52 s** | 24.55 s | 1.93 s | 2.10 s | 2.39 s | 10.30 s | 3.74 s |
-| control_inventory | 2.11 s | — | **2.07 s** | 2.36 s | — | 8.14 s | 3.33 s |
-| date_picker | **1.59 s** | 26.04 s | 1.73 s | 2.02 s | 2.52 s | 8.76 s | 3.30 s |
-| debounced_search | 2.64 s | 13.41 s | **2.25 s** | 2.49 s | 3.12 s | 8.27 s | 3.79 s |
-| deferred_dialog | **2.25 s** | — | 2.73 s | 2.50 s | 3.03 s | — | 4.42 s |
-| div_soup | **1.45 s** | 26.17 s | 1.72 s | 2.04 s | 2.51 s | 8.58 s | 3.28 s |
-| filter_deep_link | **1.46 s** | 12.96 s | 1.75 s | 1.98 s | 2.01 s | 9.89 s | 3.47 s |
-| gift_card_purchase | **1.58 s** | — | 1.67 s | 2.01 s | 2.12 s | 6.74 s | 2.63 s |
-| iframe_form | **1.52 s** | — | 1.68 s | 1.98 s | 2.36 s | 8.56 s | 3.42 s |
-| infinite_scroll | 3.60 s | — | **3.34 s** | 3.74 s | 4.10 s | 10.01 s | 5.36 s |
-| kanban_board | **1.51 s** | 16.23 s | 1.74 s | 2.00 s | 3.53 s | 10.36 s | 3.82 s |
-| login_form | **1.56 s** | 24.27 s | 2.12 s | 1.96 s | 2.54 s | 8.57 s | 3.21 s |
-| lying_labels | **1.48 s** | 19.57 s | 1.84 s | 2.09 s | 2.18 s | 10.11 s | 3.64 s |
-| native_dialogs | **1.38 s** | — | 1.43 s | 1.71 s | 1.79 s | 6.56 s | 2.40 s |
-| new_tab_flow | **1.52 s** | — | 1.74 s | 1.95 s | 2.25 s | 8.55 s | 3.24 s |
-| newsletter_signup | **1.56 s** | 17.52 s | 1.69 s | 1.92 s | 2.08 s | 7.50 s | 2.70 s |
-| onboarding_wizard | **2.06 s** | — | 2.64 s | 2.62 s | 6.57 s | 13.78 s | 5.58 s |
-| order_history | **1.53 s** | 16.49 s | 1.72 s | 1.89 s | 2.23 s | 8.36 s | 3.04 s |
-| otp_auto_advance | **1.74 s** | — | 2.21 s | 2.09 s | 2.41 s | 10.22 s | 3.88 s |
-| overlay_trap | **1.83 s** | 14.26 s | **1.83 s** | 1.97 s | 2.41 s | 7.33 s | 2.98 s |
-| playbook_cleanup | **1.42 s** | 23.46 s | 1.75 s | 1.83 s | 2.29 s | 8.59 s | 3.23 s |
-| price_sorting | **1.36 s** | 9.64 s | 1.61 s | 1.92 s | 1.81 s | 7.03 s | 2.49 s |
-| product_reviews | **1.33 s** | 12.04 s | 1.79 s | 2.00 s | 1.90 s | 9.90 s | 3.42 s |
-| promo_storefront | 2.67 s | 21.94 s | 2.63 s | **2.41 s** | 3.25 s | 9.37 s | 4.11 s |
-| saved_addresses | **1.43 s** | 15.89 s | 1.78 s | 2.06 s | 2.13 s | 9.97 s | 3.61 s |
-| shadow_dom_form | **1.39 s** | — | 1.54 s | 1.76 s | 2.04 s | 6.63 s | 2.38 s |
-| stale_dom | **1.47 s** | — | 1.76 s | 1.90 s | 2.13 s | 8.53 s | 3.21 s |
-| sticky_chrome | **1.50 s** | — | 1.68 s | 1.89 s | 1.95 s | 7.23 s | 2.59 s |
-| virtualized_table | **4.52 s** | — | 11.63 s | 11.81 s | 6.18 s | 76.17 s | 25.21 s |
-| wishlist | **1.46 s** | 20.42 s | 1.68 s | 1.94 s | 2.22 s | 8.04 s | 3.16 s |
-| Whole app suite (sum) | **62.19 s** | — | 76.25 s | 82.11 s | — | — | 139.24 s |
+| Run-to-run variation | 15.0% (SD 110 ms) | **2.6%** (SD 432 ms) | 8.6% (SD 170 ms) | 16.7% (SD 497 ms) | 9.7% (SD 260 ms) | 11.6% (SD 1271 ms) | 9.9% (SD 392 ms) |
+| aria_hidden_flow | **0.60 s** | 14.74 s | 1.76 s | 2.19 s | 2.19 s | 9.40 s | 3.39 s |
+| async_states | **2.74 s** | — | 3.55 s | 4.18 s | 4.71 s | 11.13 s | 5.31 s |
+| cart_totals | **0.65 s** | 16.81 s | 1.79 s | 1.92 s | 2.08 s | 9.95 s | 3.79 s |
+| checkout_review | **0.57 s** | 12.06 s | 1.73 s | 1.91 s | 2.00 s | 7.93 s | 2.71 s |
+| context_menu_trap | **0.59 s** | 21.55 s | 1.61 s | 1.90 s | 2.24 s | 7.55 s | 2.71 s |
+| control_inventory | **1.24 s** | — | 2.29 s | 2.48 s | — | 9.87 s | 4.21 s |
+| date_picker | **0.72 s** | 26.91 s | 1.85 s | 2.29 s | 2.76 s | 9.47 s | 3.67 s |
+| debounced_search | **1.86 s** | 15.45 s | 2.49 s | 2.65 s | 3.37 s | 9.77 s | 4.41 s |
+| deferred_dialog | **1.53 s** | — | 2.87 s | 2.35 s | 2.94 s | — | 4.55 s |
+| div_soup | **0.62 s** | 26.20 s | 1.70 s | 2.11 s | 2.55 s | 8.35 s | 3.13 s |
+| filter_deep_link | **0.48 s** | 10.50 s | 1.67 s | 1.87 s | 1.82 s | 7.14 s | 2.56 s |
+| gift_card_purchase | **0.60 s** | — | 1.70 s | 1.88 s | 2.10 s | 8.47 s | 3.21 s |
+| iframe_form | **0.67 s** | — | 1.88 s | 2.17 s | 2.54 s | 9.21 s | 3.63 s |
+| infinite_scroll | **2.87 s** | — | 3.54 s | 4.14 s | 4.24 s | 11.21 s | 5.96 s |
+| kanban_board | **1.01 s** | 16.66 s | 1.82 s | 2.15 s | 3.48 s | 10.44 s | 3.97 s |
+| login_form | **0.62 s** | 22.83 s | 1.79 s | 1.98 s | 2.27 s | 8.37 s | 2.81 s |
+| lying_labels | **0.50 s** | 15.94 s | 1.57 s | 1.70 s | 2.03 s | 6.76 s | 2.51 s |
+| native_dialogs | **0.60 s** | — | 1.68 s | 1.94 s | 1.90 s | 8.42 s | 3.17 s |
+| new_tab_flow | **0.67 s** | — | 1.93 s | 2.16 s | 2.50 s | 9.31 s | 3.50 s |
+| newsletter_signup | **0.58 s** | 18.29 s | 1.77 s | 1.81 s | 1.87 s | 8.33 s | 3.04 s |
+| onboarding_wizard | **1.33 s** | — | 2.66 s | 2.41 s | 6.56 s | 13.78 s | 5.78 s |
+| order_history | **0.59 s** | 16.25 s | 1.76 s | 1.95 s | 2.14 s | 8.02 s | 2.86 s |
+| otp_auto_advance | **0.88 s** | — | 1.81 s | 1.97 s | 2.22 s | 6.99 s | 2.77 s |
+| overlay_trap | **1.06 s** | 15.81 s | 2.47 s | 1.98 s | 2.60 s | 9.01 s | 3.58 s |
+| playbook_cleanup | **0.72 s** | 24.21 s | 1.94 s | 2.29 s | 2.53 s | 9.44 s | 3.52 s |
+| price_sorting | **0.58 s** | 10.51 s | 1.62 s | 2.16 s | 2.11 s | 7.99 s | 2.90 s |
+| product_reviews | **0.61 s** | 12.07 s | 1.73 s | 1.89 s | 1.85 s | 9.97 s | 3.49 s |
+| promo_storefront | **1.81 s** | 21.77 s | 2.60 s | 2.60 s | 3.25 s | 9.35 s | 3.93 s |
+| saved_addresses | **0.60 s** | 13.24 s | 1.59 s | 1.82 s | 1.92 s | 7.06 s | 2.56 s |
+| shadow_dom_form | **0.58 s** | — | 1.66 s | 1.91 s | 2.41 s | 8.59 s | 3.17 s |
+| stale_dom | **0.58 s** | — | 2.00 s | 2.28 s | 2.40 s | 9.26 s | 3.36 s |
+| sticky_chrome | **0.56 s** | — | 1.77 s | 2.14 s | 2.42 s | 8.06 s | 3.10 s |
+| virtualized_table | **3.73 s** | — | 11.55 s | 11.70 s | 6.16 s | 78.46 s | 25.35 s |
+| wishlist | **0.56 s** | 20.11 s | 1.76 s | 1.98 s | 2.36 s | 8.09 s | 3.19 s |
+| Whole app suite (sum) | **33.88 s** | — | 77.93 s | 84.86 s | — | — | 141.81 s |
 | App flows passed | **100%** | 59% | **100%** | **100%** | 97% | 97% | **100%** |
 
 </details>
