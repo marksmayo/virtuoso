@@ -1828,9 +1828,10 @@ fn types(cmd: &Cmd) -> bool {
     matches!(cmd, Cmd::PressKey { .. } | Cmd::InputText { .. } | Cmd::InputRandom { .. } | Cmd::EraseText { .. })
 }
 
-/// Whether a command may change what the app shows (an `evalScript` may, through the
-/// variables later commands use). Checks, waits and containers do not: a container's own
-/// commands count one by one.
+/// Whether a command restarts an optional lookup's window: the commands Maestro counts as
+/// "mutating" (Orchestra.kt, `executeCommand`). Checks, `extendedWaitUntil`, screenshots,
+/// recordings, the clipboard, permissions and the keychain do not; `waitForAnimationToEnd` and
+/// `evalScript` do. A container's own commands count one by one.
 fn may_change_the_app(cmd: &Cmd) -> bool {
     !matches!(
         cmd,
@@ -1840,9 +1841,13 @@ fn may_change_the_app(cmd: &Cmd) -> bool {
             | Cmd::AssertScreenshot { .. }
             | Cmd::AssertDarkMode { .. }
             | Cmd::ExtendedWaitUntil { .. }
-            | Cmd::WaitForAnimationToEnd { .. }
             | Cmd::CopyTextFrom(..)
+            | Cmd::SetClipboard { .. }
+            | Cmd::SetPermissions { .. }
+            | Cmd::ClearKeychain
             | Cmd::TakeScreenshot { .. }
+            | Cmd::StartRecording { .. }
+            | Cmd::StopRecording
             | Cmd::RunFlow(..)
             | Cmd::Repeat { .. }
             | Cmd::Retry { .. }
