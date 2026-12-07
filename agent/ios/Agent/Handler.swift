@@ -1592,7 +1592,16 @@ final class Handler {
                 was = lastStates?[m.id]
             }
             if let was, was != m.state {
-                moving[m.id] = (wasMoving ? movingSince[m.id] : nil) ?? now
+                // Still changing only when it last changed less than a pause ago: its last
+                // change can be a settle ago (a counter tapped once a settle), with no snapshot
+                // between to end its changing, and that one change would then count as changing
+                // all the while: restless, left out, and the settle saw no change (confetti's
+                // third throw).
+                var since: Date? = nil
+                if wasMoving, let s = movingSince[m.id], let at = movedAt[m.id], now.timeIntervalSince(at) < Handler.restlessPauseSeconds {
+                    since = s
+                }
+                moving[m.id] = since ?? now
                 moved[m.id] = now
             } else if wasMoving, let since = movingSince[m.id], let at = movedAt[m.id], now.timeIntervalSince(at) < Handler.restlessPauseSeconds {
                 moving[m.id] = since
