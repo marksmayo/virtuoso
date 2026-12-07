@@ -106,6 +106,23 @@ pub struct Runner<'a> {
     /// until the condition timeout has passed since then, so checks for popups that never
     /// show share one wait (as in speedrun) instead of taking the whole timeout each.
     last_change: Instant,
+    /// What the step after the running runFlow tells the step before it: the runFlow's last
+    /// step is the one that runs before it.
+    after_block: NextHints,
+}
+
+/// What a step is told of the step after it.
+#[derive(Clone, Default)]
+struct NextHints {
+    reads: bool,
+    types: bool,
+    expects: Option<String>,
+}
+
+impl NextHints {
+    fn of(next: &Cmd) -> Self {
+        NextHints { reads: starts_with_a_lookup(next), types: types(next), expects: expected_text(next).map(String::from) }
+    }
 }
 
 /// Subflows parsed, by path, with the text they were parsed from: one run's flows share them.
@@ -120,7 +137,7 @@ impl<'a> Runner<'a> {
 
     pub fn new(dev: &'a mut dyn Device, opts: RunOptions) -> Self {
         let js = Js::new(dev.platform());
-        Runner { dev, opts, js, app_id: None, flow_dir: PathBuf::from("."), steps: vec![], depth: 0, copied: None, secrets: vec![], parsed: Default::default(), on_step: None, last_change: Instant::now() }
+        Runner { dev, opts, js, app_id: None, flow_dir: PathBuf::from("."), steps: vec![], depth: 0, copied: None, secrets: vec![], parsed: Default::default(), on_step: None, last_change: Instant::now(), after_block: NextHints::default() }
     }
 
     pub fn run_flow(&mut self, flow: &Flow) -> FlowResult {
@@ -209,11 +226,19 @@ impl<'a> Runner<'a> {
             self.steps.push(StepResult { name: String::new(), depth: 0, status: StepStatus::Passed, duration: Duration::ZERO, error: None });
             self.depth += 1;
             let depth = self.depth;
-            let next = steps.get(n + 1).map(|next| &next.cmd);
-            self.dev.next_step_reads(next.is_some_and(starts_with_a_lookup));
-            self.dev.next_step_types(next.is_some_and(types));
-            self.dev.next_step_expects(next.and_then(expected_text));
+            let next = match steps.get(n + 1) {
+                Some(next) => NextHints::of(&next.cmd),
+                None => self.after_block.clone(),
+            };
+            self.dev.next_step_reads(next.reads);
+            self.dev.next_step_types(next.types);
+            self.dev.next_step_expects(next.expects.as_deref());
+            // A runFlow's block ends straight before this step's next one; a repeat's or a
+            // retry's body does not (the loop decides what comes next).
+            let inner = if matches!(step.cmd, Cmd::RunFlow(..)) { next } else { NextHints::default() };
+            let outer = std::mem::replace(&mut self.after_block, inner);
             let outcome = self.exec(&step.cmd, step.optional);
+            self.after_block = outer;
             if may_change_the_app(&step.cmd) {
                 self.last_change = Instant::now();
             }
@@ -610,8 +635,13 @@ impl<'a> Runner<'a> {
                 let v = self.js.expand(v)?;
                 self.js.set_var(k, &v);
             }
+            // The block's end: onFlowComplete's last step when it has one, else the flow's.
+            let end = std::mem::take(&mut self.after_block);
             self.run_steps(&flow.config.on_flow_start)?;
+            let (body, end) = if flow.config.on_flow_complete.is_empty() { (end, NextHints::default()) } else { (NextHints::default(), end) };
+            self.after_block = body;
             let r = self.run_steps(&flow.commands);
+            self.after_block = end;
             let after = self.run_steps(&flow.config.on_flow_complete);
             r.and(after)
         })();

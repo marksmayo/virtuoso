@@ -783,6 +783,39 @@ fn run_flow_runs_a_file_next_to_the_flow_with_its_env() {
 }
 
 #[test]
+fn the_last_step_of_a_run_flow_is_told_what_the_step_after_it_waits_to_see() {
+    // Every Tester Army flow opens with `runFlow: _shared/open.yaml`, whose last step is a tap:
+    // that tap is told what the step after the runFlow waits for, as any other step would be.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("open.yaml"), "appId: com.app\n---\n- tapOn: Sign in\n").unwrap();
+    let mut d = app();
+    let r = run_file(&mut d, dir.path(), "appId: com.app\n---\n- runFlow: open.yaml\n- assertVisible: Welcome\n");
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    let want: Vec<Option<String>> = vec![Some("Welcome".into()), Some("Welcome".into()), None];
+    assert_eq!(d.expects, want);
+    assert_eq!(d.next_reads, [true, true, false]);
+
+    // Inline commands too, and the typing hint with them.
+    let mut d = app();
+    passes(&mut d, "- runFlow:\n    commands:\n      - tapOn: Sign in\n- inputText: hi\n");
+    assert_eq!(d.next_types, [true, true, false]);
+
+    // With an onFlowComplete, its last step is the one before the next step, not the flow's.
+    std::fs::write(dir.path().join("done.yaml"), "appId: com.app\nonFlowComplete:\n  - inputText: x\n---\n- tapOn: Sign in\n").unwrap();
+    let mut d = app();
+    let r = run_file(&mut d, dir.path(), "appId: com.app\n---\n- runFlow: done.yaml\n- assertVisible: Welcome\n");
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    let want: Vec<Option<String>> = vec![Some("Welcome".into()), None, Some("Welcome".into()), None];
+    assert_eq!(d.expects, want);
+
+    // Not a repeat's body: its next step depends on the loop.
+    let mut d = app();
+    passes(&mut d, "- repeat:\n    times: 1\n    commands:\n      - tapOn: Sign in\n- assertVisible: Welcome\n");
+    let want: Vec<Option<String>> = vec![Some("Welcome".into()), None, None];
+    assert_eq!(d.expects, want);
+}
+
+#[test]
 fn run_flow_when_skips_unless_the_condition_holds() {
     let mut d = app();
     passes(
