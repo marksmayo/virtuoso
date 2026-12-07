@@ -1715,20 +1715,20 @@ mod tests {
     }
 
     #[test]
-    fn linux_and_windows_run_the_network_in_the_browser_process_macos_apart() {
+    fn windows_alone_runs_the_network_in_the_browser_process() {
         // Windows: a separate network service's first socket took ~2.3 s to open in 2 of 3
         // fresh launches, and the first page waited on it (r7 trace: 8 of 12 slow, 0 of 12 in
-        // process). macOS: the browser process, a tool's peak memory there, ~5% larger.
-        assert!(network_in_process("linux"));
+        // process). Linux and macOS: the browser process, a tool's peak memory there, ~5% larger.
         assert!(network_in_process("windows"));
+        assert!(!network_in_process("linux"));
         assert!(!network_in_process("macos"));
     }
 
     #[test]
-    fn a_launched_browser_on_linux_or_windows_has_the_network_in_its_own_process() {
+    fn a_launched_browser_on_windows_alone_has_the_network_in_its_own_process() {
         for headless in [true, false] {
             let a = launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW);
-            assert_eq!(a.iter().any(|x| x == "--enable-features=NetworkServiceInProcess2"), cfg!(any(target_os = "linux", windows)));
+            assert_eq!(a.iter().any(|x| x == "--enable-features=NetworkServiceInProcess2"), cfg!(windows));
         }
     }
 
