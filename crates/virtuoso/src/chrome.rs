@@ -302,12 +302,13 @@ fn lean_renderers(os: &str) -> bool {
 }
 
 /// Whether Chrome on `os` runs its network service in the browser process: one process less to
-/// start and to hop through. Windows too: there a network service of its own opened its first
+/// start and to hop through. Windows only: there a network service of its own opened its first
 /// socket ~2.3 s late in most fresh launches, and the first page waited on it (8 of 12 launches
-/// slow, 0 of 12 with it in process). Not macOS: there the browser process is the largest, and
-/// the network in it made it ~5% larger (a tool's peak memory is its largest process's there).
+/// slow, 0 of 12 with it in process). Not Linux or macOS: there the browser process is the
+/// largest, and the network in it made it ~5% larger (a tool's peak memory is its largest
+/// process's there; on Linux that cost a peak-memory medal for ~1% less wall and ~6% less CPU).
 fn network_in_process(os: &str) -> bool {
-    matches!(os, "linux" | "windows")
+    os == "windows"
 }
 
 /// The flags for a browser the tests and flows drive: headless or not, a `window` of the size
