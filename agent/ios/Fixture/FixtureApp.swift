@@ -283,24 +283,62 @@ struct MergedScreen: View {
             .contentShape(Rectangle())
             .onTapGesture { status = "Decoy tapped" }
             .accessibilityHidden(true)
-            VStack(spacing: 16) {
-                Text("Use tester")
-                Text("Email")
-                Text("Password")
-                Button("SIGN IN") { status = "Signed in" }
-                    .buttonStyle(.borderedProminent)
-            }
             // One element whose label holds its children's texts, the button's among them, and
             // no element for any child, as a React Native view marked `accessible` shows
-            // (tam/flattened_login). `.combine` would not do: it leaves the button, and each
-            // text, an element of its own as well.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Use tester, Email, Password, SIGN IN")
+            // (tam/flattened_login). SwiftUI cannot make it: with `.combine`, and with `.ignore`
+            // too, XCUITest still lists each text and the button as elements of their own
+            // (ios.yml 46090204036, 47700714712). A UIKit view that is itself the accessibility
+            // element hides its subviews, as React Native's does.
+            MergedForm { status = "Signed in" }
+                .frame(height: 180)
             Text(status).accessibilityIdentifier("merged-status")
             Spacer()
         }
         .padding(24)
         .navigationTitle("Merged")
+    }
+}
+
+/// The Merged screen's form: a UIKit view marked as one accessibility element, so its labels and
+/// button are drawn and take touches but are no elements of their own.
+struct MergedForm: UIViewRepresentable {
+    let signIn: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(signIn: signIn) }
+
+    func makeUIView(context: Context) -> UIView {
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 16
+        for text in ["Use tester", "Email", "Password"] {
+            let label = UILabel()
+            label.text = text
+            stack.addArrangedSubview(label)
+        }
+        var config = UIButton.Configuration.borderedProminent()
+        config.title = "SIGN IN"
+        let button = UIButton(configuration: config)
+        button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
+        stack.addArrangedSubview(button)
+        let form = UIView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        form.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: form.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: form.centerYAnchor),
+        ])
+        form.isAccessibilityElement = true
+        form.accessibilityLabel = "Use tester, Email, Password, SIGN IN"
+        return form
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+
+    final class Coordinator: NSObject {
+        let signIn: () -> Void
+        init(signIn: @escaping () -> Void) { self.signIn = signIn }
+        @objc func tapped() { signIn() }
     }
 }
 
