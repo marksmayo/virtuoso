@@ -557,20 +557,23 @@ impl Browser {
     }
 
     pub fn attach(ws_url: &str) -> Result<Browser> {
-        let link: Link = Box::new(WebSocket::connect(ws_url)?);
-        let cdp = Cdp::new(link);
-        Ok(Browser {
+        Ok(Browser::over(Box::new(WebSocket::connect(ws_url)?), ws_url, false))
+    }
+
+    /// A browser virtuoso did not start, reached over `link` (a Firefox's when `bidi`).
+    pub(crate) fn over(link: Link, ws_url: &str, bidi: bool) -> Browser {
+        Browser {
             #[cfg(windows)]
             tree: None,
             child: None,
             profile: None,
             binary: None,
             launch: None,
-            cdp,
+            cdp: Cdp::new(link),
             ws_url: ws_url.to_string(),
             _firefox: None,
-            bidi: false,
-        })
+            bidi,
+        }
     }
 }
 
