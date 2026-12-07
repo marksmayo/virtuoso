@@ -238,11 +238,11 @@ impl<'a> Runner<'a> {
             let inner = if matches!(step.cmd, Cmd::RunFlow(..)) { next } else { NextHints::default() };
             let outer = std::mem::replace(&mut self.after_block, inner);
             let outcome = self.exec(&step.cmd, step.optional);
-            self.after_block = outer;
             if may_change_the_app(&step.cmd) {
                 self.last_change = Instant::now();
             }
             self.depth -= 1;
+            self.after_block = outer;
             let (status, error) = match &outcome {
                 Ok(Outcome::Done) => (StepStatus::Passed, None),
                 Ok(Outcome::Skipped) => (StepStatus::Skipped, None),
