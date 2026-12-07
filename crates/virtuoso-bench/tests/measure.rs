@@ -96,7 +96,7 @@ fn a_linux_run_counts_an_orphan_caught_mid_exec_after_leaving_its_session() {
     // be told by its tag yet: it is looked at again, not taken for someone else's. Here the gap
     // is held open: the orphan goes without an environment for half a second, then execs awk
     // with the run's tag back.
-    let script = r#"P='BEGIN{for(i=0;i<20000000;i++)s+=i}'; (setsid env -i sh -c "sleep 0.5; exec env VIRTUOSO_BENCH_RUN=\$0 awk \"\$1\"" "$VIRTUOSO_BENCH_RUN" "$P" &); exit 0"#;
+    let script = r#"P='BEGIN{for(i=0;i<20000000;i++)s+=i}'; (setsid env -i sh -c 'sleep 0.5; exec sh -c "sleep 0.3; exec env VIRTUOSO_BENCH_RUN=\$0 awk \"\$1\"" "$0" "$1"' "$VIRTUOSO_BENCH_RUN" "$P" &); sleep 0.2; exit 0"#;
     let m = run(&Runner::Native, &sh(script), &[], ".").unwrap();
     assert!(m.cpu_ms.unwrap() > 100.0, "cpu {:?} ms, wall {} ms", m.cpu_ms, m.wall_ms);
 }
