@@ -93,12 +93,13 @@ pub struct AdbOutput {
 }
 
 impl AdbWire {
-    /// `adb -s <serial> <args>` through the server, for the commands this speaks: forward and
-    /// reverse, and their removals;
+    /// `adb -s <serial> <args>` through the server, for the commands this speaks: a shell with
+    /// its command, forward and reverse, and their removals;
     /// what adb would have printed. None for any other command. An error is the server's
     /// refusal or a broken connection: the caller runs `adb` then, for its own result.
     pub fn adb(&self, serial: &str, args: &[&str]) -> Option<Result<AdbOutput>> {
         match args {
+            ["shell", cmd] => Some(self.shell_v2(serial, cmd)),
             ["forward", "--remove", local] => Some(self.host_forward(serial, &format!("killforward:{local}"))),
             ["reverse", "--remove", remote] => Some(self.reverse(serial, &format!("killforward:{remote}"))),
             ["forward", local, remote] if !local.starts_with('-') => Some(self.host_forward(serial, &format!("forward:{local};{remote}"))),
@@ -126,6 +127,50 @@ impl AdbWire {
         bound_port(&mut s)
     }
 }
+
+/// The shell service `adb shell <cmd>` asks for when it has no terminal: the shell protocol
+/// (output and exit status in packets), no pty, and adb's TERM (`term`) passed on.
+pub fn shell_service(term: Option<&str>, cmd: &str) -> String {
+    match term {
+        Some(t) => format!("shell,v2,TERM={t},raw:{cmd}"),
+        None => format!("shell,v2,raw:{cmd}"),
+    }
+}
+
+impl AdbWire {
+    /// `adb shell <cmd>`: its output and whether it exited 0, through the shell protocol. Its
+    /// stdin is closed at once, as adb's is when it runs with none.
+    fn shell_v2(&self, serial: &str, cmd: &str) -> Result<AdbOutput> {
+        let mut s = self.connect()?;
+        request(&mut s, &format!("host:transport:{serial}"))?;
+        request(&mut s, &shell_service(std::env::var("TERM").ok().as_deref(), cmd))?;
+        // As long as the command takes, as for adb.
+        s.set_read_timeout(None)?;
+        s.write_all(&[SHELL_CLOSE_STDIN, 0, 0, 0, 0])?;
+        let mut out = AdbOutput::default();
+        loop {
+            let mut head = [0u8; 5];
+            s.read_exact(&mut head).context("the shell ended without its exit status")?;
+            let mut body = vec![0u8; u32::from_le_bytes(head[1..].try_into().unwrap()) as usize];
+            s.read_exact(&mut body)?;
+            match head[0] {
+                SHELL_STDOUT => out.stdout.extend(body),
+                SHELL_STDERR => out.stderr.extend(body),
+                SHELL_EXIT => {
+                    out.success = body.first() == Some(&0);
+                    return Ok(out);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The shell protocol's packet ids (adb's ShellProtocol).
+const SHELL_STDOUT: u8 = 1;
+const SHELL_STDERR: u8 = 2;
+const SHELL_EXIT: u8 = 3;
+const SHELL_CLOSE_STDIN: u8 = 4;
 
 /// The port a forward or reverse bound, printed as adb prints it (with a newline), or nothing.
 fn bound_port(s: &mut TcpStream) -> Result<AdbOutput> {

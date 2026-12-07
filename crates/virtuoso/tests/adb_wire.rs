@@ -25,6 +25,12 @@ fn fake_server(script: Vec<(&'static str, Vec<u8>)>, connections: usize) -> (u16
                 let answer = script.iter().find(|(p, _)| req.starts_with(p)).map(|(_, a)| a.clone()).unwrap_or_else(|| b"FAIL0007unknown".to_vec());
                 seen.push(req.clone());
                 s.write_all(&answer).unwrap();
+                // A shell protocol shell: all it says, then what the client sends until it
+                // goes (its stdin closed).
+                if req.starts_with("shell,v2,") {
+                    let _ = s.shutdown(std::net::Shutdown::Write);
+                    let _ = std::io::copy(&mut s, &mut std::io::sink());
+                }
                 // A service that streams (shell) or a one-shot host request ends the connection.
                 if !req.starts_with("host:transport:") {
                     break;
@@ -256,4 +262,56 @@ fn adb_forward_and_reverse_removals_go_through_the_server() {
     let (port, server) = fake_server(vec![("host:transport:", b"OKAY".to_vec()), ("reverse:", b"OKAYOKAY".to_vec())], 1);
     AdbWire::at(port).adb("emulator-5554", &["reverse", "--remove", "tcp:4280"]).unwrap().unwrap();
     assert_eq!(server.join().unwrap(), vec!["host:transport:emulator-5554", "reverse:killforward:tcp:4280"]);
+}
+
+/// A shell protocol packet: its stream (1 stdout, 2 stderr, 3 exit), length, bytes.
+fn packet(id: u8, body: &[u8]) -> Vec<u8> {
+    let mut p = vec![id];
+    p.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    p.extend_from_slice(body);
+    p
+}
+
+#[test]
+fn the_shell_service_is_named_as_adb_names_it_for_a_command_without_a_terminal() {
+    use virtuoso::adb_wire::shell_service;
+    assert_eq!(shell_service(None, "echo hi"), "shell,v2,raw:echo hi");
+    // adb passes its TERM on.
+    assert_eq!(shell_service(Some("xterm-256color"), "echo hi"), "shell,v2,TERM=xterm-256color,raw:echo hi");
+}
+
+#[test]
+fn adb_shell_gives_the_commands_output_and_exit_status() {
+    let mut answer = b"OKAY".to_vec();
+    answer.extend(packet(1, b"hel"));
+    answer.extend(packet(2, b"warning\n"));
+    answer.extend(packet(1, b"lo\n"));
+    answer.extend(packet(3, &[0]));
+    let (port, server) = fake_server(vec![("host:transport:", b"OKAY".to_vec()), ("shell,v2,", answer)], 1);
+    let out = AdbWire::at(port).adb("emulator-5554", &["shell", "echo hello"]).unwrap().unwrap();
+    assert!(out.success);
+    assert_eq!(out.stdout, b"hello\n");
+    assert_eq!(out.stderr, b"warning\n");
+    let seen = server.join().unwrap();
+    assert_eq!(seen[0], "host:transport:emulator-5554");
+    assert!(seen[1].starts_with("shell,v2,") && seen[1].ends_with(",raw:echo hello"), "{seen:?}");
+}
+
+#[test]
+fn adb_shell_fails_as_the_command_does() {
+    let mut answer = b"OKAY".to_vec();
+    answer.extend(packet(2, b"rm: denied\n"));
+    answer.extend(packet(3, &[1]));
+    let (port, _s) = fake_server(vec![("host:transport:", b"OKAY".to_vec()), ("shell,v2,", answer)], 1);
+    let out = AdbWire::at(port).adb("emulator-5554", &["shell", "rm /x"]).unwrap().unwrap();
+    assert!(!out.success);
+    assert_eq!(out.stderr, b"rm: denied\n");
+}
+
+#[test]
+fn a_shell_cut_off_before_its_exit_status_is_an_error() {
+    let mut answer = b"OKAY".to_vec();
+    answer.extend(packet(1, b"partial"));
+    let (port, _s) = fake_server(vec![("host:transport:", b"OKAY".to_vec()), ("shell,v2,", answer)], 1);
+    assert!(AdbWire::at(port).adb("emulator-5554", &["shell", "sleep 9"]).unwrap().is_err());
 }
