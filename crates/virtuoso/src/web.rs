@@ -1408,13 +1408,22 @@ const CHROME_STOP: &str = "rm -f /data/local/tmp/chrome-command-line; am clear-d
 
 /// Everything a session with a browser on a device set up there undone, through `adb` (adb's
 /// arguments: its output): the browser's flags and debug-app setting (`stop`, a shell command:
-/// CHROME_STOP or `firefox_android_stop`'s), the reverses, the forward.
-fn release_device(adb: &dyn Fn(&[&str]) -> Result<String>, stop: &str, forward: u16, reversed: &[u16]) {
-    let _ = adb(&["shell", stop]);
-    for p in reversed {
-        let _ = adb(&["reverse", "--remove", &format!("tcp:{p}")]);
-    }
-    let _ = adb(&["forward", "--remove", &format!("tcp:{forward}")]);
+/// CHROME_STOP or `firefox_android_stop`'s), the reverses, the forward. None depends on another:
+/// each is an adb process of its own, all run at once and all ended before this returns.
+fn release_device(adb: &(dyn Fn(&[&str]) -> Result<String> + Sync), stop: &str, forward: u16, reversed: &[u16]) {
+    let removals: Vec<[String; 3]> = reversed
+        .iter()
+        .map(|p| ["reverse".into(), "--remove".into(), format!("tcp:{p}")])
+        .chain([["forward".into(), "--remove".into(), format!("tcp:{forward}")]])
+        .collect();
+    std::thread::scope(|s| {
+        for r in &removals {
+            s.spawn(move || {
+                let _ = adb(&[&r[0], &r[1], &r[2]]);
+            });
+        }
+        let _ = adb(&["shell", stop]);
+    });
 }
 
 /// Chrome's DevTools on an Android device, through adb: the forward to its socket, and the
@@ -2869,12 +2878,12 @@ mod tests {
     /// a port.
     #[derive(Default)]
     struct FakeAdb {
-        calls: std::cell::RefCell<Vec<String>>,
+        calls: std::sync::Mutex<Vec<String>>,
     }
 
     impl FakeAdb {
         fn run(&self, args: &[&str]) -> Result<String> {
-            self.calls.borrow_mut().push(args.join(" "));
+            self.calls.lock().unwrap().push(args.join(" "));
             Ok(if args[0] == "forward" { "40123\n".to_string() } else { String::new() })
         }
     }
@@ -2884,7 +2893,7 @@ mod tests {
         let adb = FakeAdb::default();
         let port = start_chrome("com.android.chrome", &|args| adb.run(args)).unwrap();
         assert_eq!(port, 40123);
-        let calls = adb.calls.into_inner();
+        let calls = adb.calls.into_inner().unwrap();
         let all = calls.join("\n");
         let at = |s: &str| all.find(s).unwrap_or_else(|| panic!("{s} not asked: {all}"));
         assert!(at("chrome-command-line") < at("set-debug-app") && at("set-debug-app") < at("force-stop") && at("force-stop") < at("am start"), "{all}");
@@ -2899,7 +2908,7 @@ mod tests {
         // emulator, one ~0.55 s), and each varies.
         let adb = FakeAdb::default();
         start_chrome("com.android.chrome", &|args| adb.run(args)).unwrap();
-        let calls = adb.calls.into_inner();
+        let calls = adb.calls.into_inner().unwrap();
         let first = &calls[0];
         let at = |s: &str| first.find(s).unwrap_or_else(|| panic!("{s} not in the first shell: {calls:?}"));
         assert!(at("chrome-command-line") < at("set-debug-app") && at("set-debug-app") < at("force-stop") && at("force-stop") < at("am start"), "{first}");
@@ -2912,7 +2921,7 @@ mod tests {
         // later start of Chrome there, by a person or another tool, would read virtuoso's flags.
         let adb = FakeAdb::default();
         release_device(&|args| adb.run(args), CHROME_STOP, 40123, &[4280, 4281]);
-        let calls = adb.calls.into_inner();
+        let calls = adb.calls.into_inner().unwrap();
         let undo = calls.iter().find(|c| c.starts_with("shell ")).unwrap_or_else(|| panic!("no shell: {calls:?}"));
         assert!(undo.contains("rm -f /data/local/tmp/chrome-command-line"), "{undo}");
         assert!(undo.contains("am clear-debug-app"), "{undo}");
@@ -2925,12 +2934,31 @@ mod tests {
     }
 
     #[test]
+    fn a_device_is_released_with_its_adb_calls_at_once() {
+        // The stop shell, the reverses' removals and the forward's depend on none of the others:
+        // each is an adb process, run together and all ended before the release returns.
+        let calls = std::sync::Mutex::new(Vec::<String>::new());
+        let slow = |args: &[&str]| -> Result<String> {
+            std::thread::sleep(Duration::from_millis(300));
+            calls.lock().unwrap().push(args.join(" "));
+            bail!("a call that fails is let go, as before")
+        };
+        let began = Instant::now();
+        release_device(&slow, CHROME_STOP, 40123, &[4280, 4281]);
+        let took = began.elapsed();
+        let mut calls = calls.into_inner().unwrap();
+        calls.sort();
+        assert_eq!(calls, ["forward --remove tcp:40123".to_string(), "reverse --remove tcp:4280".into(), "reverse --remove tcp:4281".into(), format!("shell {CHROME_STOP}")], "every call made and ended");
+        assert!(took < Duration::from_millis(900), "four 300 ms calls one after another take 1.2 s: {took:?}");
+    }
+
+    #[test]
     fn chrome_is_not_looked_for_in_the_devices_socket_list() {
         // The forward is to the socket by its name, made before Chrome has it: the attach
         // retries until it answers, not a shell reading /proc/net/unix (and sleeping) per try.
         let adb = FakeAdb::default();
         start_chrome("com.android.chrome", &|args| adb.run(args)).unwrap();
-        let calls = adb.calls.into_inner();
+        let calls = adb.calls.into_inner().unwrap();
         assert_eq!(calls.len(), 2, "{calls:?}");
         assert_eq!(calls[1], "forward tcp:0 localabstract:chrome_devtools_remote");
     }
@@ -2990,7 +3018,7 @@ mod tests {
         // first-run screen that covers the tab (run 46230082531: a 0x0 viewport under it).
         let adb = FakeAdb::default();
         start_firefox_android("org.mozilla.firefox", 9555, &|args| adb.run(args)).unwrap();
-        let calls = adb.calls.into_inner();
+        let calls = adb.calls.into_inner().unwrap();
         let first = &calls[0];
         let at = |s: &str| first.find(s).unwrap_or_else(|| panic!("{s} not in the first shell: {calls:?}"));
         assert!(first.contains("> /data/local/tmp/org.mozilla.firefox-geckoview-config.yaml"), "{first}");
@@ -3013,7 +3041,7 @@ mod tests {
         // so the start is a cold one that reads the new config.
         let adb = FakeAdb::default();
         start_firefox_android("org.mozilla.firefox", 9555, &|args| adb.run(args)).unwrap();
-        let first = &adb.calls.borrow()[0];
+        let first = &adb.calls.lock().unwrap()[0];
         let at = |s: &str| first.find(s).unwrap_or_else(|| panic!("{s} not in the first shell: {first}"));
         assert!(at("am force-stop") < at("pidof org.mozilla.firefox") && at("pidof org.mozilla.firefox") < at("am start"), "{first}");
     }
@@ -3075,7 +3103,7 @@ mod tests {
     fn firefox_on_a_device_leaves_no_config_or_debug_app_when_it_goes() {
         let adb = FakeAdb::default();
         release_device(&|args| adb.run(args), &firefox_android_stop("org.mozilla.firefox"), 9555, &[4280]);
-        let calls = adb.calls.into_inner();
+        let calls = adb.calls.into_inner().unwrap();
         let undo = calls.iter().find(|c| c.starts_with("shell ")).unwrap_or_else(|| panic!("no shell: {calls:?}"));
         assert!(undo.contains("rm -f /data/local/tmp/org.mozilla.firefox-geckoview-config.yaml"), "{undo}");
         assert!(undo.contains("am clear-debug-app") && !undo.contains("&&"), "{undo}");
@@ -3089,7 +3117,7 @@ mod tests {
         // Another package (a Chromium build) is started the same way, in the same one shell.
         let adb = FakeAdb::default();
         start_chrome("org.chromium.chrome", &|args| adb.run(args)).unwrap();
-        let calls = adb.calls.into_inner();
+        let calls = adb.calls.into_inner().unwrap();
         assert_eq!(
             calls[0],
             "shell echo '_ --disable-fre --no-default-browser-check --no-first-run' > /data/local/tmp/chrome-command-line \
