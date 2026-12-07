@@ -196,9 +196,12 @@ fn the_server_is_where_adb_finds_it_adb_server_socket_first() {
     // ADB_SERVER_SOCKET wins over ANDROID_ADB_SERVER_PORT, as it does for adb.
     assert_eq!(at(Some("tcp:5039"), Some("5038")), local(5039));
     assert_eq!(at(Some("tcp:127.0.0.1:5040"), None), local(5040));
-    assert_eq!(at(Some("tcp:localhost:5041"), None).map(|a| a.port()), Some(5041));
-    // One this client can't reach (a Unix socket, or nonsense): `adb` is started instead.
+    assert_eq!(at(Some("tcp:localhost:5041"), None), local(5041));
+    assert_eq!(at(Some("tcp:[::1]:5042"), None), Some("[::1]:5042".parse().unwrap()));
+    // One this client can't reach (a Unix socket, a host name it would have to look up: no
+    // resolver is linked, or nonsense): `adb` is started instead.
     assert_eq!(at(Some("localfilesystem:/tmp/adb.sock"), None), None);
+    assert_eq!(at(Some("tcp:adb-host.example:5037"), None), None);
     assert_eq!(at(Some("tcp:"), None), None);
 }
 

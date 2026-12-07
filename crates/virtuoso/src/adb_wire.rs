@@ -7,7 +7,7 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::time::Duration;
 
 pub struct AdbWire {
@@ -24,11 +24,19 @@ impl AdbWire {
     }
 
     /// The server `adb` finds from ADB_SERVER_SOCKET (`socket`: `tcp:<port>` or
-    /// `tcp:<host>:<port>`) and ANDROID_ADB_SERVER_PORT (`port`), as adb reads them.
+    /// `tcp:<host>:<port>`) and ANDROID_ADB_SERVER_PORT (`port`), as adb reads them. The host
+    /// is an IP address or `localhost`: one to look up is left to `adb` (no name resolver is
+    /// linked into virtuoso).
     pub fn from_env(socket: Option<&str>, port: Option<&str>) -> AdbWire {
         let addr = match socket {
             Some(s) => s.strip_prefix("tcp:").and_then(|rest| match rest.rsplit_once(':') {
-                Some((host, p)) => (host, p.parse::<u16>().ok()?).to_socket_addrs().ok()?.next(),
+                Some((host, p)) => {
+                    let ip = match host.trim_start_matches('[').trim_end_matches(']') {
+                        "localhost" => IpAddr::from([127, 0, 0, 1]),
+                        literal => literal.parse().ok()?,
+                    };
+                    Some(SocketAddr::new(ip, p.parse().ok()?))
+                }
                 None => Some(SocketAddr::from(([127, 0, 0, 1], rest.parse::<u16>().ok()?))),
             }),
             None => Some(SocketAddr::from(([127, 0, 0, 1], port.and_then(|p| p.parse().ok()).unwrap_or(5037)))),
