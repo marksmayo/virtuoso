@@ -1894,24 +1894,28 @@ fn a_tap_with_a_lookup_next_skips_the_quiet() {
     launch(&mut d, &serve(INPUT), false);
     let (x, y) = centre(&mut d, "b");
     let quiet = virtuoso::web::web_quiet(false);
-    // The quickest of five: a busy machine can slow a settle, never speed one up.
+    // The quickest of five, each timed two ways: the settle alone, and the tap with its settle.
     let quickest = |d: &mut WebDevice, reads: bool| {
         (0..5)
             .map(|_| {
                 d.next_step_types(false);
                 d.next_step_reads(reads);
+                let from_tap = std::time::Instant::now();
                 d.tap(x, y).unwrap();
                 let t = std::time::Instant::now();
                 d.settle(std::time::Duration::from_millis(300), std::time::Duration::from_secs(5)).unwrap();
-                t.elapsed()
+                (t.elapsed(), from_tap.elapsed())
             })
-            .min()
-            .unwrap()
+            .fold((std::time::Duration::MAX, std::time::Duration::MAX), |(a, b), (s, w)| (a.min(s), b.min(w)))
     };
-    let took = quickest(&mut d, true);
+    // With a lookup next, the settle alone: a busy machine slows some, the quickest least.
+    let (took, _) = quickest(&mut d, true);
     assert!(took < quiet, "took {took:?}");
-    // Anything else next (another tap, a key, a swipe) waits for the quiet as before.
-    let took = quickest(&mut d, false);
+    // Anything else next (another tap, a key, a swipe) waits for the quiet as before. The page
+    // counts the quiet from the click as it reached it, and the tap comes back a little after
+    // that (Chrome's answer on its way here): the settle alone can fall short of the quiet by
+    // that much (9.3 ms on a busy Linux runner). Timed from before the tap, it never does.
+    let (_, took) = quickest(&mut d, false);
     assert!(took >= quiet, "took {took:?}");
 }
 
