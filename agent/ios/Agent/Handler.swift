@@ -1298,12 +1298,22 @@ final class Handler {
         // traced run, the React Native apps' 10 ms) is kept for the rest of the settle; a
         // snapshot that fails drops it (an app switch shows as one). Fast lookups go on as
         // before: reusing every settle's (I9) was slower on the React Native apps.
-        var kept: XCUIApplication? = nil
+        // A snapshot of an app the home key sent to the background need not fail: Settings
+        // still answers one, the same each time, and a settle kept on it ended on its screen
+        // with the home screen in front. So before a settle ends on a kept app, the process in
+        // front (the accessibility client's word, no front-app lookup) must still be the kept
+        // one; else the kept app is dropped and the settle goes on, looking the app in front up
+        // every time, as before M014 (a process the lookup still names as the kept app, such as
+        // its own new one, would otherwise be kept and dropped again until the timeout).
+        var kept: XCUIApplication? = nil, keptPid: Int32? = nil, keepable = true
         while true {
             let left = Double(timeout) / 1000 - Date().timeIntervalSince(start)
             let q = Date()
             let app = kept ?? front()
-            if kept == nil, Date().timeIntervalSince(q) > Handler.slowFront { kept = app }
+            if kept == nil, keepable, Date().timeIntervalSince(q) > Handler.slowFront {
+                kept = app
+                keptPid = pid(of: app)
+            }
             // Capped at 0.6 s: longer than UIKit's transitions (~0.35-0.5 s); what animates
             // longer (Settings' screens, after a push) is left to the signatures.
             // Each iteration's autoreleased garbage (XCTest's, the accessibility client's) goes
@@ -1359,6 +1369,11 @@ final class Handler {
             }
             let total = now.timeIntervalSince(start) * 1000
             if afterTouch && (!changed && total >= Double(noChange) || held) {
+                if kept != nil, let was = keptPid, let active = activePid(), active != was {
+                    kept = nil
+                    keepable = false
+                    continue
+                }
                 try? Touch.awaitPending()
                 // The screen it held still on, for the host's next read.
                 settledSignature = last
