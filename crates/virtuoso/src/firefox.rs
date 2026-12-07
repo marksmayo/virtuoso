@@ -502,7 +502,7 @@ mod tests {
         let probe = std_handles_probe(dir.path());
         let profile = dir.path().join("profile");
         std::fs::create_dir_all(&profile).unwrap();
-        let (_process, url) = spawn(&probe, true, profile, "").unwrap();
+        let (_process, url) = spawn(&probe, true, profile, "", crate::phases::Steps::off()).unwrap();
         assert_eq!(url, "ws://pipe-pipe-pipe", "what Firefox's standard handles were");
     }
 
