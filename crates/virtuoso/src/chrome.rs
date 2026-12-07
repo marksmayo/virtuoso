@@ -302,12 +302,13 @@ fn lean_renderers(os: &str) -> bool {
 }
 
 /// Whether Chrome on `os` runs its network service in the browser process: one process less to
-/// start and to hop through. Windows too: there a network service of its own opened its first
+/// start and to hop through. Windows only: there a network service of its own opened its first
 /// socket ~2.3 s late in most fresh launches, and the first page waited on it (8 of 12 launches
-/// slow, 0 of 12 with it in process). Not macOS: there the browser process is the largest, and
-/// the network in it made it ~5% larger (a tool's peak memory is its largest process's there).
+/// slow, 0 of 12 with it in process). Not Linux or macOS: there the browser process is the
+/// largest, and the network in it made it ~5% larger (a tool's peak memory is its largest
+/// process's there; on Linux that cost a peak-memory medal for ~1% less wall and ~6% less CPU).
 fn network_in_process(os: &str) -> bool {
-    matches!(os, "linux" | "windows")
+    os == "windows"
 }
 
 /// The flags for a browser the tests and flows drive: headless or not, a `window` of the size
@@ -557,20 +558,23 @@ impl Browser {
     }
 
     pub fn attach(ws_url: &str) -> Result<Browser> {
-        let link: Link = Box::new(WebSocket::connect(ws_url)?);
-        let cdp = Cdp::new(link);
-        Ok(Browser {
+        Ok(Browser::over(Box::new(WebSocket::connect(ws_url)?), ws_url, false))
+    }
+
+    /// A browser virtuoso did not start, reached over `link` (a Firefox's when `bidi`).
+    pub(crate) fn over(link: Link, ws_url: &str, bidi: bool) -> Browser {
+        Browser {
             #[cfg(windows)]
             tree: None,
             child: None,
             profile: None,
             binary: None,
             launch: None,
-            cdp,
+            cdp: Cdp::new(link),
             ws_url: ws_url.to_string(),
             _firefox: None,
-            bidi: false,
-        })
+            bidi,
+        }
     }
 }
 
@@ -1720,20 +1724,20 @@ mod tests {
     }
 
     #[test]
-    fn linux_and_windows_run_the_network_in_the_browser_process_macos_apart() {
+    fn windows_alone_runs_the_network_in_the_browser_process() {
         // Windows: a separate network service's first socket took ~2.3 s to open in 2 of 3
         // fresh launches, and the first page waited on it (r7 trace: 8 of 12 slow, 0 of 12 in
-        // process). macOS: the browser process, a tool's peak memory there, ~5% larger.
-        assert!(network_in_process("linux"));
+        // process). Linux and macOS: the browser process, a tool's peak memory there, ~5% larger.
         assert!(network_in_process("windows"));
+        assert!(!network_in_process("linux"));
         assert!(!network_in_process("macos"));
     }
 
     #[test]
-    fn a_launched_browser_on_linux_or_windows_has_the_network_in_its_own_process() {
+    fn a_launched_browser_on_windows_alone_has_the_network_in_its_own_process() {
         for headless in [true, false] {
             let a = launch_args(Path::new("/tmp/p"), headless, DESKTOP_WINDOW);
-            assert_eq!(a.iter().any(|x| x == "--enable-features=NetworkServiceInProcess2"), cfg!(any(target_os = "linux", windows)));
+            assert_eq!(a.iter().any(|x| x == "--enable-features=NetworkServiceInProcess2"), cfg!(windows));
         }
     }
 
