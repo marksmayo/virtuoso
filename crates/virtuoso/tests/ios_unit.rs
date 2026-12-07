@@ -697,3 +697,16 @@ fn an_apps_bundle_is_remembered_while_it_is_there() {
     assert_eq!(remembered_bundle(udid, app), None);
     let _ = std::fs::remove_file(std::env::temp_dir().join(format!("virtuoso-ios-bundle-{udid}-{app}")));
 }
+
+#[test]
+fn an_actions_own_trace_is_the_line_the_host_prints() {
+    // R7-M-01: hideKeyboard answers where its time went (its first look, each way tried with its
+    // time and whether the keyboard went): with VIRTUOSO_IOS_TRACE the host prints it under the
+    // step's own line, and nothing without it.
+    use virtuoso::ios::action_trace;
+    let r = serde_json::json!({"ok": true, "trace": "look 40 ms, tap 610 ms up, drag 820 ms gone"});
+    assert_eq!(action_trace("hideKeyboard", &r, true), "    [ios]   hideKeyboard: look 40 ms, tap 610 ms up, drag 820 ms gone\n");
+    assert_eq!(action_trace("hideKeyboard", &r, false), "", "not tracing");
+    assert_eq!(action_trace("hideKeyboard", &serde_json::json!({"ok": true}), true), "", "an action with nothing to say");
+    assert_eq!(action_trace("hideKeyboard", &serde_json::json!({"ok": true, "trace": ""}), true), "");
+}

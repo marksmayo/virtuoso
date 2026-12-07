@@ -325,7 +325,14 @@ fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(
         args.extend(["--no-remote".into(), "--profile".into(), profile.display().to_string(), "--remote-debugging-port=0".into(), "about:blank".into()]);
         let spawned = std::fs::write(profile.join("user.js"), prefs)
             .map_err(anyhow::Error::from)
-            .and_then(|_| Command::new(path).args(&args).envs(launch_env()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| anyhow!("could not start Firefox at {}: {e}", path.display())));
+            // Every standard handle a pipe, never the null device: on Windows, Firefox's launcher
+            // leaves a null-device (or console) handle out of what the browser inherits, yet
+            // hands the browser its number as a standard handle. The browser's sandbox passes
+            // its stdout on to each child it starts, and when that stale number names another
+            // handle of the browser's own (as it did now and then on a Windows runner), every
+            // tab, extension and utility process fails to start (ERROR_INVALID_PARAMETER): a new
+            // tab never gets a document, however long it is waited for.
+            .and_then(|_| Command::new(path).args(&args).envs(launch_env()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| anyhow!("could not start Firefox at {}: {e}", path.display())));
         let mut child = match spawned {
             Ok(c) => c,
             Err(e) => {
@@ -336,6 +343,11 @@ fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(
         };
         #[cfg(windows)]
         let tree = crate::chrome::tree::Tree::of(&child);
+        // Nothing is written to its input (closed here: a read there ends at once), and what it
+        // writes to its output is drained and dropped, on a thread of its own.
+        drop(child.stdin.take());
+        let mut stdout = child.stdout.take().expect("piped");
+        std::thread::spawn(move || std::io::copy(&mut stdout, &mut std::io::sink()));
         // Firefox says where it listens on its error output; read on a thread of its own, which
         // keeps the pipe drained for as long as Firefox writes to it.
         let (tx, rx) = std::sync::mpsc::channel();
@@ -428,6 +440,48 @@ mod tests {
         let mine = format!("virtuoso-firefox-{}-", std::process::id());
         let left: Vec<String> = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.starts_with(&mine)).collect();
         assert!(left.is_empty(), "left behind: {left:?}");
+    }
+
+    /// A stand-in for Firefox at a path of its own in `dir`: it says where it "listens" as Firefox
+    /// does, the address made of what each of its standard handles is (in, out, error): `pipe`, or
+    /// what else it is.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn std_handles_probe(dir: &Path) -> PathBuf {
+        #[cfg(windows)]
+        {
+            // GetFileType: 3 is a pipe, 2 a character device (the null device, a console).
+            let p = dir.join("probe.cmd");
+            let ps = "$s='[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetStdHandle(int n); [DllImport(\"kernel32.dll\")] public static extern int GetFileType(System.IntPtr h);'; \
+                $k=Add-Type -MemberDefinition $s -Name K -Namespace P -PassThru; \
+                $t=(-10,-11,-12 | ForEach-Object { switch ($k::GetFileType($k::GetStdHandle($_))) { 3 {'pipe'} 2 {'char'} 1 {'disk'} default {'other'} } }) -join '-'; \
+                [Console]::Error.WriteLine('WebDriver BiDi listening on ws://' + $t); Start-Sleep 30";
+            std::fs::write(&p, format!("@powershell -NoProfile -NonInteractive -Command \"{}\"\r\n", ps.replace('"', "\\\""))).unwrap();
+            p
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join("probe.sh");
+            std::fs::write(&p, "#!/bin/sh\nt=\nfor f in 0 1 2; do case \"$(readlink /proc/self/fd/$f)\" in pipe:*) k=pipe;; *) k=other;; esac; t=\"$t${t:+-}$k\"; done\necho \"WebDriver BiDi listening on ws://$t\" >&2\nsleep 30\n").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        }
+    }
+
+    #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn firefox_is_given_pipes_for_all_its_standard_handles_never_the_null_device() {
+        // On Windows, Firefox's launcher hands the browser a null-device stdout's raw value but
+        // leaves it out of what the browser inherits: the browser's stdout is then a number that
+        // can name another handle of its own, which its sandbox, passing it on to each child,
+        // is refused (ERROR_INVALID_PARAMETER) for every tab, extension and utility process. On
+        // a Windows runner, now and then, a Firefox whose new tab never got a document.
+        let dir = tempfile::tempdir().unwrap();
+        let probe = std_handles_probe(dir.path());
+        let profile = dir.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let (_process, url) = spawn(&probe, true, profile, "").unwrap();
+        assert_eq!(url, "ws://pipe-pipe-pipe", "what Firefox's standard handles were");
     }
 
     #[test]
