@@ -323,7 +323,14 @@ fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(
         args.extend(["--no-remote".into(), "--profile".into(), profile.display().to_string(), "--remote-debugging-port=0".into(), "about:blank".into()]);
         let spawned = std::fs::write(profile.join("user.js"), prefs)
             .map_err(anyhow::Error::from)
-            .and_then(|_| Command::new(path).args(&args).envs(launch_env()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| anyhow!("could not start Firefox at {}: {e}", path.display())));
+            // Every standard handle a pipe, never the null device: on Windows, Firefox's launcher
+            // leaves a null-device (or console) handle out of what the browser inherits, yet
+            // hands the browser its number as a standard handle. The browser's sandbox passes
+            // its stdout on to each child it starts, and when that stale number names another
+            // handle of the browser's own (as it did now and then on a Windows runner), every
+            // tab, extension and utility process fails to start (ERROR_INVALID_PARAMETER): a new
+            // tab never gets a document, however long it is waited for.
+            .and_then(|_| Command::new(path).args(&args).envs(launch_env()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| anyhow!("could not start Firefox at {}: {e}", path.display())));
         let mut child = match spawned {
             Ok(c) => c,
             Err(e) => {
@@ -334,6 +341,11 @@ fn spawn(path: &Path, headless: bool, profile: PathBuf, prefs: &str) -> Result<(
         };
         #[cfg(windows)]
         let tree = crate::chrome::tree::Tree::of(&child);
+        // Nothing is written to its input (closed here: a read there ends at once), and what it
+        // writes to its output is drained and dropped, on a thread of its own.
+        drop(child.stdin.take());
+        let mut stdout = child.stdout.take().expect("piped");
+        std::thread::spawn(move || std::io::copy(&mut stdout, &mut std::io::sink()));
         // Firefox says where it listens on its error output; read on a thread of its own, which
         // keeps the pipe drained for as long as Firefox writes to it.
         let (tx, rx) = std::sync::mpsc::channel();
