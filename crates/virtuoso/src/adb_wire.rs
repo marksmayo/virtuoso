@@ -99,8 +99,19 @@ impl AdbWire {
     pub fn adb(&self, serial: &str, args: &[&str]) -> Option<Result<AdbOutput>> {
         match args {
             ["forward", local, remote] if !local.starts_with('-') => Some(self.host_forward(serial, &format!("forward:{local};{remote}"))),
+            ["reverse", remote, local] if !remote.starts_with('-') => Some(self.reverse(serial, &format!("forward:{remote};{local}"))),
             _ => None,
         }
+    }
+
+    /// A `reverse:` request on the device's transport, answered as `adb reverse` answers it:
+    /// the service's OKAY, the device's status, and the port it bound, if it picked one.
+    fn reverse(&self, serial: &str, service: &str) -> Result<AdbOutput> {
+        let mut s = self.connect()?;
+        request(&mut s, &format!("host:transport:{serial}"))?;
+        request(&mut s, &format!("reverse:{service}"))?;
+        status(&mut s)?;
+        bound_port(&mut s)
     }
 
     /// A `host-serial:` forward request, answered as `adb forward` answers it: two OKAYs (the

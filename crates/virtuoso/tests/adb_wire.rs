@@ -225,3 +225,24 @@ fn adb_commands_the_server_does_not_speak_here_are_left_to_adb() {
         assert!(wire.adb("emulator-5554", args).is_none(), "{args:?}");
     }
 }
+
+#[test]
+fn adb_reverse_goes_through_the_devices_transport() {
+    // The transport's OKAY, the service's, then the device's status.
+    let (port, server) = fake_server(vec![("host:transport:", b"OKAY".to_vec()), ("reverse:", b"OKAYOKAY".to_vec())], 1);
+    let out = AdbWire::at(port).adb("emulator-5554", &["reverse", "tcp:4280", "tcp:4280"]).unwrap().unwrap();
+    assert_eq!((out.success, out.stdout), (true, Vec::new()));
+    assert_eq!(server.join().unwrap(), vec!["host:transport:emulator-5554", "reverse:forward:tcp:4280;tcp:4280"]);
+}
+
+#[test]
+fn a_refused_reverse_or_forward_is_an_error_for_adb_to_report() {
+    let (port, _s) = fake_server(vec![("host:transport:", b"OKAY".to_vec()), ("reverse:", b"OKAYFAIL0014cannot bind listener".to_vec())], 1);
+    let e = AdbWire::at(port).adb("emulator-5554", &["reverse", "tcp:4280", "tcp:4280"]).unwrap().unwrap_err();
+    assert!(e.to_string().contains("cannot bind"), "{e}");
+    let (port, _s) = fake_server(vec![("host-serial:", b"OKAYFAIL0014cannot bind listener".to_vec())], 1);
+    assert!(AdbWire::at(port).adb("emulator-5554", &["forward", "tcp:0", "localabstract:x"]).unwrap().is_err());
+    // No such device: the first answer.
+    let (port, _s) = fake_server(vec![("host:transport:", b"FAIL0014device 'x' not found".to_vec())], 1);
+    assert!(AdbWire::at(port).adb("x", &["reverse", "tcp:1", "tcp:1"]).unwrap().is_err());
+}
