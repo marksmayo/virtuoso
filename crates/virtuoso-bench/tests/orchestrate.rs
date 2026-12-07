@@ -1,7 +1,7 @@
 //! Pieces of the benchmark run that need no device.
 
 use virtuoso_bench::measure::Measurement;
-use virtuoso_bench::orchestrate::{install_bytes, passed, rss_of};
+use virtuoso_bench::orchestrate::{install_bytes, passed, rss_of, Results};
 
 #[test]
 fn agent_memory_sums_the_named_processes() {
@@ -882,4 +882,97 @@ fn a_runs_breakdown_is_written_beside_its_outputs() {
     assert!(!dir.join("meminfo").join("launch-virtuoso-0.txt").exists(), "none taken");
     keep_breakdown(None, "launch", "virtuoso-1", Some("x".into()));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One benchmark run's results for `pool_results`: virtuoso and playwright, `web/login_form`
+/// five times each at the given times, in a batch of the run's own.
+fn pool_input(batch: &str, virtuoso_ms: f64, playwright_ms: f64, playwright_version: &str) -> Results {
+    use std::collections::BTreeMap;
+    use virtuoso_bench::metrics::{RunRecord, StaticInfo};
+    let version = |t: &str| if t == "playwright" { playwright_version.to_string() } else { "virtuoso 0.1.0 (agent 00aa)".to_string() };
+    let runs = [("virtuoso", virtuoso_ms), ("playwright", playwright_ms)]
+        .iter()
+        .flat_map(|(t, ms)| {
+            (0..5).map(move |i| RunRecord {
+                tool: t.to_string(),
+                scenario: "web/login_form".into(),
+                iteration: i,
+                wall_ms: *ms,
+                passed: true,
+                batch: Some(batch.to_string()),
+                version: Some(version(t)),
+                ..Default::default()
+            })
+        })
+        .collect();
+    Results {
+        meta: BTreeMap::from([
+            ("Iterations".to_string(), "5 recorded runs per tool and scenario, after one warm-up".to_string()),
+            ("Started (Unix time)".to_string(), batch.to_string()),
+        ]),
+        tools: vec!["virtuoso".into(), "playwright".into()],
+        statics: ["virtuoso", "playwright"].iter().map(|t| (t.to_string(), StaticInfo { install_bytes: Some(1.0), version: version(t) })).collect(),
+        runs,
+    }
+}
+
+#[test]
+fn pooled_runs_are_scored_as_one_batch_for_every_tool() {
+    use virtuoso_bench::metrics::compute;
+    use virtuoso_bench::orchestrate::pool_results;
+    let pooled = pool_results(vec![pool_input("100", 1000.0, 2000.0, "playwright 1.65.1"), pool_input("200", 3000.0, 4000.0, "playwright 1.65.1")]).unwrap();
+    assert_eq!(pooled.runs.len(), 20, "every run of both");
+    let batches: std::collections::BTreeSet<_> = pooled.runs.iter().map(|r| r.batch.clone()).collect();
+    assert_eq!(batches.len(), 1, "one batch: {batches:?}");
+    let ms = compute(&pooled.runs, &pooled.statics, &pooled.tools);
+    let flow = ms.iter().find(|m| m.key == "web-login_form").unwrap();
+    // The median of all ten runs, for each tool alike: not virtuoso's latest batch (3.0 s) and
+    // the competition's best (2.0 s).
+    assert_eq!(flow.values["virtuoso"], Some(2.0));
+    assert_eq!(flow.values["playwright"], Some(3.0));
+    assert_eq!(pooled.meta["Iterations"], "10 recorded runs per tool and scenario, pooled from 2 benchmark runs, after one warm-up each");
+}
+
+#[test]
+fn pooling_runs_of_different_tool_versions_fails() {
+    use virtuoso_bench::orchestrate::pool_results;
+    let e = pool_results(vec![pool_input("100", 1000.0, 2000.0, "playwright 1.65.1"), pool_input("200", 3000.0, 4000.0, "playwright 1.66.0")]).unwrap_err();
+    let msg = format!("{e:#}");
+    assert!(msg.contains("playwright") && msg.contains("playwright 1.65.1") && msg.contains("playwright 1.66.0"), "{msg}");
+}
+
+#[test]
+fn merge_pools_with_pool_and_keeps_each_batch_without() {
+    let d = tempfile::tempdir().unwrap();
+    let a = d.path().join("a.json");
+    let b = d.path().join("b.json");
+    std::fs::write(&a, serde_json::to_string(&pool_input("100", 1000.0, 2000.0, "playwright 1.65.1")).unwrap()).unwrap();
+    std::fs::write(&b, serde_json::to_string(&pool_input("200", 3000.0, 4000.0, "playwright 1.65.1")).unwrap()).unwrap();
+    let merge = |extra: &[&str], out: &std::path::Path| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_virtuoso-bench")).arg("merge").args(extra).arg(out).arg(&a).arg(&b).output().unwrap()
+    };
+    let read = |p: &std::path::Path| -> Results { serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap() };
+    let batches = |r: &Results| r.runs.iter().map(|r| r.batch.clone()).collect::<std::collections::BTreeSet<_>>().len();
+
+    let pooled = d.path().join("pooled.json");
+    let o = merge(&["--pool"], &pooled);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let r = read(&pooled);
+    assert_eq!((r.runs.len(), batches(&r)), (20, 1));
+    assert!(r.meta["Iterations"].starts_with("10 recorded runs"), "{}", r.meta["Iterations"]);
+
+    let plain = d.path().join("plain.json");
+    let o = merge(&[], &plain);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let r = read(&plain);
+    assert_eq!((r.runs.len(), batches(&r)), (20, 2), "without --pool, each job keeps its batch");
+    assert_eq!(r.meta["Iterations"], "5 recorded runs per tool and scenario, after one warm-up");
+
+    // Different versions: merge --pool fails and writes nothing.
+    std::fs::write(&b, serde_json::to_string(&pool_input("200", 3000.0, 4000.0, "playwright 1.66.0")).unwrap()).unwrap();
+    let failed = d.path().join("failed.json");
+    let o = merge(&["--pool"], &failed);
+    assert!(!o.status.success());
+    assert!(String::from_utf8_lossy(&o.stderr).contains("playwright 1.66.0"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!failed.exists());
 }
