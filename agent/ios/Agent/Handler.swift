@@ -1305,11 +1305,29 @@ final class Handler {
         // one; else the kept app is dropped and the settle goes on, looking the app in front up
         // every time, as before M014 (a process the lookup still names as the kept app, such as
         // its own new one, would otherwise be kept and dropped again until the timeout).
+        // Checked on every snapshot of a kept app, not only before the settle ends: a few
+        // seconds in the background, Settings' snapshot took 30 s to fail (run 47774872460: one
+        // settle after the home key, 3 snapshots in 32.5 s, timed out).
         var kept: XCUIApplication? = nil, keptPid: Int32? = nil, keepable = true
+        // The process of the kept app once another is in front (not its own new one): the
+        // lookup can still name it (its state still says foreground; the process in front, the
+        // home screen's, by no app's name), and its snapshot is not taken again: SpringBoard's is.
+        var gone: Int32? = nil
+        func look() -> XCUIApplication {
+            let a = front()
+            if let gone, pid(of: a) == gone { return springboard }
+            return a
+        }
+        func drop(for active: Int32) {
+            if kept != springboard, Handler.bundleID(pid: active) != appId { gone = keptPid }
+            kept = nil
+            keepable = false
+        }
         while true {
             let left = Double(timeout) / 1000 - Date().timeIntervalSince(start)
+            if kept != nil, let was = keptPid, let active = activePid(), active != was { drop(for: active) }
             let q = Date()
-            let app = kept ?? front()
+            let app = kept ?? look()
             if kept == nil, keepable, Date().timeIntervalSince(q) > Handler.slowFront {
                 kept = app
                 keptPid = pid(of: app)
@@ -1340,7 +1358,7 @@ final class Handler {
             let afterTouch = Touch.confirmed()
             let sn = Date()
             // The app in front as the idle wait found it, when that was a moment ago.
-            let s = autoreleasepool(invoking: { signature(of: waited < 0.02 || kept != nil ? app : nil) })
+            let s = autoreleasepool(invoking: { signature(of: waited < 0.02 || kept != nil ? app : look()) })
             if s == nil { kept = nil }
             snapMs += Date().timeIntervalSince(sn) * 1000
             snaps += 1
@@ -1370,8 +1388,7 @@ final class Handler {
             let total = now.timeIntervalSince(start) * 1000
             if afterTouch && (!changed && total >= Double(noChange) || held) {
                 if kept != nil, let was = keptPid, let active = activePid(), active != was {
-                    kept = nil
-                    keepable = false
+                    drop(for: active)
                     continue
                 }
                 try? Touch.awaitPending()
