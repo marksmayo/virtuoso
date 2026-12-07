@@ -152,6 +152,7 @@ fn an_android_run_whose_agent_is_not_on_the_device_is_primed_by_an_unrecorded_ru
         iterations: 2,
         // An A/B job records no version runs (run-android.sh): the agent is still read.
         version_runs: 0,
+        first_round: 0,
         progress: &|_| {},
         checkpoint: &|_| {},
         outputs: Some(d.path()),
@@ -189,6 +190,7 @@ fn builds_with_the_same_agent_are_never_primed() {
         scenarios: &["app/x".to_string()],
         iterations: 2,
         version_runs: 1,
+        first_round: 0,
         progress: &|_| {},
         checkpoint: &|_| {},
         outputs: Some(d.path()),
@@ -322,6 +324,7 @@ fn a_run_of_some_tools_still_stops_the_agents_the_others_left_behind() {
         scenarios: &[],
         iterations: 0,
         version_runs: 0,
+        first_round: 0,
         progress: &|_| {},
         checkpoint: &|_| {},
         outputs: None,
@@ -446,6 +449,7 @@ fn each_runs_whole_output_is_kept_when_asked() {
         scenarios: &["app/x".to_string()],
         iterations: 2,
         version_runs: 0,
+        first_round: 0,
         progress: &|_| {},
         checkpoint: &|_| {},
         outputs: Some(d.path()),
@@ -525,6 +529,7 @@ fn on_ios_every_run_after_a_failure_starts_on_a_rebooted_simulator() {
         scenarios: &["app/x".to_string()],
         iterations: 3,
         version_runs: 0,
+        first_round: 0,
         progress: &|line| said.borrow_mut().push(line.to_string()),
         checkpoint: &|_| {},
         outputs: Some(d.path()),
@@ -659,6 +664,7 @@ fn plan_on<'a>(platform: virtuoso_bench::tools::Platform, web_android_browser: O
         scenarios: &[],
         iterations: 0,
         version_runs: 0,
+        first_round: 0,
         progress: &say_nothing,
         checkpoint: &keep_nothing,
         outputs: None,
@@ -767,6 +773,45 @@ fn the_plan_runs_both_builds_in_turn_when_an_ab_base_is_given() {
     // In either order of the tools.
     let steps = schedule(Platform::Web, &[AB_BASE, "virtuoso"], 2);
     assert_eq!(steps, vec![Step::Warmup(0), Step::Warmup(1), Step::Run(0, 0), Step::Run(1, 0), Step::Run(1, 1), Step::Run(0, 1)]);
+}
+
+#[test]
+fn an_ab_run_a_round_at_a_time_alternates_who_goes_first_by_its_round() {
+    // run-web-android.sh runs a round per harness run (the emulator crashes now and then, and a
+    // lost round is run again): each is iteration 0 of its own, so the round it is says who goes
+    // first, or virtuoso would always run first.
+    use virtuoso_bench::orchestrate::{schedule, schedule_from, Step, AB_BASE};
+    use virtuoso_bench::tools::Platform;
+    let ab = ["virtuoso", AB_BASE];
+    assert_eq!(schedule_from(Platform::Web, &ab, 1, 0), vec![Step::Warmup(0), Step::Warmup(1), Step::Run(0, 0), Step::Run(1, 0)]);
+    assert_eq!(schedule_from(Platform::Web, &ab, 1, 1), vec![Step::Warmup(0), Step::Warmup(1), Step::Run(1, 0), Step::Run(0, 0)]);
+    assert_eq!(schedule_from(Platform::Web, &ab, 2, 3), vec![Step::Warmup(0), Step::Warmup(1), Step::Run(1, 0), Step::Run(0, 0), Step::Run(0, 1), Step::Run(1, 1)]);
+    // From round 0 it is the schedule as it was; and a run that is no A/B keeps its order.
+    assert_eq!(schedule_from(Platform::Web, &ab, 3, 0), schedule(Platform::Web, &ab, 3));
+    assert_eq!(schedule_from(Platform::Web, &["a", "b"], 1, 1), schedule(Platform::Web, &["a", "b"], 1));
+}
+
+#[test]
+fn the_plan_runs_its_first_iteration_as_the_round_it_is_given() {
+    use virtuoso_bench::orchestrate::{execute, AB_BASE};
+    use virtuoso_bench::tools::Platform;
+    let echoer = |name: &str| {
+        let mut t = tool(Some("."), &[]);
+        t.name = name.into();
+        t.test_argv = if cfg!(windows) { vec!["cmd".into(), "/c".into(), "echo".into(), "step".into()] } else { vec!["echo".into(), "step".into()] };
+        t.flows_dir = ".".into();
+        t
+    };
+    let tools = [echoer("virtuoso"), echoer(AB_BASE)];
+    let mut plan = plan_on(Platform::Web, None);
+    plan.tools = &tools;
+    plan.known = &tools;
+    let scenarios = ["app/x".to_string()];
+    plan.scenarios = &scenarios;
+    plan.iterations = 1;
+    plan.first_round = 1;
+    let order: Vec<String> = execute(&plan).unwrap().into_iter().map(|r| r.tool).collect();
+    assert_eq!(order, [AB_BASE, "virtuoso"]);
 }
 
 #[test]

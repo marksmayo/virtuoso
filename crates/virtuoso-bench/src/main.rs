@@ -51,6 +51,7 @@ fn main() -> Result<()> {
                 })
                 .unwrap_or_else(|| DEVICE_SCENARIOS.iter().map(|s| s.to_string()).chain(["trivial".into(), "invalid".into()]).collect());
             let version_runs: usize = arg(&args, "--version-runs").map(|s| s.parse()).transpose()?.unwrap_or(10);
+            let first_round: usize = arg(&args, "--first-round").map(|s| s.parse()).transpose()?.unwrap_or(0);
             let iterations: usize = arg(&args, "--iterations").map(|s| s.parse()).transpose()?.unwrap_or(5);
             let out = PathBuf::from(arg(&args, "--out").unwrap_or_else(|| "bench/results/results.json".into()));
 
@@ -103,7 +104,7 @@ fn main() -> Result<()> {
             // The web field on an Android device: its browser, reset before every run.
             let browser = virtuoso_bench::orchestrate::android_browser_package(std::env::var("VIRTUOSO_ANDROID_BROWSER").ok().as_deref());
             let web_android_browser = (platform == Platform::Web && virtuoso_bench::tools::web_on_android()).then_some(browser.as_str());
-            let plan = Plan { serial: &serial, platform, web_android_browser, tools: &chosen, known: &all, scenarios: &scenarios, iterations, version_runs, progress: &progress, checkpoint: &save, outputs: outputs.as_deref() };
+            let plan = Plan { serial: &serial, platform, web_android_browser, tools: &chosen, known: &all, scenarios: &scenarios, iterations, version_runs, first_round, progress: &progress, checkpoint: &save, outputs: outputs.as_deref() };
             let mut runs = execute(&plan)?;
             for r in &mut runs {
                 r.batch = Some(started.to_string());
