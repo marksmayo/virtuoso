@@ -1737,17 +1737,13 @@ fn a_recognised_text_can_be_copied() {
 }
 
 #[test]
-fn assert_not_visible_counts_text_drawn_in_pixels_as_visible() {
-    // The tree has no "pad: none", but the screen shows it: the check does not pass.
+fn an_absence_check_looks_only_in_the_tree_never_in_the_pixels() {
+    // The tree has no "pad: none" but the screen draws it: an absence check agrees it is gone,
+    // as Maestro's (which reads the tree alone) does, with no recognition. Recognition is for
+    // positive lookups only; on a negative check it cost each assertNotVisible a screenshot.
     let mut d = drawn_app(&[("pad: none", [100, 200, 300, 240])]);
-    let err = fails(&mut d, "- assertNotVisible: \"pad: none\"\n");
-    assert!(err.contains("\"pad: none\" is still visible"), "{err}");
-    assert!(err.contains("recognised on screen"), "{err}");
-    assert!(!d.log.is_empty() && d.log.iter().all(|l| l == "recognize"), "{:?}", d.log);
-    // Not drawn either: it passes, after one recognition.
-    let mut d = drawn_app(&[("pad: tapped", [100, 200, 300, 240])]);
-    passes(&mut d, "- assertNotVisible: \"pad: none\"\n- extendedWaitUntil:\n    notVisible: Gone\n    timeout: 200\n");
-    assert_eq!(d.log, ["recognize", "recognize"]);
+    passes(&mut d, "- assertNotVisible: \"pad: none\"\n- extendedWaitUntil:\n    notVisible: \"pad: none\"\n    timeout: 200\n- runFlow:\n    when:\n      notVisible: \"pad: none\"\n    commands:\n      - back\n");
+    assert_eq!(d.log, ["key Back"], "no recognition for any absence check");
 }
 
 #[test]

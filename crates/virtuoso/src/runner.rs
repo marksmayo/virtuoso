@@ -28,9 +28,9 @@ pub struct RunOptions {
     /// `--keep-animations`, as it turns Android's animations off.
     pub fast_animations: bool,
     /// A text selector the tree has not shown by the end of its wait is looked for in the
-    /// text drawn on the screen (`Device::recognize_text`), and a negative check (assertNotVisible)
-    /// counts that text as shown. On unless VIRTUOSO_TEXT_RECOGNITION is `0`, `off`, `false` or
-    /// `no`.
+    /// text drawn on the screen (`Device::recognize_text`). An absence check (assertNotVisible,
+    /// a `notVisible` wait or condition) reads the tree only. On unless VIRTUOSO_TEXT_RECOGNITION
+    /// is `0`, `off`, `false` or `no`.
     pub text_recognition: bool,
 }
 
@@ -496,7 +496,7 @@ impl<'a> Runner<'a> {
             }
             Cmd::AssertNotVisible(sel) => {
                 let timeout = self.lookup_timeout(optional);
-                self.wait_gone(sel, timeout, true)?;
+                self.wait_gone(sel, timeout)?;
             }
             Cmd::ExtendedWaitUntil { visible, not_visible, timeout_ms } => {
                 let timeout = match timeout_ms {
@@ -507,7 +507,7 @@ impl<'a> Runner<'a> {
                     self.find_within(sel, timeout)?;
                 }
                 if let Some(sel) = not_visible {
-                    self.wait_gone(sel, timeout, true)?;
+                    self.wait_gone(sel, timeout)?;
                 }
             }
             Cmd::AssertTrue { condition } => {
@@ -649,7 +649,7 @@ impl<'a> Runner<'a> {
             }
         }
         if let Some(sel) = &c.not_visible {
-            if self.wait_gone(sel, timeout, false).is_err() {
+            if self.wait_gone(sel, timeout).is_err() {
                 return Ok(false);
             }
         }
@@ -832,28 +832,21 @@ impl<'a> Runner<'a> {
         self.find_within(sel, timeout)
     }
 
-    /// Waits until nothing matches the selector. With `recognize`, text drawn on the screen
-    /// counts too: once the tree has no match, a text the screen still shows (recognised in a
-    /// screenshot) keeps the wait going, so a check cannot pass because the text is pixels.
-    fn wait_gone(&mut self, sel: &Selector, timeout: Duration, recognize: bool) -> Result<()> {
+    /// Waits until nothing matches the selector. Only the tree is looked at, never the text
+    /// recognised in the pixels: an absence check reads the tree alone, as Maestro's does, and a
+    /// recognition would cost every such check a screenshot.
+    fn wait_gone(&mut self, sel: &Selector, timeout: Duration) -> Result<()> {
         let sel = self.expand_selector(sel)?;
         let deadline = Instant::now() + timeout;
         let mut fresh_at = state_fresh_at(&sel);
         let mut screen = self.dev.screen()?;
         loop {
-            // Where the text is drawn, when only the pixels still show it (for the error).
-            let drawn = if select(&screen, &sel).map_err(|e| anyhow!(e))?.is_empty() {
-                match self.recognized(&sel, &screen, recognize)? {
-                    Some(Ok(found)) => Some(found.elements[1].bounds),
-                    _ => return Ok(()),
-                }
-            } else {
-                None
-            };
+            if select(&screen, &sel).map_err(|e| anyhow!(e))?.is_empty() {
+                return Ok(());
+            }
             let now = Instant::now();
             if now >= deadline {
-                let how = drawn.map(|b| format!(" (recognised on screen at {b})")).unwrap_or_default();
-                bail!("{} is still visible{how}", describe_selector(&sel));
+                bail!("{} is still visible", describe_selector(&sel));
             }
             screen = self.look_again(screen, deadline, &mut fresh_at)?;
         }
