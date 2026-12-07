@@ -224,3 +224,100 @@ fn a_firefox_running_elsewhere_is_driven_over_bidi_from_its_url() {
     let tree = b.cdp.call(None, "Target.getTargets", json!({})).unwrap();
     assert!(tree["targetInfos"].as_array().is_some_and(|t| !t.is_empty()), "{tree}");
 }
+
+#[test]
+fn a_traced_firefox_run_marks_each_phase_of_its_start_and_stop_in_order() {
+    // Firefox prints no phases line (a Chrome run does): with VIRTUOSO_DEBUG its start and stop
+    // are marked step by step on the error output, each timed from virtuoso's own start, so a
+    // run's time outside its flow is accounted for. Untraced, not one line of it.
+    let Some(path) = firefox() else { return };
+    let url = serve("<title>t</title><p>hello</p>");
+    let dir = tempfile::tempdir().unwrap();
+    let flow = dir.path().join("flow.yaml");
+    std::fs::write(&flow, format!("url: {url}\n---\n- launchApp\n- assertVisible: hello\n")).unwrap();
+    let run = |traced: bool| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_virtuoso"));
+        c.args(["--platform", "web", "--device", "firefox", "test", "--no-ansi"]).arg(&flow).env("VIRTUOSO_FIREFOX", &path).env_remove("VIRTUOSO_DEBUG");
+        if traced {
+            c.env("VIRTUOSO_DEBUG", "1");
+        }
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    let err = run(true);
+    let steps: Vec<&str> = err.lines().filter_map(|l| l.strip_prefix("[trace] run +")).collect();
+    let mut at = 0;
+    for step in ["firefox launch began", "firefox profile ready", "firefox spawned", "firefox listening", "bidi connected", "bidi session.new answered", "bidi subscribed", "device ready", "flow began", "tab opened", "navigation loaded", "flow ended", "close began", "firefox stopped", "closed"] {
+        let found = steps[at..].iter().position(|s| s.ends_with(&format!(" ms {step}")) || s.contains(&format!(" ms {step} "))).unwrap_or_else(|| panic!("no {step:?} after {:?} in:\n{err}", steps.get(at.wrapping_sub(1))));
+        at += found + 1;
+    }
+    assert!(!run(false).contains("[trace] run"), "untraced, nothing is marked");
+}
+
+/// The screen script as its source has it, read whole in the page.
+fn whole_screen_read() -> String {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/web_screen.js")).unwrap();
+    format!("JSON.stringify({src})")
+}
+
+#[test]
+fn a_firefox_page_is_given_the_screen_read_once_and_reads_through_it_as_through_the_whole_script() {
+    // Each read calls the read the page was given at its start, none of its source sent and
+    // compiled afresh: the same read, quotes, accents and a field's value and all.
+    use virtuoso::device::{Device, LaunchOptions};
+    let Some(path) = firefox() else { return };
+    let mut d = virtuoso::web::WebDevice::launch_firefox(&path, true).unwrap();
+    let url = serve("<h1 id=\"t\">It's \"quoted\" \\ caf\u{e9} \u{2014} \u{1f600}</h1><input id=\"f\" value=\"typed &amp; kept\"><button>Go</button>");
+    d.launch_app(&url, &LaunchOptions { clear_state: true, stop_app: true, ..Default::default() }).unwrap();
+    let given = d.evaluate("window.__virtuoso.screenJson()").unwrap();
+    assert!(given.as_str().is_some_and(|s| s.contains("quoted")), "{given}");
+    assert_eq!(given, d.evaluate(&whole_screen_read()).unwrap());
+    let s = d.screen().unwrap();
+    assert!(s.elements.iter().any(|e| e.text == "It's \"quoted\" \\ caf\u{e9} \u{2014} \u{1f600}"), "{:?}", s.elements.iter().map(|e| &e.text).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_firefox_page_without_the_screen_read_it_was_given_is_read_settled_scrolled_and_waited_on_with_the_whole_script() {
+    // A page that took the read it was given away (or a document it never reached) is read as
+    // before: with the whole script.
+    use virtuoso::device::{Device, LaunchOptions, Lift};
+    let Some(path) = firefox() else { return };
+    // As a phone: a finger's drag scrolls the page.
+    let phone = virtuoso::web::emulation("pixel-7").unwrap();
+    let mut d = virtuoso::web::WebDevice::launch_firefox_as(&path, true, Some(phone)).unwrap();
+    let mut page = String::from("<script>delete window.__virtuoso.screenJson</script><button id=\"b\" onclick=\"setTimeout(() => this.textContent = 'Pressed', 50)\" style=\"position:fixed;left:10px;top:10px;width:120px;height:40px;z-index:1\">Press me</button><div style=\"height:80px\"></div>");
+    for i in 0..80 {
+        page.push_str(&format!("<p style=\"height:30px;margin:0\">Row {i}</p>"));
+    }
+    let url = serve(Box::leak(page.into_boxed_str()));
+    d.launch_app(&url, &LaunchOptions { clear_state: true, stop_app: true, ..Default::default() }).unwrap();
+    assert_eq!(d.evaluate("typeof window.__virtuoso.screenJson").unwrap(), json!("undefined"), "the page took it away");
+    let texts = |s: &virtuoso::screen::ScreenTree| s.elements.iter().map(|e| e.text.clone()).collect::<Vec<_>>();
+    let row_0 = |s: &virtuoso::screen::ScreenTree| s.elements.iter().find(|e| e.text == "Row 0").map(|e| e.bounds.top);
+    // A read.
+    let s = d.screen().unwrap();
+    let top = row_0(&s).unwrap_or_else(|| panic!("{:?}", texts(&s)));
+    // A settle with a lookup next: the screen it held still on.
+    d.tap(60, 30).unwrap();
+    d.next_step_reads(true);
+    d.settle(std::time::Duration::from_millis(100), std::time::Duration::from_secs(5)).unwrap();
+    let s = d.screen().unwrap();
+    assert!(texts(&s).iter().any(|t| t == "Pressed"), "{:?}", texts(&s));
+    d.next_step_reads(false);
+    // A scroll's drag, the screen read where it landed.
+    d.swipe((300, 500), (300, 200), 50, Lift::Cancel).unwrap();
+    let s = d.screen().unwrap();
+    let scrolled = row_0(&s).unwrap_or_else(|| panic!("{:?}", texts(&s)));
+    assert!(scrolled < top - 100, "the first row moved up with the page: from {top} to {scrolled}");
+    // A wait's look at the page as its next change leaves it.
+    d.evaluate("setTimeout(() => document.getElementById('b').textContent = 'Changed', 30)").unwrap();
+    let mut s = d.screen().unwrap();
+    for _ in 0..20 {
+        if texts(&s).iter().any(|t| t == "Changed") {
+            break;
+        }
+        s = d.screen_after_change(s, std::time::Duration::from_millis(200)).unwrap();
+    }
+    assert!(texts(&s).iter().any(|t| t == "Changed"), "{:?}", texts(&s));
+}

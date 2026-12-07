@@ -28,3 +28,5 @@ pub mod websocket;
 pub mod workspace;
 pub mod device;
 pub mod envfile;
+#[cfg(test)]
+mod scripted;

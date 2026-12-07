@@ -1404,22 +1404,19 @@ fn a_text_drawn_only_in_pixels_is_tapped_after_the_tree_lookup_fails() {
 }
 
 #[test]
-fn assert_not_visible_fails_while_the_text_is_drawn_in_pixels() {
-    // The tree has no "Drawn only in pixels", but the screen shows it: the check fails rather
-    // than pass on pixels. A text drawn nowhere passes, after one recognition.
+fn assert_not_visible_looks_only_in_the_tree() {
+    // The tree has no "Drawn only in pixels", though the screen draws it: an absence check reads
+    // the tree alone (as Maestro's does), so it passes at once, with no recognition.
     use virtuoso::runner::FlowStatus;
     let Some(mut d) = device() else { return };
     fresh(&mut d, FIXTURE);
     tap_on(&mut d, "Drawn");
     assert!(wait_for(&mut d, "Last drawn tap: none", 10).is_some(), "the Drawn screen; on screen: {}", seen(&mut d, "drawn"));
-    let r = run_steps(&mut d, "- assertNotVisible: Drawn only in pixels\n");
-    assert_eq!(r.status, FlowStatus::Failed, "passed while the text was drawn");
-    assert!(r.error.as_deref().unwrap_or("").contains("still visible"), "{:?}", r.error);
-    let r = run_steps(&mut d, "- assertNotVisible: Never drawn anywhere\n");
+    let r = run_steps(&mut d, "- assertNotVisible: Drawn only in pixels\n- assertNotVisible: Never drawn anywhere\n");
     assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
     for s in &r.steps {
-        println!("{}: {:?} (one recognition)", s.name, s.duration);
-        assert!(s.duration < Duration::from_secs(5), "{} took {:?}", s.name, s.duration);
+        println!("{}: {:?} (tree only)", s.name, s.duration);
+        assert!(s.duration < Duration::from_secs(1), "{} took {:?}", s.name, s.duration);
     }
 }
 
