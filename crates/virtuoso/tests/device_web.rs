@@ -2463,7 +2463,7 @@ fn a_popup_whose_page_is_slow_to_answer_is_waited_for_not_read_while_it_is_still
 
 #[test]
 fn a_new_tab_is_followed_and_closing_it_comes_back() {
-    for opener in ["newtab", "popup"] {
+    for opener in ["newtab", "popup", "noopener"] {
         let Some(mut d) = opened("dialogs.html") else { return };
         let (x, y) = centre(&mut d, opener);
         d.tap(x, y).unwrap();
@@ -2473,6 +2473,33 @@ fn a_new_tab_is_followed_and_closing_it_comes_back() {
         d.tap(x, y).unwrap();
         d.settle(std::time::Duration::from_millis(200), std::time::Duration::from_secs(10)).unwrap();
         assert!(d.screen().unwrap().elements.iter().any(|e| e.id == "dialogs-marker" || e.text == "Nothing yet"), "{opener}: back on the first tab");
+    }
+}
+
+#[test]
+fn a_link_or_script_that_names_a_target_but_opens_no_new_tab_holds_no_settle() {
+    // A tab the page opens is work pending for up to 5 s (Firefox tells of it after the tap's
+    // answer). A link into a frame, an empty target, a link its handler stops, and window.open
+    // into this tab or a frame open none: the settle after each has nothing to wait for.
+    let Some(mut d) = opened("opens.html") else { return };
+    let before = tabs(&mut d).len();
+    for id in ["toframe", "emptytarget", "prevented", "openself", "openframe"] {
+        let (x, y) = centre(&mut d, id);
+        d.mark().unwrap();
+        d.tap(x, y).unwrap();
+        let t = std::time::Instant::now();
+        let s = d.settle(std::time::Duration::from_millis(100), std::time::Duration::from_secs(10)).unwrap();
+        let took = t.elapsed();
+        assert!(!s.timed_out && took < std::time::Duration::from_millis(2500), "{id}: {s:?} after {took:?}");
+    }
+    assert_eq!(tabs(&mut d).len(), before, "no tab opened");
+    // A popup the browser blocked (a script's with no tap behind it, where popups are blocked):
+    // window.open's null, and no tab to wait for.
+    if d.evaluate("window.open('second.html', '_blank') === null").unwrap() == json!(true) {
+        d.mark().unwrap();
+        let t = std::time::Instant::now();
+        let s = d.settle(std::time::Duration::from_millis(100), std::time::Duration::from_secs(10)).unwrap();
+        assert!(!s.timed_out && t.elapsed() < std::time::Duration::from_millis(2500), "blocked: {s:?} after {:?}", t.elapsed());
     }
 }
 
