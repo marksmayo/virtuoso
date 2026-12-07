@@ -1421,6 +1421,8 @@ fn release_device(adb: &dyn Fn(&[&str]) -> Result<String>, stop: &str, forward: 
 /// reverses that let the device reach pages this machine serves. Undone when it goes.
 struct AndroidLink {
     adb: crate::android::Adb,
+    /// The adb server, asked directly when it answers (no `adb` started), else `adb` is.
+    wire: crate::adb_wire::AdbWire,
     /// What the browser's start left on the device undone (a shell command; see `release_device`).
     stop: String,
     forward: u16,
@@ -1430,7 +1432,7 @@ struct AndroidLink {
 impl AndroidLink {
     fn reverse(&mut self, port: u16) -> Result<()> {
         if !self.reversed.contains(&port) {
-            self.adb.run(&["reverse", &format!("tcp:{port}"), &format!("tcp:{port}")])?;
+            self.adb.call_via(&self.wire, &["reverse", &format!("tcp:{port}"), &format!("tcp:{port}")], &|a| self.adb.run(a))?;
             self.reversed.push(port);
         }
         Ok(())
@@ -1439,7 +1441,7 @@ impl AndroidLink {
 
 impl Drop for AndroidLink {
     fn drop(&mut self) {
-        release_device(&|args| self.adb.run(args), &self.stop, self.forward, &self.reversed);
+        release_device(&|args| self.adb.call_via(&self.wire, args, &|a| self.adb.run(a)), &self.stop, self.forward, &self.reversed);
     }
 }
 
@@ -1508,9 +1510,10 @@ fn android_chrome(serial: Option<&str>) -> Result<WebDevice> {
     let pkg = android_browser(std::env::var("VIRTUOSO_ANDROID_BROWSER").ok().as_deref())?;
     let serial = device_serial(serial, crate::android::devices)?;
     let adb = crate::android::Adb::new(&serial);
-    let port = start_chrome(&pkg, &|args| adb.run(args))?;
+    let wire = crate::adb_wire::AdbWire::local();
+    let port = start_chrome(&pkg, &|args| adb.call_via(&wire, args, &|a| adb.run(a)))?;
     // From here a failure drops the link, which removes the forward.
-    let link = AndroidLink { adb, stop: CHROME_STOP.to_string(), forward: port, reversed: Vec::new() };
+    let link = AndroidLink { adb, wire, stop: CHROME_STOP.to_string(), forward: port, reversed: Vec::new() };
     let mut d = when_listening(LOAD_TIMEOUT, &serial, &|| WebDevice::attach(&format!("ws://127.0.0.1:{port}/devtools/browser")))?;
     d.android = Some(link);
     d.batched_drags = false;
@@ -1607,7 +1610,7 @@ fn android_firefox(pkg: &str, serial: Option<&str>) -> Result<WebDevice> {
     let port = free_port()?;
     start_firefox_android(pkg, port, &|args| adb.run(args))?;
     // From here a failure drops the link, which removes the forward and the config.
-    let link = AndroidLink { adb, stop: firefox_android_stop(pkg), forward: port, reversed: Vec::new() };
+    let link = AndroidLink { adb, wire: crate::adb_wire::AdbWire::local(), stop: firefox_android_stop(pkg), forward: port, reversed: Vec::new() };
     let restart = || link.adb.run(&["shell", &firefox_android_start(pkg, port)]).map(drop);
     let attach = || crate::chrome::Browser::firefox_remote(&firefox_android_url(port));
     let browser = listening_or_started_again(FIREFOX_ANDROID_FIRST_WAIT, LOAD_TIMEOUT, &serial, &restart, &attach)
@@ -2922,6 +2925,69 @@ mod tests {
             assert!(calls.iter().any(|x| x == c), "{c}: {calls:?}");
         }
         assert_eq!(calls.len(), 4, "one shell: {calls:?}");
+    }
+
+    /// A fake adb server: every request it is sent, each answered OKAY (a shell protocol shell
+    /// with exit status 0 too), on `connections` connections.
+    fn fake_adb_server(connections: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            // Those that come within 5 s: a request made through `adb` instead never does.
+            l.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            for _ in 0..connections {
+                let mut s = loop {
+                    match l.accept() {
+                        Ok((s, _)) => break s,
+                        Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+                        Err(_) => return seen,
+                    }
+                };
+                s.set_nonblocking(false).unwrap();
+                loop {
+                    let mut len = [0u8; 4];
+                    if s.read_exact(&mut len).is_err() {
+                        break;
+                    }
+                    let mut req = vec![0u8; usize::from_str_radix(std::str::from_utf8(&len).unwrap(), 16).unwrap()];
+                    s.read_exact(&mut req).unwrap();
+                    let req = String::from_utf8(req).unwrap();
+                    seen.push(req.clone());
+                    if req.starts_with("host:transport:") {
+                        s.write_all(b"OKAY").unwrap();
+                        continue;
+                    }
+                    if req.starts_with("shell,v2,") {
+                        s.write_all(b"OKAY\x03\x01\0\0\0\0").unwrap();
+                        let _ = s.shutdown(std::net::Shutdown::Write);
+                        let _ = std::io::copy(&mut s, &mut std::io::sink());
+                    } else {
+                        s.write_all(b"OKAYOKAY").unwrap();
+                    }
+                    break;
+                }
+            }
+            seen
+        });
+        (port, h)
+    }
+
+    #[test]
+    fn chrome_on_a_devices_reverse_and_teardown_go_through_the_adb_servers_socket() {
+        // Each through `adb` is a process started (10-40 ms on a loaded runner).
+        let (port, server) = fake_adb_server(4);
+        let mut link = AndroidLink { adb: crate::android::Adb::new("emulator-5554"), wire: crate::adb_wire::AdbWire::at(port), stop: CHROME_STOP.to_string(), forward: 40123, reversed: Vec::new() };
+        link.reverse(4280).unwrap();
+        drop(link);
+        let seen = server.join().unwrap();
+        let services: Vec<&String> = seen.iter().filter(|r| !r.starts_with("host:transport:")).collect();
+        assert_eq!(services[0], "reverse:forward:tcp:4280;tcp:4280");
+        assert!(services[1].starts_with("shell,v2,") && services[1].ends_with(&format!("raw:{CHROME_STOP}")), "{seen:?}");
+        assert_eq!(services[2], "reverse:killforward:tcp:4280");
+        assert_eq!(services[3], "host-serial:emulator-5554:killforward:tcp:40123");
     }
 
     #[test]
