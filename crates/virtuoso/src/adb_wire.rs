@@ -93,11 +93,14 @@ pub struct AdbOutput {
 }
 
 impl AdbWire {
-    /// `adb -s <serial> <args>` through the server, for the commands this speaks: forward;
+    /// `adb -s <serial> <args>` through the server, for the commands this speaks: forward and
+    /// reverse, and their removals;
     /// what adb would have printed. None for any other command. An error is the server's
     /// refusal or a broken connection: the caller runs `adb` then, for its own result.
     pub fn adb(&self, serial: &str, args: &[&str]) -> Option<Result<AdbOutput>> {
         match args {
+            ["forward", "--remove", local] => Some(self.host_forward(serial, &format!("killforward:{local}"))),
+            ["reverse", "--remove", remote] => Some(self.reverse(serial, &format!("killforward:{remote}"))),
             ["forward", local, remote] if !local.starts_with('-') => Some(self.host_forward(serial, &format!("forward:{local};{remote}"))),
             ["reverse", remote, local] if !remote.starts_with('-') => Some(self.reverse(serial, &format!("forward:{remote};{local}"))),
             _ => None,

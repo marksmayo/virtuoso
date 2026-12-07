@@ -246,3 +246,14 @@ fn a_refused_reverse_or_forward_is_an_error_for_adb_to_report() {
     let (port, _s) = fake_server(vec![("host:transport:", b"FAIL0014device 'x' not found".to_vec())], 1);
     assert!(AdbWire::at(port).adb("x", &["reverse", "tcp:1", "tcp:1"]).unwrap().is_err());
 }
+
+#[test]
+fn adb_forward_and_reverse_removals_go_through_the_server() {
+    let (port, server) = fake_server(vec![("host-serial:", b"OKAYOKAY".to_vec())], 1);
+    let out = AdbWire::at(port).adb("emulator-5554", &["forward", "--remove", "tcp:40123"]).unwrap().unwrap();
+    assert_eq!((out.success, out.stdout), (true, Vec::new()));
+    assert_eq!(server.join().unwrap(), vec!["host-serial:emulator-5554:killforward:tcp:40123"]);
+    let (port, server) = fake_server(vec![("host:transport:", b"OKAY".to_vec()), ("reverse:", b"OKAYOKAY".to_vec())], 1);
+    AdbWire::at(port).adb("emulator-5554", &["reverse", "--remove", "tcp:4280"]).unwrap().unwrap();
+    assert_eq!(server.join().unwrap(), vec!["host:transport:emulator-5554", "reverse:killforward:tcp:4280"]);
+}
