@@ -84,6 +84,47 @@ impl AdbWire {
     }
 }
 
+/// What an `adb` command gave: whether it exited 0, and its output.
+#[derive(Debug, Default)]
+pub struct AdbOutput {
+    pub success: bool,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+impl AdbWire {
+    /// `adb -s <serial> <args>` through the server, for the commands this speaks: forward;
+    /// what adb would have printed. None for any other command. An error is the server's
+    /// refusal or a broken connection: the caller runs `adb` then, for its own result.
+    pub fn adb(&self, serial: &str, args: &[&str]) -> Option<Result<AdbOutput>> {
+        match args {
+            ["forward", local, remote] if !local.starts_with('-') => Some(self.host_forward(serial, &format!("forward:{local};{remote}"))),
+            _ => None,
+        }
+    }
+
+    /// A `host-serial:` forward request, answered as `adb forward` answers it: two OKAYs (the
+    /// connect, then the listener's status) and the port it bound, if it picked one.
+    fn host_forward(&self, serial: &str, service: &str) -> Result<AdbOutput> {
+        let mut s = self.connect()?;
+        request(&mut s, &format!("host-serial:{serial}:{service}"))?;
+        status(&mut s)?;
+        bound_port(&mut s)
+    }
+}
+
+/// The port a forward or reverse bound, printed as adb prints it (with a newline), or nothing.
+fn bound_port(s: &mut TcpStream) -> Result<AdbOutput> {
+    let port = match read_counted(s) {
+        Ok(p) => p,
+        Err(e) if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof) => String::new(),
+        Err(e) => return Err(e),
+    };
+    let stdout = if port.is_empty() { Vec::new() } else { format!("{port}
+").into_bytes() };
+    Ok(AdbOutput { success: true, stdout, stderr: Vec::new() })
+}
+
 impl AdbWire {
     /// Writes `bytes` to the device's `path` with `mode`, through the sync service: `SEND`,
     /// `DATA` packets of at most 64 KiB, `DONE`; each id followed by a little-endian u32. The

@@ -200,3 +200,28 @@ fn the_server_is_where_adb_finds_it_adb_server_socket_first() {
 fn a_server_this_client_cant_reach_is_an_error() {
     assert!(AdbWire::from_env(Some("localfilesystem:/tmp/adb.sock"), None).devices().is_err());
 }
+
+#[test]
+fn adb_forward_to_a_port_it_picks_answers_that_port_as_adb_prints_it() {
+    // Both OKAYs (the connect, the listener bound), then the port it bound.
+    let (port, server) = fake_server(vec![("host-serial:", b"OKAYOKAY000540123".to_vec())], 1);
+    let out = AdbWire::at(port).adb("emulator-5554", &["forward", "tcp:0", "localabstract:chrome_devtools_remote"]).unwrap().unwrap();
+    assert!(out.success);
+    assert_eq!(out.stdout, b"40123\n");
+    assert_eq!(server.join().unwrap(), vec!["host-serial:emulator-5554:forward:tcp:0;localabstract:chrome_devtools_remote"]);
+}
+
+#[test]
+fn adb_forward_to_a_given_port_prints_nothing() {
+    let (port, _server) = fake_server(vec![("host-serial:", b"OKAYOKAY".to_vec())], 1);
+    let out = AdbWire::at(port).adb("emulator-5554", &["forward", "tcp:4280", "tcp:4280"]).unwrap().unwrap();
+    assert_eq!((out.success, out.stdout), (true, Vec::new()));
+}
+
+#[test]
+fn adb_commands_the_server_does_not_speak_here_are_left_to_adb() {
+    let wire = AdbWire::at(1);
+    for args in [&["forward", "--list"][..], &["forward", "--no-rebind", "tcp:1", "tcp:2"], &["install", "a.apk"], &["shell"], &["reverse", "--remove-all"]] {
+        assert!(wire.adb("emulator-5554", args).is_none(), "{args:?}");
+    }
+}
