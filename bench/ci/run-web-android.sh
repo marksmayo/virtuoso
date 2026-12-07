@@ -119,6 +119,10 @@ for flow in "${flows[@]}"; do
       still_up || restart || break
       args=(run --platform web --device emulator-5554 --iterations 1 --scenarios "$flow" --out "rounds/$name.json" --outputs "outputs/$name")
       [ -n "$tools" ] && args+=(--tools "$tools")
+      # An A/B (web-android-bench's ab_base): no version runs, and who goes first by round.
+      if [ -n "${VIRTUOSO_WEB_BASE_BIN:-}" ]; then
+        args+=(--version-runs 0 --first-round "$round")
+      fi
       target/harness/virtuoso-bench "${args[@]}"
       if still_up; then break; fi
       lost=$((lost + 1))

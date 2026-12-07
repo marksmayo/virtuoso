@@ -232,6 +232,12 @@ pub enum Step {
 /// one slows the others, so each tool runs as a block after every runner is stopped, its agent
 /// started in its warm-up and kept for its runs.
 pub fn schedule(platform: crate::tools::Platform, tools: &[&str], iterations: usize) -> Vec<Step> {
+    schedule_from(platform, tools, iterations, 0)
+}
+
+/// `schedule`, its first iteration being round `first` of an A/B (a round a harness run,
+/// run-web-android.sh's): who goes first alternates by round, not by iteration of this run.
+pub fn schedule_from(platform: crate::tools::Platform, tools: &[&str], iterations: usize, first: usize) -> Vec<Step> {
     let mut steps = Vec::new();
     match platform {
         // The web like Android: each run starts a Chrome of its own, nothing kept between runs.
@@ -240,7 +246,7 @@ pub fn schedule(platform: crate::tools::Platform, tools: &[&str], iterations: us
             // An A/B job (the base build among the tools): who goes first alternates by round.
             let ab = tools.contains(&AB_BASE);
             for i in 0..iterations {
-                if ab && i % 2 == 1 {
+                if ab && (first + i) % 2 == 1 {
                     steps.extend((0..tools.len()).rev().map(|t| Step::Run(t, i)));
                 } else {
                     steps.extend((0..tools.len()).map(|t| Step::Run(t, i)));
@@ -483,6 +489,9 @@ pub struct Plan<'a> {
     pub scenarios: &'a [String],
     pub iterations: usize,
     pub version_runs: usize,
+    /// The round this run's first iteration is (`--first-round`): an A/B run a round at a time
+    /// alternates who goes first by it. 0 for a run of every round.
+    pub first_round: usize,
     pub progress: &'a dyn Fn(&str),
     /// Called with every run so far after each run, to save progress.
     pub checkpoint: &'a dyn Fn(&[RunRecord]),
@@ -566,7 +575,7 @@ pub fn execute(plan: &Plan) -> Result<Vec<RunRecord>> {
     for scenario in plan.scenarios {
         let active: Vec<(&Tool, (Vec<String>, String))> = tools.iter().filter_map(|t| invocation(t, scenario).map(|inv| (t, inv))).collect();
         let names: Vec<&str> = active.iter().map(|(t, _)| t.name.as_str()).collect();
-        for step in schedule(plan.platform, &names, plan.iterations) {
+        for step in schedule_from(plan.platform, &names, plan.iterations, plan.first_round) {
             match step {
                 Step::StopAgents => {
                     if let Ok(out) = Command::new("sh").args(["-c", &ios_stop_agents_script(plan.serial)]).output() {
