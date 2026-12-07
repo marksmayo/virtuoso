@@ -557,6 +557,11 @@ mod tests {
         assert!(e.starts_with("Firefox exited (") && e.contains('3') && e.contains("before opening its WebDriver BiDi port"), "{e}");
         assert!(e.ends_with("no DISPLAY environment variable specified"), "its last line: {e}");
         assert!(e.contains("line 4") && !e.contains("line 3"), "its last ten lines: {e}");
+        // One that wrote nothing: the exit alone.
+        let quiet = tempfile::tempdir().unwrap();
+        let firefox = failing_firefox(quiet.path(), &[], false);
+        let e = spawn(&firefox, true, quiet.path().to_path_buf(), "").err().expect("it exited").to_string();
+        assert!(e.starts_with("Firefox exited (") && e.ends_with("before opening its WebDriver BiDi port"), "{e}");
     }
 
     #[test]
