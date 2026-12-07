@@ -2635,15 +2635,11 @@ mod tests {
 
     #[test]
     fn a_tab_the_page_opened_that_loads_under_a_dialog_is_sent_no_script() {
-        let evaluates = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let n = evaluates.clone();
-        let mut d = firefox_on(move |m, _| {
-            n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            vec![crate::scripted::usual(m)]
-        });
+        let mut d = firefox_on(|m, _| vec![crate::scripted::usual(m)]);
         d.dialog = Some(Dialog { kind: "alert".into(), message: "Hi".into(), typed: String::new() });
+        let before = d.round_trips();
         opened_tab_loaded(&mut d).unwrap();
-        assert_eq!(evaluates.load(std::sync::atomic::Ordering::SeqCst), 0, "the page runs no script under its dialog");
+        assert_eq!(d.round_trips(), before, "the page runs no script under its dialog");
     }
 
     #[test]

@@ -65,3 +65,18 @@ pub fn device(firefox: bool, script: Script) -> WebDevice {
     browser.cdp.call_timeout = Duration::from_millis(100);
     WebDevice::on_browser(browser).expect("a scripted browser answers")
 }
+
+#[test]
+fn a_working_browser_answers_each_call_with_what_the_device_reads_and_an_unanswered_one_with_nothing() {
+    let answer = |method: &str| usual(&json!({"id": 7, "method": method}));
+    assert_eq!(answer("Target.getTargets"), json!({"id": 7, "result": {"targetInfos": []}}));
+    assert_eq!(answer("Target.createTarget")["result"], json!({"targetId": "tab"}));
+    assert_eq!(answer("Target.attachToTarget")["result"], json!({"sessionId": "tab"}));
+    assert_eq!(answer("Target.createBrowserContext")["result"], json!({"browserContextId": "context"}));
+    assert_eq!(answer("Runtime.evaluate")["result"], json!({"result": {"value": null}}));
+    assert_eq!(answer("Page.navigate")["result"], json!({"frameId": "tab"}));
+    assert_eq!(answer("Page.enable")["result"], json!({}));
+    let mut t = Scripted { script: Box::new(|_| vec![]), out: VecDeque::new() };
+    t.send_text(&json!({"id": 1, "method": "Page.enable"}).to_string()).unwrap();
+    assert_eq!(t.recv_text(Duration::ZERO).unwrap(), None);
+}

@@ -471,10 +471,7 @@ mod tests {
         // another, so a touch there moves first (or it lands at (0, 0)).
         let mut worlds = HashMap::new();
         let mut at = Pointers::default();
-        let actions = |p: Plan| match p {
-            Plan::Command(_, p, _) => p["actions"][0]["actions"].clone(),
-            other => panic!("{other:?}"),
-        };
+        let actions = |p: Plan| if let Plan::Command(_, p, _) = p { p["actions"][0]["actions"].clone() } else { Value::Null };
         let mut press = |method: &str, tab: &str| {
             let params = json!({"type": if method == "Input.dispatchMouseEvent" { "mousePressed" } else { "touchStart" }, "x": 5, "y": 6, "touchPoints": [{"x": 5, "y": 6}]});
             actions(plan(method, &params, Some(tab), &mut worlds, &mut at).unwrap()).as_array().unwrap().len()
