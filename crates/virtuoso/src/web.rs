@@ -806,12 +806,18 @@ impl WebDevice {
         // A launch before whose settle went unseen is told now.
         self.tell_launch();
         let began = Instant::now();
-        // On a device, a page this machine serves is reached through an adb reverse of its port.
-        if let (Some(link), Some(port)) = (&mut self.android, local_port(app)) {
-            link.reverse(port)?;
-        }
-        let mut attached = None;
-        if opts.stop_app || self.page.is_none() {
+        // On a device, a page this machine serves is reached through an adb reverse of its port:
+        // made while the tab opens (nothing there reaches this machine), ended before the state
+        // is cleared (Firefox's clear loads a page of the site) and the page loads.
+        let reverse = match (&self.android, local_port(app)) {
+            (Some(link), Some(port)) if !link.reversed.contains(&port) => Some((link.adb.clone(), port)),
+            _ => None,
+        };
+        let opening = opts.stop_app || self.page.is_none();
+        let (reversed, attached) = while_reversing(reverse.clone().map(|(adb, port)| move || reverse_port(&adb, port)), || {
+            if !opening {
+                return Ok(None);
+            }
             self.stop_app(app)?;
             // clearState in a context a page has been to: dropped, and the page opened in a new
             // one, where no site has stored anything.
@@ -821,10 +827,16 @@ impl WebDevice {
                     self.been_nowhere = true;
                 }
             }
-            attached = Some(self.open_page()?);
-            if opts.clear_state {
-                self.clear_state(app)?;
-            }
+            Ok(Some(self.open_page()?))
+        });
+        // A reverse made is undone when the link goes, whatever else failed.
+        if let (Ok(()), Some((_, port)), Some(link)) = (&reversed, &reverse, &mut self.android) {
+            link.reversed.push(*port);
+        }
+        reversed?;
+        let attached = attached?;
+        if opening && opts.clear_state {
+            self.clear_state(app)?;
         }
         let navigating = Instant::now();
         self.navigate(app)?;
@@ -1417,6 +1429,16 @@ fn release_device(adb: &dyn Fn(&[&str]) -> Result<String>, stop: &str, forward: 
     let _ = adb(&["forward", "--remove", &format!("tcp:{forward}")]);
 }
 
+/// `open` run while `reverse` (a launch's adb reverse of its page's port, if one is to be made)
+/// runs on a thread of its own: both ended on return, each with its own result.
+fn while_reversing<T>(reverse: Option<impl FnOnce() -> Result<()> + Send>, open: impl FnOnce() -> Result<T>) -> (Result<()>, Result<T>) {
+    std::thread::scope(|s| {
+        let reversing = reverse.map(|f| s.spawn(f));
+        let opened = open();
+        (reversing.map_or(Ok(()), |h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))), opened)
+    })
+}
+
 /// Chrome's DevTools on an Android device, through adb: the forward to its socket, and the
 /// reverses that let the device reach pages this machine serves. Undone when it goes.
 struct AndroidLink {
@@ -1427,14 +1449,9 @@ struct AndroidLink {
     reversed: Vec<u16>,
 }
 
-impl AndroidLink {
-    fn reverse(&mut self, port: u16) -> Result<()> {
-        if !self.reversed.contains(&port) {
-            self.adb.run(&["reverse", &format!("tcp:{port}"), &format!("tcp:{port}")])?;
-            self.reversed.push(port);
-        }
-        Ok(())
-    }
+/// The device's `port` reaching this machine's (an AndroidLink keeps it in `reversed`, to undo).
+fn reverse_port(adb: &crate::android::Adb, port: u16) -> Result<()> {
+    adb.run(&["reverse", &format!("tcp:{port}"), &format!("tcp:{port}")]).map(drop)
 }
 
 impl Drop for AndroidLink {
@@ -2922,6 +2939,29 @@ mod tests {
             assert!(calls.iter().any(|x| x == c), "{c}: {calls:?}");
         }
         assert_eq!(calls.len(), 4, "one shell: {calls:?}");
+    }
+
+    #[test]
+    fn the_reverse_is_made_while_the_tab_opens_and_both_have_ended_after() {
+        // A launch's adb reverse (an adb process) and the tab's opening (round trips to the
+        // device's Chrome) need nothing of each other: made at once, both ended on return.
+        let slow = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let began = Instant::now();
+        let (reversed, opened) = while_reversing(Some(|| { slow(300); Ok(()) }), || { slow(300); Ok(7) });
+        let took = began.elapsed();
+        assert!(reversed.is_ok());
+        assert_eq!(opened.unwrap(), 7);
+        assert!(took >= Duration::from_millis(300) && took < Duration::from_millis(550), "one after another takes 0.6 s: {took:?}");
+        // Each's error its own: the tab still opened when the reverse failed, and the other way.
+        let (reversed, opened) = while_reversing(Some(|| bail!("adb reverse failed")), || Ok(1));
+        assert_eq!(reversed.unwrap_err().to_string(), "adb reverse failed");
+        assert_eq!(opened.unwrap(), 1);
+        let (reversed, opened) = while_reversing(Some(|| Ok(())), || -> Result<()> { bail!("no tab") });
+        assert!(reversed.is_ok() && opened.is_err());
+        // No reverse to make (a page not on this machine, a port reversed already, no device).
+        let (reversed, opened) = while_reversing(None::<fn() -> Result<()>>, || Ok("opened"));
+        assert!(reversed.is_ok());
+        assert_eq!(opened.unwrap(), "opened");
     }
 
     #[test]
