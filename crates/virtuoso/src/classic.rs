@@ -266,15 +266,15 @@ struct Group {
 }
 
 /// A CDP input call as a WebDriver input source (without its actions) and its actions. A touch
-/// is the mouse: Safari on the Mac takes no touch input from WebDriver.
-fn input_actions(method: &str, params: &Value, pointers: &mut Pointers) -> Option<(Value, Vec<Value>)> {
+/// is the mouse: Safari on the Mac takes no touch input from WebDriver. Each tab's mouse is its own.
+fn input_actions(method: &str, params: &Value, ctx: Option<&str>, pointers: &mut Pointers) -> Option<(Value, Vec<Value>)> {
     let round = |v: &Value| v.as_f64().map(|f| f.round() as i64);
     let mouse = json!({"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}});
     match method {
-        "Input.dispatchMouseEvent" => Some((mouse, pointer_actions(params["type"].as_str().unwrap_or_default(), round(&params["x"]), round(&params["y"]), &mut pointers.mouse))),
+        "Input.dispatchMouseEvent" => Some((mouse, pointer_actions(params["type"].as_str().unwrap_or_default(), round(&params["x"]), round(&params["y"]), pointers.mouse.entry(ctx.unwrap_or_default().to_string()).or_default()))),
         "Input.dispatchTouchEvent" => {
             let at = &params["touchPoints"][0];
-            Some((mouse, pointer_actions(params["type"].as_str().unwrap_or_default(), round(&at["x"]), round(&at["y"]), &mut pointers.mouse)))
+            Some((mouse, pointer_actions(params["type"].as_str().unwrap_or_default(), round(&at["x"]), round(&at["y"]), pointers.mouse.entry(ctx.unwrap_or_default().to_string()).or_default())))
         }
         "Input.dispatchKeyEvent" => {
             let key = params["key"].as_str().or_else(|| params["text"].as_str()).unwrap_or_default();
@@ -318,7 +318,7 @@ impl<D: Driver> Transport for Classic<D> {
             let id = m["id"].as_u64().unwrap_or(0);
             let method = m["method"].as_str().unwrap_or_default();
             let ctx = m["sessionId"].as_str().map(String::from);
-            if let Some((source, actions)) = input_actions(method, &m["params"], &mut self.pointers) {
+            if let Some((source, actions)) = input_actions(method, &m["params"], ctx.as_deref(), &mut self.pointers) {
                 input = true;
                 match &mut group {
                     Some(g) if g.ctx == ctx && g.source["id"] == source["id"] => {
@@ -481,6 +481,24 @@ mod tests {
         // Then whether input opened (or closed) a tab.
         assert_eq!(s[1].1, "/window/handles");
         assert_eq!(s.len(), 2, "{s:?}");
+    }
+
+    #[test]
+    fn each_tab_has_its_own_mouse() {
+        // Where the mouse is, is the tab's own, as over BiDi: a press in another tab at the same
+        // point moves there first.
+        let mut c = cdp(handles(&["tab-1", "tab-2"]));
+        let m = "Input.dispatchMouseEvent";
+        let press = [(m, json!({"type": "mousePressed", "x": 5, "y": 6})), (m, json!({"type": "mouseReleased", "x": 5, "y": 6}))];
+        batch(&mut c, &press);
+        c.calls(Some("tab-2"), &press, &|_| false).unwrap();
+        let moves = |s: &(String, String, Value)| s.2["actions"][0]["actions"].as_array().map_or(0, |a| a.iter().filter(|a| a["type"] == "pointerMove").count());
+        let s: Vec<_> = sent(&c).into_iter().filter(|s| s.1 == "/actions").collect();
+        assert_eq!(s.len(), 2, "{s:?}");
+        assert_eq!((moves(&s[0]), moves(&s[1])), (1, 1), "{s:?}");
+        batch(&mut c, &press);
+        let s: Vec<_> = sent(&c).into_iter().filter(|s| s.1 == "/actions").collect();
+        assert_eq!(moves(&s[2]), 0, "tab-1's mouse is still where it was: {s:?}");
     }
 
     #[test]
