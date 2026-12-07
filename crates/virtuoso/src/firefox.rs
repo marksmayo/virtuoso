@@ -428,6 +428,48 @@ mod tests {
         assert!(left.is_empty(), "left behind: {left:?}");
     }
 
+    /// A stand-in for Firefox at a path of its own in `dir`: it says where it "listens" as Firefox
+    /// does, the address made of what each of its standard handles is (in, out, error): `pipe`, or
+    /// what else it is.
+    #[cfg(any(windows, target_os = "linux"))]
+    fn std_handles_probe(dir: &Path) -> PathBuf {
+        #[cfg(windows)]
+        {
+            // GetFileType: 3 is a pipe, 2 a character device (the null device, a console).
+            let p = dir.join("probe.cmd");
+            let ps = "$s='[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetStdHandle(int n); [DllImport(\"kernel32.dll\")] public static extern int GetFileType(System.IntPtr h);'; \
+                $k=Add-Type -MemberDefinition $s -Name K -Namespace P -PassThru; \
+                $t=(-10,-11,-12 | ForEach-Object { switch ($k::GetFileType($k::GetStdHandle($_))) { 3 {'pipe'} 2 {'char'} 1 {'disk'} default {'other'} } }) -join '-'; \
+                [Console]::Error.WriteLine('WebDriver BiDi listening on ws://' + $t); Start-Sleep 30";
+            std::fs::write(&p, format!("@powershell -NoProfile -NonInteractive -Command \"{}\"\r\n", ps.replace('"', "\\\""))).unwrap();
+            p
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join("probe.sh");
+            std::fs::write(&p, "#!/bin/sh\nt=\nfor f in 0 1 2; do case \"$(readlink /proc/self/fd/$f)\" in pipe:*) k=pipe;; *) k=other;; esac; t=\"$t${t:+-}$k\"; done\necho \"WebDriver BiDi listening on ws://$t\" >&2\nsleep 30\n").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        }
+    }
+
+    #[test]
+    #[cfg(any(windows, target_os = "linux"))]
+    fn firefox_is_given_pipes_for_all_its_standard_handles_never_the_null_device() {
+        // On Windows, Firefox's launcher hands the browser a null-device stdout's raw value but
+        // leaves it out of what the browser inherits: the browser's stdout is then a number that
+        // can name another handle of its own, which its sandbox, passing it on to each child,
+        // is refused (ERROR_INVALID_PARAMETER) for every tab, extension and utility process. On
+        // a Windows runner, now and then, a Firefox whose new tab never got a document.
+        let dir = tempfile::tempdir().unwrap();
+        let probe = std_handles_probe(dir.path());
+        let profile = dir.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let (_process, url) = spawn(&probe, true, profile, "").unwrap();
+        assert_eq!(url, "ws://pipe-pipe-pipe", "what Firefox's standard handles were");
+    }
+
     #[test]
     fn firefox_starts_with_no_crash_reporter_and_a_desktops_window() {
         let env = launch_env();
