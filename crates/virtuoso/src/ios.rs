@@ -917,6 +917,8 @@ fn cpu_split() -> String {
         // SAFETY: rusage is plain data, filled by getrusage for this process.
         let mut u: libc::rusage = unsafe { std::mem::zeroed() };
         unsafe { libc::getrusage(who, &mut u) };
+        // On Linux both fields are already i64; macOS's tv_usec is an i32, so the casts stay.
+        #[allow(clippy::unnecessary_cast)]
         let t = |v: libc::timeval| v.tv_sec as i64 * 1000 + v.tv_usec as i64 / 1000;
         (t(u.ru_utime), t(u.ru_stime), u.ru_maxrss as i64)
     };
@@ -1485,6 +1487,22 @@ impl Device for IosDevice {
     fn screenshot(&mut self) -> Result<Vec<u8>> {
         self.pay_due()?;
         Ok(self.agent.client.call_with_blob(json!({"op": "screenshot"}))?.1)
+    }
+
+    /// One screenshot and one Vision text request, in the agent; a read (the screen just read
+    /// is kept). An agent that cannot (Vision failed) recognises nothing: `None`, not an error.
+    /// With VIRTUOSO_IOS_TRACE, its cost: the request, and the agent's screenshot and Vision.
+    fn recognize_text(&mut self) -> Result<Option<Vec<crate::recognize::Line>>> {
+        self.pay_due()?;
+        let start = Instant::now();
+        let r = self.agent.client.call(json!({"op": "recognize"}));
+        trace("recognize", start);
+        let Ok(r) = r else { return Ok(None) };
+        let lines = crate::recognize::parse(&r);
+        if tracing() {
+            println!("    [ios]   recognize: screenshot {} ms, vision {} ms, {} lines", r["shot_ms"], r["vision_ms"], lines.len());
+        }
+        Ok(Some(lines))
     }
 
     fn set_orientation(&mut self, o: Orientation) -> Result<()> {

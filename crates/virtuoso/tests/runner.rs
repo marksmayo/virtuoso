@@ -1240,6 +1240,44 @@ fn a_check_after_a_tap_waits_the_whole_condition_timeout_again() {
     assert!(start.elapsed() >= std::time::Duration::from_millis(550), "only {:?}", start.elapsed());
 }
 
+/// How long a check for an absent popup takes when `between` runs after a first check has
+/// used up the whole condition timeout (300 ms).
+fn a_second_check_after(between: &str) -> std::time::Duration {
+    let mut d = app();
+    let flow = parse_flow(
+        &format!("appId: a\n---\n- runFlow:\n    when:\n      visible: Cookies\n    commands:\n      - back\n{between}- runFlow:\n    when:\n      visible: Promo\n    commands:\n      - back\n"),
+        None,
+    )
+    .unwrap();
+    let r = Runner::new(&mut d, with_condition_timeout(300)).run_flow(&flow);
+    assert_eq!(r.status, FlowStatus::Passed, "{between}: {:?}", r.error);
+    // The last top-level step is the second check.
+    r.steps.iter().rev().find(|s| s.depth == 1).unwrap().duration
+}
+
+#[test]
+fn a_check_after_a_command_maestro_does_not_count_as_a_change_shares_the_window_before() {
+    // Maestro (Orchestra.kt, executeCommand) restarts an optional lookup's window only after a
+    // command whose handler returns "mutating": setPermissions, clearKeychain, setClipboard,
+    // startRecording and stopRecording return false.
+    for between in [
+        "- setPermissions:\n    permissions:\n      camera: allow\n",
+        "- clearKeychain\n",
+        "- setClipboard: hello\n",
+        "- startRecording: clip\n- stopRecording\n",
+    ] {
+        let took = a_second_check_after(between);
+        assert!(took < std::time::Duration::from_millis(150), "after {between:?} the check took {took:?}");
+    }
+}
+
+#[test]
+fn a_check_after_wait_for_animation_to_end_waits_a_fresh_window() {
+    // Maestro's waitForAnimationToEnd returns true ("mutating"), so the window starts again.
+    let took = a_second_check_after("- waitForAnimationToEnd\n");
+    assert!(took >= std::time::Duration::from_millis(250), "only {took:?}");
+}
+
 #[test]
 fn a_tap_under_a_loading_overlay_waits_for_it_to_go() {
     let key = || node("1", [60, 650, 360, 780]).goes_to("next digit");
@@ -1659,6 +1697,58 @@ fn a_step_is_told_the_text_the_next_step_waits_to_see() {
 }
 
 #[test]
+fn a_step_is_told_an_escaped_literal_the_next_step_waits_to_see() {
+    // A text that escapes every regex metacharacter matches one string only, as a plain text
+    // does: the settle before it may end on that string (speedrun's gestures asserts
+    // `Last swipe: LEFT \(1\)` after each swipe). A real pattern (`\$.*`, `\d+`) still gets none.
+    let mut d = FakeDevice::new();
+    d.add_screen(
+        "pad",
+        FakeScreen::new(vec![
+            node("Pad", [0, 0, 1080, 100]),
+            node("Last swipe: LEFT (1)", [0, 100, 1080, 200]),
+            node("Total $5.00", [0, 200, 1080, 300]),
+            node("42", [0, 300, 1080, 400]),
+            node(r"C:\temp", [0, 400, 1080, 500]),
+        ]),
+    );
+    d.show("pad");
+    passes(
+        &mut d,
+        r#"- tapOn: Pad
+- assertVisible: 'Last swipe: LEFT \(1\)'
+- tapOn: Pad
+- assertVisible: 'Total \$.*'
+- tapOn: Pad
+- assertVisible: '\d+'
+- tapOn: Pad
+- assertVisible: 'C:\\temp'
+"#,
+    );
+    let want: Vec<Option<String>> =
+        vec![Some("Last swipe: LEFT (1)".into()), None, None, None, None, None, Some(r"C:\temp".into()), None];
+    assert_eq!(d.expects, want);
+}
+
+#[test]
+fn a_step_is_told_no_text_when_the_next_lookup_asks_for_more_than_a_text() {
+    // A lookup with more than its text (here, enabled) may not match the first element that
+    // shows the text, so the settle before it gets no text to end on.
+    let mut d = FakeDevice::new();
+    d.add_screen("pad", FakeScreen::new(vec![node("Pad", [0, 0, 1080, 100]), node("Done", [0, 100, 1080, 200])]));
+    d.show("pad");
+    passes(
+        &mut d,
+        r#"- tapOn: Pad
+- assertVisible:
+    text: Done
+    enabled: true
+"#,
+    );
+    assert_eq!(d.expects, vec![None::<String>, None]);
+}
+
+#[test]
 fn an_ios_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet_too() {
     // As on Android: it moves only the caret (Tester Army's onboarding taps its focused fields
     // three times, 0.2 s each of waiting for a change that never comes).
@@ -1678,6 +1768,117 @@ fn an_ios_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet_too() {
 - tapOn: Phone
 ");
     assert_eq!(d.quiets, [Duration::from_millis(100), Duration::from_millis(300)]);
+}
+
+/// Home's tree has "Sign in" only; `drawn` is the text recognition finds in its pixels.
+fn drawn_app(drawn: &[(&str, [i32; 4])]) -> FakeDevice {
+    let mut d = app();
+    d.drawn = Some(drawn.iter().map(|(t, b)| line(t, *b)).collect());
+    d
+}
+
+fn line(text: &str, b: [i32; 4]) -> virtuoso::recognize::Line {
+    virtuoso::recognize::Line { text: text.into(), bounds: virtuoso::screen::Rect { left: b[0], top: b[1], right: b[2], bottom: b[3] } }
+}
+
+#[test]
+fn a_text_drawn_only_in_pixels_is_tapped_at_its_centre_once_the_tree_lookup_has_timed_out() {
+    let mut d = drawn_app(&[("Coupon", [100, 200, 300, 240])]);
+    let start = std::time::Instant::now();
+    passes(&mut d, "- tapOn: Coupon\n");
+    assert!(start.elapsed() >= opts().lookup_timeout, "the tree had the step's whole wait first");
+    assert_eq!(d.log, ["recognize", "tap 200,220"], "one recognition, then a tap at the text's centre");
+}
+
+#[test]
+fn a_text_the_tree_has_is_never_looked_for_in_the_pixels() {
+    // Drawn elsewhere too: the tree's element is the one tapped, with no recognition.
+    let mut d = drawn_app(&[("Sign in", [0, 1000, 100, 1040])]);
+    passes(&mut d, "- tapOn: Sign in\n- assertVisible: Welcome\n");
+    assert_eq!(d.log, ["tap 200,130"]);
+}
+
+#[test]
+fn recognised_text_matches_with_the_selectors_own_rules() {
+    let mut d = drawn_app(&[("Sequence Complete", [100, 900, 500, 960])]);
+    passes(&mut d, "- assertVisible: sequence complete\n- assertVisible: \"Sequence (Done|Complete)\"\n");
+    let err = fails(&mut d, "- assertVisible: Sequence\n");
+    assert!(err.contains("Element not found: \"Sequence\""), "a part of a line is not the whole text: {err}");
+    assert!(err.contains("recognised on screen: \"Sequence Complete\""), "{err}");
+}
+
+#[test]
+fn a_part_of_a_merged_label_is_tapped_where_it_is_drawn_inside_that_element() {
+    // As the flattened login: the tree has the form as one element; "SIGN IN" is drawn in it,
+    // and once more above it.
+    let mut d = FakeDevice::new();
+    d.add_screen("form", FakeScreen::new(vec![node("Use tester, Email, Password, SIGN IN", [0, 400, 1080, 1400])]));
+    d.show("form");
+    d.drawn = Some(vec![line("SIGN IN", [100, 100, 300, 140]), line("SIGN IN", [400, 1200, 600, 1260])]);
+    passes(&mut d, "- tapOn: SIGN IN\n");
+    assert_eq!(d.log, ["recognize", "tap 500,1230"]);
+}
+
+#[test]
+fn a_recognised_text_can_be_copied() {
+    let mut d = drawn_app(&[("TA-BENCH-50", [100, 200, 300, 240])]);
+    passes(&mut d, "- copyTextFrom: \"TA-BENCH-[0-9]+\"\n- inputText: ${maestro.copiedText}\n");
+    assert_eq!(d.log, ["recognize", "text TA-BENCH-50"]);
+}
+
+#[test]
+fn an_absence_check_looks_only_in_the_tree_never_in_the_pixels() {
+    // The tree has no "pad: none" but the screen draws it: an absence check agrees it is gone,
+    // as Maestro's (which reads the tree alone) does, with no recognition. Recognition is for
+    // positive lookups only; on a negative check it cost each assertNotVisible a screenshot.
+    let mut d = drawn_app(&[("pad: none", [100, 200, 300, 240])]);
+    passes(&mut d, "- assertNotVisible: \"pad: none\"\n- extendedWaitUntil:\n    notVisible: \"pad: none\"\n    timeout: 200\n- runFlow:\n    when:\n      notVisible: \"pad: none\"\n    commands:\n      - back\n");
+    assert_eq!(d.log, ["key Back"], "no recognition for any absence check");
+}
+
+#[test]
+fn an_element_still_in_the_tree_fails_assert_not_visible_without_a_recognition() {
+    let mut d = drawn_app(&[]);
+    let err = fails(&mut d, "- assertNotVisible: Sign in\n");
+    assert!(err.contains("\"Sign in\" is still visible"), "{err}");
+    assert!(d.log.is_empty(), "{:?}", d.log);
+}
+
+#[test]
+fn a_condition_looks_only_in_the_tree() {
+    // A `when:` waits for popups that mostly never show: no recognition for each.
+    let mut d = drawn_app(&[("Allow", [100, 200, 300, 240])]);
+    passes(&mut d, "- runFlow:\n    when:\n      visible: Allow\n    commands:\n      - tapOn: Sign in\n- runFlow:\n    when:\n      notVisible: Allow\n    commands:\n      - back\n");
+    assert_eq!(d.log, ["key Back"]);
+}
+
+#[test]
+fn a_selector_recognition_cannot_see_fails_as_before() {
+    let mut d = drawn_app(&[("Coupon", [100, 200, 300, 240])]);
+    let err = fails(&mut d, "- tapOn:\n    id: coupon\n");
+    assert!(!err.contains("recognised"), "{err}");
+    fails(&mut d, "- tapOn:\n    text: Coupon\n    enabled: true\n");
+    fails(&mut d, "- tapOn:\n    text: Coupon\n    below: Sign in\n");
+    assert!(d.log.is_empty(), "{:?}", d.log);
+}
+
+#[test]
+fn text_recognition_turned_off_leaves_lookups_to_the_tree() {
+    let mut d = drawn_app(&[("Coupon", [100, 200, 300, 240])]);
+    let off = || RunOptions { text_recognition: false, ..opts() };
+    let r = Runner::new(&mut d, off()).run_flow(&parse_flow("appId: com.app\n---\n- tapOn: Coupon\n", None).unwrap());
+    assert_eq!(r.status, FlowStatus::Failed);
+    let r = Runner::new(&mut d, off()).run_flow(&parse_flow("appId: com.app\n---\n- assertNotVisible: Coupon\n", None).unwrap());
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    assert!(d.log.is_empty(), "{:?}", d.log);
+}
+
+#[test]
+fn a_device_that_cannot_recognise_text_fails_the_lookup_as_before() {
+    let mut d = app();
+    let err = fails(&mut d, "- tapOn: Coupon\n");
+    assert!(err.contains("Element not found: \"Coupon\"") && !err.contains("recognised"), "{err}");
+    passes(&mut d, "- assertNotVisible: Coupon\n");
 }
 
 #[test]
@@ -1744,4 +1945,42 @@ fn a_swipe_from_an_element_is_traced_with_its_frame_points_and_screen() {
     assert!(ends((0, 740)).ends_with("(ends on the left edge)"));
     assert!(ends((201, 0)).ends_with("(ends on the top edge)"));
     assert!(ends((201, 874)).ends_with("(ends on the bottom edge)"));
+}
+
+/// How long a check for an absent popup takes when `between` runs after a first check that
+/// used up the whole condition timeout (300 ms), and the flow's result.
+fn the_check_after(between: &str) -> (FlowStatus, std::time::Duration) {
+    let mut d = app();
+    let flow = parse_flow(
+        &format!("appId: a\n---\n- runFlow:\n    when:\n      visible: Cookies\n    commands:\n      - back\n{between}- runFlow:\n    when:\n      visible: Promo\n    commands:\n      - back\n"),
+        None,
+    )
+    .unwrap();
+    let r = Runner::new(&mut d, with_condition_timeout(300)).run_flow(&flow);
+    // The last top-level step is the second check.
+    (r.status, r.steps.iter().rev().find(|s| s.depth == 1).unwrap().duration)
+}
+
+#[test]
+fn a_command_skipped_by_its_when_does_not_restart_the_window() {
+    // Maestro (Orchestra.kt, executeCommand) sets timeMsOfLastInteraction only when a command's
+    // handler returns; a skipped command throws CommandSkipped first.
+    let (status, took) = the_check_after("- runScript:\n    file: never.js\n    when:\n      true: ${false}\n");
+    assert_eq!(status, FlowStatus::Passed);
+    assert!(took < std::time::Duration::from_millis(150), "the check took {took:?}");
+}
+
+#[test]
+fn an_optional_command_that_fails_does_not_restart_the_window() {
+    // A failed command throws before Maestro sets timeMsOfLastInteraction, optional or not.
+    let (status, took) = the_check_after("- tapOn:\n    text: Missing\n    optional: true\n");
+    assert_eq!(status, FlowStatus::Passed);
+    assert!(took < std::time::Duration::from_millis(150), "the check took {took:?}");
+}
+
+#[test]
+fn a_mutating_command_that_completes_restarts_the_window() {
+    let (status, took) = the_check_after("- back\n");
+    assert_eq!(status, FlowStatus::Passed);
+    assert!(took >= std::time::Duration::from_millis(250), "only {took:?}");
 }

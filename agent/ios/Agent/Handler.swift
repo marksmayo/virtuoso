@@ -1,5 +1,6 @@
 import XCTest
 import ObjectiveC
+import Vision
 
 // The requests: what is on screen, touches, keys and text, apps, screenshots, settling.
 // Coordinates are in points, the screen's own units on iOS.
@@ -28,7 +29,7 @@ final class Handler {
     /// (a scroll indicator fading) is not waited for.
     private var lastWasSwipe = false
 
-    private static let reads: Set<String> = ["ping", "info", "screen", "screenshot", "settle", "front"]
+    private static let reads: Set<String> = ["ping", "info", "screen", "screenshot", "settle", "front", "recognize"]
 
     /// Small replies that never change, written and framed once (Agent.swift sends `framed` as
     /// it is, no JSONSerialization); `ok` stays beside it for the check of an issue the request
@@ -147,6 +148,8 @@ final class Handler {
         case "screenshot":
             let png = XCUIScreen.main.screenshot().pngRepresentation
             return (["ok": true, "blob": png.count], png)
+        case "recognize":
+            return (try TextRecognition.lines(), nil)
         case "settle":
             return (settle(noChange: int(r, "nochange"), timeout: int(r, "timeout"), ifNot: seq(r, "ifNot"), focus: r["focus"] as? Bool ?? false, until: r["until"] as? String), nil)
         case "openURL":
@@ -1298,12 +1301,40 @@ final class Handler {
         // traced run, the React Native apps' 10 ms) is kept for the rest of the settle; a
         // snapshot that fails drops it (an app switch shows as one). Fast lookups go on as
         // before: reusing every settle's (I9) was slower on the React Native apps.
-        var kept: XCUIApplication? = nil
+        // A snapshot of an app the home key sent to the background need not fail: Settings
+        // still answers one, the same each time, and a settle kept on it ended on its screen
+        // with the home screen in front. So before a settle ends on a kept app, the process in
+        // front (the accessibility client's word, no front-app lookup) must still be the kept
+        // one; else the kept app is dropped and the settle goes on, looking the app in front up
+        // every time, as before M014 (a process the lookup still names as the kept app, such as
+        // its own new one, would otherwise be kept and dropped again until the timeout).
+        // Checked on every snapshot of a kept app, not only before the settle ends: a few
+        // seconds in the background, Settings' snapshot took 30 s to fail (run 47774872460: one
+        // settle after the home key, 3 snapshots in 32.5 s, timed out).
+        var kept: XCUIApplication? = nil, keptPid: Int32? = nil, keepable = true
+        // The process of the kept app once another is in front (not its own new one): the
+        // lookup can still name it (its state still says foreground; the process in front, the
+        // home screen's, by no app's name), and its snapshot is not taken again: SpringBoard's is.
+        var gone: Int32? = nil
+        func look() -> XCUIApplication {
+            let a = front()
+            if let gone, pid(of: a) == gone { return springboard }
+            return a
+        }
+        func drop(for active: Int32) {
+            if kept != springboard, Handler.bundleID(pid: active) != appId { gone = keptPid }
+            kept = nil
+            keepable = false
+        }
         while true {
             let left = Double(timeout) / 1000 - Date().timeIntervalSince(start)
+            if kept != nil, let was = keptPid, let active = activePid(), active != was { drop(for: active) }
             let q = Date()
-            let app = kept ?? front()
-            if kept == nil, Date().timeIntervalSince(q) > Handler.slowFront { kept = app }
+            let app = kept ?? look()
+            if kept == nil, keepable, Date().timeIntervalSince(q) > Handler.slowFront {
+                kept = app
+                keptPid = pid(of: app)
+            }
             // Capped at 0.6 s: longer than UIKit's transitions (~0.35-0.5 s); what animates
             // longer (Settings' screens, after a push) is left to the signatures.
             // Each iteration's autoreleased garbage (XCTest's, the accessibility client's) goes
@@ -1330,7 +1361,7 @@ final class Handler {
             let afterTouch = Touch.confirmed()
             let sn = Date()
             // The app in front as the idle wait found it, when that was a moment ago.
-            let s = autoreleasepool(invoking: { signature(of: waited < 0.02 || kept != nil ? app : nil) })
+            let s = autoreleasepool(invoking: { signature(of: waited < 0.02 || kept != nil ? app : look()) })
             if s == nil { kept = nil }
             snapMs += Date().timeIntervalSince(sn) * 1000
             snaps += 1
@@ -1359,6 +1390,10 @@ final class Handler {
             }
             let total = now.timeIntervalSince(start) * 1000
             if afterTouch && (!changed && total >= Double(noChange) || held) {
+                if kept != nil, let was = keptPid, let active = activePid(), active != was {
+                    drop(for: active)
+                    continue
+                }
                 try? Touch.awaitPending()
                 // The screen it held still on, for the host's next read.
                 settledSignature = last
@@ -1577,7 +1612,16 @@ final class Handler {
                 was = lastStates?[m.id]
             }
             if let was, was != m.state {
-                moving[m.id] = (wasMoving ? movingSince[m.id] : nil) ?? now
+                // Still changing only when it last changed less than a pause ago: its last
+                // change can be a settle ago (a counter tapped once a settle), with no snapshot
+                // between to end its changing, and that one change would then count as changing
+                // all the while: restless, left out, and the settle saw no change (confetti's
+                // third throw).
+                var since: Date? = nil
+                if wasMoving, let s = movingSince[m.id], let at = movedAt[m.id], now.timeIntervalSince(at) < Handler.restlessPauseSeconds {
+                    since = s
+                }
+                moving[m.id] = since ?? now
                 moved[m.id] = now
             } else if wasMoving, let since = movingSince[m.id], let at = movedAt[m.id], now.timeIntervalSince(at) < Handler.restlessPauseSeconds {
                 moving[m.id] = since
@@ -2048,5 +2092,47 @@ enum Touch {
         guard target.responds(to: sel) else { throw AgentError("XCPointerEventPath.\(selector) is missing") }
         typealias Call = @convention(c) (NSObject, Selector, TimeInterval) -> Void
         unsafeBitCast(target.method(for: sel), to: Call.self)(target, sel, offset)
+    }
+}
+
+/// The text drawn on the screen, as Vision reads it in one screenshot: what the host looks in
+/// for a text selector the accessibility tree has not shown by the end of its wait (the host
+/// decides when; this only reads). Each line with its frame in screen points, top left first,
+/// and the screenshot's and Vision's times for the host's trace.
+enum TextRecognition {
+    static func lines() throws -> [String: Any] {
+        let start = Date()
+        let shot = XCUIScreen.main.screenshot()
+        guard let image = shot.image.cgImage ?? UIImage(data: shot.pngRepresentation)?.cgImage else {
+            throw AgentError("recognize: the screenshot has no image")
+        }
+        let shotMs = Int(Date().timeIntervalSince(start) * 1000)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        // The texts are matched as they are written ("TA-BENCH-50", "SIGN IN"): no word guessed.
+        request.usesLanguageCorrection = false
+        let visionStart = Date()
+        let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            // A simulator's Vision can fail to set its model up off the CPU: the CPU then.
+            request.usesCPUOnly = true
+            try handler.perform([request])
+        }
+        let visionMs = Int(Date().timeIntervalSince(visionStart) * 1000)
+        // Vision's boxes are fractions of the image, from its bottom left; the host's units are
+        // points from the top left.
+        let scale = UIScreen.main.scale > 0 ? UIScreen.main.scale : 1
+        let w = Double(image.width) / Double(scale)
+        let h = Double(image.height) / Double(scale)
+        var lines: [[String: Any]] = []
+        for o in request.results ?? [] {
+            guard let best = o.topCandidates(1).first else { continue }
+            let b = o.boundingBox
+            let frame: [Double] = [Double(b.minX) * w, (1 - Double(b.maxY)) * h, Double(b.maxX) * w, (1 - Double(b.minY)) * h]
+            lines.append(["t": best.string, "b": frame])
+        }
+        return ["ok": true, "lines": lines, "shot_ms": shotMs, "vision_ms": visionMs]
     }
 }

@@ -2144,15 +2144,29 @@ fn num(d: &mut WebDevice, js: &str) -> f64 {
     d.evaluate(js).unwrap().as_f64().unwrap_or(f64::NAN)
 }
 
+/// `js`'s number once it is `done`, or what it is after 5 s. A swipe's scroll is the
+/// compositor's: the page's scrollTop has it some frames on, and a busy runner's later than the
+/// two the swipe waits (a macOS one read 27 px short of the top, another a box not yet scrolled).
+fn num_once(d: &mut WebDevice, js: &str, done: impl Fn(f64) -> bool) -> f64 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let n = num(d, js);
+        if done(n) || std::time::Instant::now() > deadline {
+            return n;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+}
+
 #[test]
 fn a_swipe_up_scrolls_the_page_down_by_about_its_length() {
     use virtuoso::device::Lift;
     let Some(mut d) = opened("list.html") else { return };
     d.swipe((300, 600), (300, 200), 300, Lift::Still).unwrap();
-    let y = num(&mut d, "scrollY");
+    let y = num_once(&mut d, "scrollY", |y| y >= 350.0);
     assert!((350.0..=450.0).contains(&y), "scrollY {y}");
     d.swipe((300, 200), (300, 600), 300, Lift::Still).unwrap();
-    assert_eq!(num(&mut d, "scrollY"), 0.0, "and back");
+    assert_eq!(num_once(&mut d, "scrollY", |y| y == 0.0), 0.0, "and back");
 }
 
 #[test]
@@ -2161,11 +2175,14 @@ fn a_swipe_over_a_scrolling_box_scrolls_the_box_not_the_page() {
     let Some(mut d) = opened("list.html") else { return };
     let (x, y) = centre(&mut d, "inner");
     d.swipe((x, y + 60), (x, y - 60), 300, Lift::Still).unwrap();
-    assert!(num(&mut d, "document.getElementById('inner').scrollTop") >= 100.0);
+    let top = num_once(&mut d, "document.getElementById('inner').scrollTop", |t| t >= 100.0);
+    assert!(top >= 100.0, "the box's scrollTop {top}");
+    // Read once the box has its scroll: the page's, had the swipe gone to it, came in the same frame.
     assert_eq!(num(&mut d, "scrollY"), 0.0);
     let (x, y) = centre(&mut d, "wide");
     d.swipe((x + 100, y), (x - 100, y), 300, Lift::Still).unwrap();
-    assert!(num(&mut d, "document.getElementById('wide').scrollLeft") >= 150.0, "sideways too");
+    let left = num_once(&mut d, "document.getElementById('wide').scrollLeft", |l| l >= 150.0);
+    assert!(left >= 150.0, "sideways too: scrollLeft {left}");
 }
 
 #[test]
