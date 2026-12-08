@@ -246,9 +246,13 @@ fn the_home_key_leaves_the_app() {
     fresh(&mut d, SETTINGS);
     wait_for(&mut d, "General", 10).expect("Settings");
     d.press_key(virtuoso::device::Key::Home).unwrap();
-    settled(&mut d);
+    // Settings' front-app lookup is slow, so a settle keeps it (r4 M014); in the background
+    // Settings still answers snapshots, the same each time, and the settle ended on its screen
+    // with no change seen. The settle sees the home screen come in.
+    let s = d.settle(Duration::from_millis(300), Duration::from_secs(5)).unwrap();
     let gone = find(&d.screen().unwrap(), "General").is_none();
-    assert!(gone, "Settings is gone; on screen: {}", seen(&mut d, "home"));
+    assert!(gone, "Settings is gone ({s:?}); on screen: {}", seen(&mut d, "home"));
+    assert!(s.changed && !s.timed_out, "{s:?}");
 }
 
 #[test]
