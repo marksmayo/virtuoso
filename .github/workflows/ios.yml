@@ -74,7 +74,7 @@ jobs:
           echo "UDID=$udid" >> "$GITHUB_ENV"
           echo "Booting $dtype on $rid: $udid"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Tools
         run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet xcodegen
@@ -94,7 +94,7 @@ jobs:
 
       - name: The generated Xcode project
         if: env.PROJECT_STALE == '1'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xcodeproj
           path: agent/ios/VirtuosoAgent.xcodeproj
@@ -107,13 +107,13 @@ jobs:
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/VirtuosoFixture.app
 
       # The Speedrun Bench app (a React Native app) and its flows, as the benchmark runs them.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
           ref: v0.2.11
           path: speedrun
       - id: speedrun-app
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/speedrun.zip
           key: speedrun-app-${{ env.SPEEDRUN_APP }}
@@ -147,7 +147,7 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
       # virtuoso's iOS agent, built once per agent source and Xcode.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/Library/Caches/virtuoso
           key: ios-agent-${{ hashFiles('agent/ios/**') }}-xcode26
@@ -258,7 +258,7 @@ jobs:
 
       - name: Agent logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-agent-logs
           path: |
@@ -271,7 +271,7 @@ jobs:
       # report names the frame.
       - name: Agent crash reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-agent-crashes
           path: |

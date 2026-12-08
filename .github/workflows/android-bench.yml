@@ -34,9 +34,9 @@ jobs:
     outputs:
       groups: ${{ steps.groups.outputs.groups }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Its flows folder alone: all a job reads of speedrun's repository (VIRTUOSO_BENCH_APP_FLOWS).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
           ref: v0.2.11
@@ -65,12 +65,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: apps
           key: android-apps-${{ env.TAM_COMMIT }}-${{ env.SPEEDRUN_APP }}
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: tester-army/e2e
           ref: ${{ env.TAM_COMMIT }}
@@ -89,7 +89,7 @@ jobs:
           corepack enable
           echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ steps.pnpm.outputs.store }}
@@ -113,7 +113,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download bench-app -R hubastard/speedrun -p "$SPEEDRUN_APP" -O apps/speedrun-bench.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-apps
           path: apps
@@ -123,7 +123,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
@@ -146,7 +146,7 @@ jobs:
           out="$PWD/bin/virtuoso-base"
           (cd ../base && sh bench/ci/build-linux.sh "$out")
           echo "A/B base ${{ inputs.ab_base }}: $(git -C ../base rev-parse HEAD); PR: $(git rev-parse HEAD)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binaries
           path: bin
@@ -166,19 +166,19 @@ jobs:
       # The tools to set up (setup-linux.sh): those of the tools input; all when empty.
       BENCH_TOOLS: ${{ inputs.tools }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
           ref: v0.2.11
           path: speedrun
           sparse-checkout: bench/app/flows
           sparse-checkout-cone-mode: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: binaries
           path: target/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: android-apps
           path: ${{ runner.temp }}/apps
@@ -197,7 +197,7 @@ jobs:
             bench/argent/package.json
       # Maestro, maestro-runner and speedrun from their releases, once: GitHub's release
       # downloads time out on and off.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             bench/tools/maestro-2.12.1
@@ -227,7 +227,7 @@ jobs:
           if [ -n "$rev" ]; then echo "key=android-image-linux-android-36-google_apis-x86_64-r$rev" >> "$GITHUB_OUTPUT"; else echo "::warning::sdkmanager --list named no revision of the system image: not cached"; fi
           echo "system image revision: $rev"
       - if: steps.sdk.outputs.key != ''
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ steps.sdk.outputs.dir }}
           key: ${{ steps.sdk.outputs.key }}
@@ -256,14 +256,14 @@ jobs:
           name=$(echo "${{ matrix.group }}" | tr '/,' '__' | cut -c1-60)
           echo "RESULT_NAME=$name" >> "$GITHUB_ENV"
           [ -f results.json ] && mv results.json "results-$name.json" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results-${{ env.RESULT_NAME }}
           path: results-*.json
           if-no-files-found: ignore
       # Each run's whole output, for why one failed (the results keep only its last lines).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: outputs-${{ env.RESULT_NAME }}
@@ -275,7 +275,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: if [ -d ~/.virtuoso/tests ]; then rsync -a --exclude '*.mp4' ~/.virtuoso/tests/ virtuoso-debug/; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: debug-${{ env.RESULT_NAME }}
@@ -288,12 +288,12 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: binaries
           path: target/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: results-*
           path: results
@@ -308,7 +308,7 @@ jobs:
             target/release/virtuoso-bench ab android.json --pr virtuoso | tee report/ab-android.txt
             { echo "### A/B Android, Linux runner (base ${{ inputs.ab_base }})"; echo '```'; cat report/ab-android.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-report
           path: |
