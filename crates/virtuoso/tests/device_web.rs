@@ -3324,8 +3324,10 @@ fn back_on_a_tab_with_history_goes_back_in_it_in_one_wait() {
     let (x, y) = centre(&mut d, "popup");
     d.tap(x, y).unwrap();
     d.settle(std::time::Duration::from_millis(150), std::time::Duration::from_secs(10)).unwrap();
+    // One step more in the tab's history (Safari's tab already has one, back to its opener).
+    let steps = num(&mut d, "history.length");
     d.evaluate("location.hash = 'on'").unwrap();
-    wait_for(&mut d, "history.length === 2");
+    wait_for(&mut d, &format!("history.length === {}", steps + 1.0));
     let before = d.round_trips();
     d.press_key(Key::Back).unwrap();
     assert_eq!(d.round_trips() - before, 1);

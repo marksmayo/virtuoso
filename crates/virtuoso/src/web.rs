@@ -531,6 +531,13 @@ impl WebDevice {
                 if self.page.as_ref().is_some_and(|pg| pg.target == gone || pg.session == gone) {
                     self.page = self.under.pop();
                     self.dialog = None;
+                    // Safari's Back in a tab the page opened closes it and comes back to the
+                    // opener itself (that tab's history has a step back to it): the opener's mark
+                    // for the tab has done its job, as when Back closes the tab here. A failure
+                    // fails nothing (an opener under a dialog runs no script).
+                    if self.browser.is_safari() && self.page.is_some() {
+                        let _ = self.evaluate(CLEAR_OPENED);
+                    }
                 } else {
                     self.under.retain(|pg| pg.target != gone && pg.session != gone);
                 }
@@ -2774,6 +2781,24 @@ mod tests {
         let before = d.round_trips();
         opened_tab_loaded(&mut d).unwrap();
         assert_eq!(d.round_trips(), before, "the page runs no script under its dialog");
+    }
+
+    #[test]
+    fn a_tab_the_page_opened_that_safari_closed_clears_the_openers_mark_for_it() {
+        // Safari's Back in a tab a link or window.open made goes back to the page that opened it,
+        // the tab closed by Safari: the opener's mark for the tab has done its job, as when Back
+        // closes the tab here.
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = sent.clone();
+        let mut d = crate::scripted::safari_device(Box::new(move |m| {
+            seen.lock().unwrap().push((m["sessionId"].clone(), m["params"]["expression"].clone()));
+            vec![crate::scripted::usual(m)]
+        }));
+        d.under.push(Page { target: "first".into(), session: "first".into() });
+        d.page = Some(Page { target: "tab".into(), session: "tab".into() });
+        d.on_event(&json!({"method": "Target.detachedFromTarget", "params": {"sessionId": "tab", "targetId": "tab"}})).unwrap();
+        assert_eq!(d.page.as_ref().map(|p| p.target.as_str()), Some("first"));
+        assert!(sent.lock().unwrap().contains(&(json!("first"), json!(CLEAR_OPENED))), "{:?}", sent.lock().unwrap());
     }
 
     #[test]

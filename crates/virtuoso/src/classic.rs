@@ -111,8 +111,12 @@ impl<D: Driver> Classic<D> {
             self.current = Some(ctx.to_string());
         }
         let r = self.driver.command(method, path, body);
-        if matches!(&r, Err(e) if e.error == HELD) {
-            self.dialog_opened(ctx);
+        match &r {
+            Err(e) if e.error == HELD => self.dialog_opened(ctx),
+            // The tab closed (Safari's Back closes a tab a page opened by itself, whenever it
+            // comes): whether tabs went, told of.
+            Err(e) if e.error == "no such window" => self.look_for_tabs(),
+            _ => {}
         }
         r
     }
@@ -878,6 +882,22 @@ mod tests {
         let n = sent(&c).len();
         c.call(Some("tab-1"), "Runtime.evaluate", json!({"expression": "1"})).unwrap();
         assert_eq!(sent(&c).len(), n + 1);
+    }
+
+    #[test]
+    fn a_tab_found_gone_by_a_call_is_told_of_whenever_it_closed() {
+        // Safari's Back closes a tab a page opened by itself, long after any input: the call that
+        // finds its window gone looks for tabs, and the tab's going is told of.
+        let mut c = cdp(|m, p, _| match (m, p) {
+            ("GET", "/window/handles") => Ok(json!(["tab-1"])),
+            ("POST", "/execute/async") => Err(WdError::new("no such window", "")),
+            _ => Ok(Value::Null),
+        });
+        c.transport_mut().handles = vec!["tab-1".into(), "tab-2".into()];
+        // (Its call answers nothing, as Chrome's does on a tab that went meanwhile.)
+        assert_eq!(c.call(Some("tab-2"), "Runtime.evaluate", json!({"expression": "1"})).unwrap(), Value::Null);
+        assert_eq!(c.queued_event().unwrap(), json!({"method": "Target.detachedFromTarget", "params": {"sessionId": "tab-2", "targetId": "tab-2"}}));
+        assert_eq!(c.transport().current, None);
     }
 
     #[test]
