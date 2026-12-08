@@ -1693,6 +1693,24 @@ fn a_step_is_told_an_escaped_literal_the_next_step_waits_to_see() {
 }
 
 #[test]
+fn a_step_is_told_no_text_when_the_next_lookup_asks_for_more_than_a_text() {
+    // A lookup with more than its text (here, enabled) may not match the first element that
+    // shows the text, so the settle before it gets no text to end on.
+    let mut d = FakeDevice::new();
+    d.add_screen("pad", FakeScreen::new(vec![node("Pad", [0, 0, 1080, 100]), node("Done", [0, 100, 1080, 200])]));
+    d.show("pad");
+    passes(
+        &mut d,
+        r#"- tapOn: Pad
+- assertVisible:
+    text: Done
+    enabled: true
+"#,
+    );
+    assert_eq!(d.expects, vec![None::<String>, None]);
+}
+
+#[test]
 fn an_ios_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet_too() {
     // As on Android: it moves only the caret (Tester Army's onboarding taps its focused fields
     // three times, 0.2 s each of waiting for a change that never comes).
