@@ -797,8 +797,9 @@ const PROBE: &str = "<!doctype html><title>Probe</title><p id=greeting>hello</p>
 fn a_launched_chrome_is_ready_after_one_wait_on_it() {
     // The tabs it has and the news of new ones, asked together (its version only when asked).
     let Some(d) = device() else { return };
-    // Firefox first opens its BiDi session and subscribes to the events: two more.
-    assert_eq!(d.round_trips(), if on_firefox() { 3 } else { 1 });
+    // Firefox first opens its BiDi session: one more. Its subscription to the events goes in
+    // the same batch as the tabs, at no extra wait.
+    assert_eq!(d.round_trips(), if on_firefox() { 2 } else { 1 });
 }
 
 #[test]
