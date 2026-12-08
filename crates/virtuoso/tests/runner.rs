@@ -1240,6 +1240,44 @@ fn a_check_after_a_tap_waits_the_whole_condition_timeout_again() {
     assert!(start.elapsed() >= std::time::Duration::from_millis(550), "only {:?}", start.elapsed());
 }
 
+/// How long a check for an absent popup takes when `between` runs after a first check has
+/// used up the whole condition timeout (300 ms).
+fn a_second_check_after(between: &str) -> std::time::Duration {
+    let mut d = app();
+    let flow = parse_flow(
+        &format!("appId: a\n---\n- runFlow:\n    when:\n      visible: Cookies\n    commands:\n      - back\n{between}- runFlow:\n    when:\n      visible: Promo\n    commands:\n      - back\n"),
+        None,
+    )
+    .unwrap();
+    let r = Runner::new(&mut d, with_condition_timeout(300)).run_flow(&flow);
+    assert_eq!(r.status, FlowStatus::Passed, "{between}: {:?}", r.error);
+    // The last top-level step is the second check.
+    r.steps.iter().rev().find(|s| s.depth == 1).unwrap().duration
+}
+
+#[test]
+fn a_check_after_a_command_maestro_does_not_count_as_a_change_shares_the_window_before() {
+    // Maestro (Orchestra.kt, executeCommand) restarts an optional lookup's window only after a
+    // command whose handler returns "mutating": setPermissions, clearKeychain, setClipboard,
+    // startRecording and stopRecording return false.
+    for between in [
+        "- setPermissions:\n    permissions:\n      camera: allow\n",
+        "- clearKeychain\n",
+        "- setClipboard: hello\n",
+        "- startRecording: clip\n- stopRecording\n",
+    ] {
+        let took = a_second_check_after(between);
+        assert!(took < std::time::Duration::from_millis(150), "after {between:?} the check took {took:?}");
+    }
+}
+
+#[test]
+fn a_check_after_wait_for_animation_to_end_waits_a_fresh_window() {
+    // Maestro's waitForAnimationToEnd returns true ("mutating"), so the window starts again.
+    let took = a_second_check_after("- waitForAnimationToEnd\n");
+    assert!(took >= std::time::Duration::from_millis(250), "only {took:?}");
+}
+
 #[test]
 fn a_tap_under_a_loading_overlay_waits_for_it_to_go() {
     let key = || node("1", [60, 650, 360, 780]).goes_to("next digit");
