@@ -917,6 +917,8 @@ fn cpu_split() -> String {
         // SAFETY: rusage is plain data, filled by getrusage for this process.
         let mut u: libc::rusage = unsafe { std::mem::zeroed() };
         unsafe { libc::getrusage(who, &mut u) };
+        // On Linux both fields are already i64; macOS's tv_usec is an i32, so the casts stay.
+        #[allow(clippy::unnecessary_cast)]
         let t = |v: libc::timeval| v.tv_sec as i64 * 1000 + v.tv_usec as i64 / 1000;
         (t(u.ru_utime), t(u.ru_stime), u.ru_maxrss as i64)
     };
