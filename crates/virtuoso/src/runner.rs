@@ -214,7 +214,9 @@ impl<'a> Runner<'a> {
             self.dev.next_step_types(next.is_some_and(types));
             self.dev.next_step_expects(next.and_then(expected_text));
             let outcome = self.exec(&step.cmd, step.optional);
-            if may_change_the_app(&step.cmd) {
+            // As in Maestro, only a command that completes: one skipped by its condition, or
+            // one that failed (optional or not), leaves the window where it was.
+            if matches!(outcome, Ok(Outcome::Done)) && may_change_the_app(&step.cmd) {
                 self.last_change = Instant::now();
             }
             self.depth -= 1;

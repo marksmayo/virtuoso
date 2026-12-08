@@ -1745,3 +1745,41 @@ fn a_swipe_from_an_element_is_traced_with_its_frame_points_and_screen() {
     assert!(ends((201, 0)).ends_with("(ends on the top edge)"));
     assert!(ends((201, 874)).ends_with("(ends on the bottom edge)"));
 }
+
+/// How long a check for an absent popup takes when `between` runs after a first check that
+/// used up the whole condition timeout (300 ms), and the flow's result.
+fn the_check_after(between: &str) -> (FlowStatus, std::time::Duration) {
+    let mut d = app();
+    let flow = parse_flow(
+        &format!("appId: a\n---\n- runFlow:\n    when:\n      visible: Cookies\n    commands:\n      - back\n{between}- runFlow:\n    when:\n      visible: Promo\n    commands:\n      - back\n"),
+        None,
+    )
+    .unwrap();
+    let r = Runner::new(&mut d, with_condition_timeout(300)).run_flow(&flow);
+    // The last top-level step is the second check.
+    (r.status, r.steps.iter().rev().find(|s| s.depth == 1).unwrap().duration)
+}
+
+#[test]
+fn a_command_skipped_by_its_when_does_not_restart_the_window() {
+    // Maestro (Orchestra.kt, executeCommand) sets timeMsOfLastInteraction only when a command's
+    // handler returns; a skipped command throws CommandSkipped first.
+    let (status, took) = the_check_after("- runScript:\n    file: never.js\n    when:\n      true: ${false}\n");
+    assert_eq!(status, FlowStatus::Passed);
+    assert!(took < std::time::Duration::from_millis(150), "the check took {took:?}");
+}
+
+#[test]
+fn an_optional_command_that_fails_does_not_restart_the_window() {
+    // A failed command throws before Maestro sets timeMsOfLastInteraction, optional or not.
+    let (status, took) = the_check_after("- tapOn:\n    text: Missing\n    optional: true\n");
+    assert_eq!(status, FlowStatus::Passed);
+    assert!(took < std::time::Duration::from_millis(150), "the check took {took:?}");
+}
+
+#[test]
+fn a_mutating_command_that_completes_restarts_the_window() {
+    let (status, took) = the_check_after("- back\n");
+    assert_eq!(status, FlowStatus::Passed);
+    assert!(took >= std::time::Duration::from_millis(250), "only {took:?}");
+}
