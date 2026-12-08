@@ -192,6 +192,26 @@ fn a_settle_ends_once_the_text_the_next_step_waits_for_shows() {
 }
 
 #[test]
+fn a_settle_before_a_step_waiting_for_an_id_ends_once_an_element_with_it_shows() {
+    // As for a text, by id (the guest tap before `extendedWaitUntil: id: tab-home`): rows keep
+    // coming for two seconds after the element with id `started` shows, and the settle ends with
+    // it on screen, not once the rows stop.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Loading");
+    let (x, y) = wait_for(&mut d, "Start", 10).expect("the loading screen");
+    settled(&mut d);
+    d.next_step_expects_id(Some("started"));
+    let start = std::time::Instant::now();
+    let s = d.act_and_settle(virtuoso::device::Act::Tap(x, y), Duration::from_millis(300), Duration::from_secs(10));
+    let took = start.elapsed();
+    d.next_step_expects_id(None);
+    let s = s.unwrap();
+    assert!(!s.timed_out && took < Duration::from_millis(1200), "settled in {took:?}: {s:?}");
+    assert!(d.screen().unwrap().elements.iter().any(|e| e.id == "started"), "{}", seen(&mut d, "started-id"));
+}
+
+#[test]
 fn a_screenshot_is_a_png() {
     let Some(mut d) = device() else { return };
     let png = d.screenshot().unwrap();

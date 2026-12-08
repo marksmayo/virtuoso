@@ -79,7 +79,7 @@ struct CounterScreen: View {
 }
 
 /// A screen that says it started at once, then keeps loading rows for two seconds: a settle
-/// held until it goes quiet waits the rows out; one for "Started" need not.
+/// held until it goes quiet waits the rows out; one for "Started" (or its id) need not.
 struct LoadingScreen: View {
     @State private var started = false
     @State private var rows: [Int] = []
@@ -95,7 +95,7 @@ struct LoadingScreen: View {
                     }
                 }
             }
-            if started { Text("Started") }
+            if started { Text("Started").accessibilityIdentifier("started") }
             ForEach(rows, id: \.self) { Text("Loaded \($0)") }
         }
         .navigationTitle("Loading")

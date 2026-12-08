@@ -135,6 +135,8 @@ pub struct FakeDevice {
     pub next_reads: Vec<bool>,
     /// And the text that one waits to see, when it is a plain text.
     pub expects: Vec<Option<String>>,
+    /// And the id that one waits to see, when it names a literal one.
+    pub expected_ids: Vec<Option<String>>,
     /// Each read shows the other of these two (bounds that come back a pixel apart).
     flicker: Option<(String, String)>,
     /// The text drawn on the screen, as recognition finds it in a screenshot; `None`: the device
@@ -178,6 +180,7 @@ impl FakeDevice {
             next_types: vec![],
             next_reads: vec![],
             expects: vec![],
+            expected_ids: vec![],
             flicker: None,
             drawn: None,
             coasting: None,
@@ -362,6 +365,10 @@ impl Device for FakeDevice {
 
     fn next_step_expects(&mut self, text: Option<&str>) {
         self.expects.push(text.map(String::from));
+    }
+
+    fn next_step_expects_id(&mut self, id: Option<&str>) {
+        self.expected_ids.push(id.map(String::from));
     }
 
     fn mark(&mut self) -> Result<()> {

@@ -725,6 +725,49 @@ fn a_settle_before_a_step_that_waits_for_a_text_ends_once_it_shows() {
 }
 
 #[test]
+fn a_settle_before_a_step_that_waits_for_an_id_ends_once_it_shows() {
+    // The guest tap before `extendedWaitUntil: id: tab-home`: the agent is told the id, alongside
+    // any text, in every settle (a checked tap's too), and ends the settle once an element with
+    // it shows. Told none, it sends none.
+    let _one = serial();
+    let (mut d, log) = device("untilid", Duration::ZERO, |req| match req["op"].as_str() {
+        Some("screen") => front("com.app", 3),
+        Some("settle") => r#"{"ok":true,"changed":true,"timedOut":false}"#.to_string(),
+        Some("tap") if req["ifSeq"] == 3 => r#"{"ok":true,"tapped":true,"busy":false,"changed":true,"timedOut":false,"seq":8,"windows":[{"pkg":"com.app","type":1}],"nodes":[{"d":0,"k":"Application","b":[0,0,390,844]}]}"#.to_string(),
+        _ => ok(req),
+    });
+    let (quiet, timeout) = (Duration::from_millis(300), Duration::from_secs(5));
+    let s = d.fresh_screen().unwrap();
+    d.next_step_expects_id(Some("tab-home"));
+    d.tap_if_unchanged_and_settle(&s, 5, 5, quiet, timeout).unwrap().expect("tapped");
+    d.settle(quiet, timeout).unwrap();
+    d.next_step_expects(Some("Alex"));
+    d.next_step_expects_id(Some("profile-name"));
+    d.act_and_settle(virtuoso::device::Act::Tap(10, 10), quiet, timeout).unwrap();
+    d.next_step_expects(None);
+    d.next_step_expects_id(None);
+    d.settle(quiet, timeout).unwrap();
+    let settles: Vec<(Value, Value)> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|s| match s.req["op"].as_str() {
+            Some("settle") => Some(&s.req),
+            Some("tap") => s.req.get("settle"),
+            _ => None,
+        })
+        .map(|r| (r["untilId"].clone(), r["until"].clone()))
+        .collect();
+    let want = vec![
+        (Value::from("tab-home"), Value::Null),
+        (Value::from("tab-home"), Value::Null),
+        (Value::from("profile-name"), Value::from("Alex")),
+        (Value::Null, Value::Null),
+    ];
+    assert_eq!(settles, want);
+}
+
+#[test]
 fn a_link_into_the_app_settles_with_no_quiet_wait_of_its_own() {
     // XCTest's open(url) returns once the app is active and idle: a screen the link already
     // drew is settled on at once, not after 300 ms more of nothing changing. A change still

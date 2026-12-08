@@ -77,7 +77,7 @@ final class Handler {
                 try tap(r, count: 1, in: read.app)
                 // The settle after it, when the host sent one: no round trip between.
                 if let s = r["settle"] as? [String: Any] {
-                    return (settle(noChange: int(s, "nochange"), timeout: int(s, "timeout"), ifNot: seq(s, "ifNot"), focus: s["focus"] as? Bool ?? false, until: s["until"] as? String, tapped: touchedBusy), nil)
+                    return (settle(noChange: int(s, "nochange"), timeout: int(s, "timeout"), ifNot: seq(s, "ifNot"), focus: s["focus"] as? Bool ?? false, until: s["until"] as? String, untilId: s["untilId"] as? String, tapped: touchedBusy), nil)
                 }
                 return (touchedBusy ? Handler.busyReply : Handler.notBusyReply, nil)
             }
@@ -151,7 +151,7 @@ final class Handler {
         case "recognize":
             return (try TextRecognition.lines(), nil)
         case "settle":
-            return (settle(noChange: int(r, "nochange"), timeout: int(r, "timeout"), ifNot: seq(r, "ifNot"), focus: r["focus"] as? Bool ?? false, until: r["until"] as? String), nil)
+            return (settle(noChange: int(r, "nochange"), timeout: int(r, "timeout"), ifNot: seq(r, "ifNot"), focus: r["focus"] as? Bool ?? false, until: r["until"] as? String, untilId: r["untilId"] as? String), nil)
         case "openURL":
             try openURL(r)
             return (ok, nil)
@@ -1265,8 +1265,10 @@ final class Handler {
     /// `until`: the text the next step waits to see. Once the screen changed, it is settled as
     /// soon as an element on screen says it (its label or value, in any case): the step's own
     /// lookup decides, and a screen still loading around it need not hold still first.
-    private func settle(noChange: Int, timeout: Int, ifNot: UInt64?, focus: Bool = false, until: String? = nil, tapped busyTap: Bool? = nil) -> [String: Any] {
-        var reply = settleReply(noChange: noChange, timeout: timeout, ifNot: ifNot, focus: focus, until: until, tap: busyTap.map { ",\"tapped\":true,\"busy\":\($0)" } ?? "")
+    /// `untilId`: the id the next step waits to see; as `until`, once an element on screen has it
+    /// (the step's own lookup still checks its text and state).
+    private func settle(noChange: Int, timeout: Int, ifNot: UInt64?, focus: Bool = false, until: String? = nil, untilId: String? = nil, tapped busyTap: Bool? = nil) -> [String: Any] {
+        var reply = settleReply(noChange: noChange, timeout: timeout, ifNot: ifNot, focus: focus, until: until, untilId: untilId, tap: busyTap.map { ",\"tapped\":true,\"busy\":\($0)" } ?? "")
         if let busyTap, reply["framed"] == nil {
             reply["tapped"] = true
             reply["busy"] = busyTap
@@ -1277,7 +1279,7 @@ final class Handler {
     /// The settle; `tap` goes at the end of a reply that carries a screen.
     /// `focus`: typing comes next, which waits for a focused field itself; the settle ends once
     /// the screen has changed and a field has the keyboard, not after the keyboard has slid in.
-    private func settleReply(noChange: Int, timeout: Int, ifNot: UInt64?, focus: Bool = false, until: String?, tap: String) -> [String: Any] {
+    private func settleReply(noChange: Int, timeout: Int, ifNot: UInt64?, focus: Bool = false, until: String?, untilId: String?, tap: String) -> [String: Any] {
         let start = Date()
         // From the screen last seen (the host's read before the action, or the last settle's
         // end): a snapshot of its own would cost as much again.
@@ -1371,8 +1373,10 @@ final class Handler {
                 changed = true
                 last = s
                 changedAt = now
-                // The next step's text on screen: no need to wait for the rest to hold still.
-                if let until, let (snapshot, _) = lastSnapshot, Handler.shows(until, in: snapshot) {
+                // The next step's text, or an element with its id, on screen: no need to wait for
+                // the rest to hold still.
+                if until != nil || untilId != nil, let (snapshot, _) = lastSnapshot,
+                   until.map({ Handler.shows($0, in: snapshot) }) == true || untilId.map({ Handler.has(id: $0, in: snapshot) }) == true {
                     // Once what animates has ended (XCTest's idle wait, capped): the text can show
                     // as a screen pops, and a pop that fades (Reduce Motion) takes no touch until
                     // it is done (speedrun's Profile: Sign out tapped mid-fade was dropped).
@@ -1445,6 +1449,20 @@ final class Handler {
             return e.children.contains(where: says)
         }
         return says(s)
+    }
+
+    /// Whether an element of the snapshot that shows on screen has the accessibility identifier
+    /// `id` (the whole of it, as the host's lookup reads an iOS id).
+    static func has(id: String, in s: XCUIElementSnapshot) -> Bool {
+        let screen = s.frame
+        func with(_ e: XCUIElementSnapshot) -> Bool {
+            if e.elementType != .application, e.identifier == id {
+                let f = e.frame
+                if f.width > 0, f.height > 0, f.intersects(screen) { return true }
+            }
+            return e.children.contains(where: with)
+        }
+        return with(s)
     }
 
     /// How long a screen that changed must read the same to hold still.

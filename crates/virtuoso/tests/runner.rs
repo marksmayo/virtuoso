@@ -1749,6 +1749,66 @@ fn a_step_is_told_no_text_when_the_next_lookup_asks_for_more_than_a_text() {
 }
 
 #[test]
+fn a_step_is_told_the_id_the_next_step_waits_to_see() {
+    // Every speedrun app flow's guest tap waits for `id: tab-home` next: on iOS its settle took
+    // ~2.35 s, almost all of it waiting for the home screen to stop changing, with tab-home long
+    // there. The settle may end once an element with the id shows; the step's own lookup still
+    // checks the rest (its text, its state). An id that is a pattern or a variable tells nothing,
+    // and nor does a tap or an `assertNotVisible`.
+    let mut d = FakeDevice::new();
+    d.add_screen(
+        "home",
+        FakeScreen::new(vec![
+            node("Guest", [0, 100, 1080, 200]).id("guest"),
+            node("Home", [0, 300, 540, 400]).id("tab-home"),
+            node("Alex", [0, 500, 1080, 600]).id("profile-name"),
+            node("Total (3)", [0, 700, 1080, 800]).id("cart(3)"),
+        ]),
+    );
+    d.show("home");
+    passes(
+        &mut d,
+        r#"- tapOn:
+    id: guest
+- extendedWaitUntil:
+    visible:
+      id: tab-home
+    timeout: 10000
+- tapOn:
+    id: guest
+- assertVisible:
+    id: profile-name
+    text: Alex
+- assertVisible:
+    id: profile-.*
+- assertVisible:
+    id: profile-name
+    enabled: true
+- assertVisible:
+    id: 'cart\(3\)'
+- assertNotVisible:
+    id: gone
+- tapOn:
+    id: guest
+"#,
+    );
+    let want: Vec<Option<String>> = vec![
+        Some("tab-home".into()),
+        None,
+        Some("profile-name".into()),
+        None,
+        Some("profile-name".into()),
+        Some("cart(3)".into()),
+        None,
+        None,
+        None,
+    ];
+    assert_eq!(d.expected_ids, want);
+    // The text hint is as it was: only for a plain text.
+    assert!(d.expects.iter().all(Option::is_none), "{:?}", d.expects);
+}
+
+#[test]
 fn an_ios_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet_too() {
     // As on Android: it moves only the caret (Tester Army's onboarding taps its focused fields
     // three times, 0.2 s each of waiting for a change that never comes).
