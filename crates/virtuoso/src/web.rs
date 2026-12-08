@@ -328,6 +328,11 @@ impl WebDevice {
         Ok(())
     }
 
+    /// Safari on the Mac, through safaridriver, driven over WebDriver classic.
+    pub fn launch_safari() -> Result<WebDevice> {
+        WebDevice::on(Browser::safari()?, true)
+    }
+
     /// A Chrome of its own, emulating `phone` if any. Headless, its window is the phone's size:
     /// a desktop's behind a phone's screen is drawn for nothing (the page sees the phone either
     /// way). A window to watch keeps a desktop's, the phone's screen in it.
@@ -356,8 +361,8 @@ impl WebDevice {
         // page opened there was gone. A tab of the flow's own is opened instead.)
         let spare = infos.iter().find(|t| launched && !browser.is_firefox() && t["type"] == "page" && t["url"] == "about:blank").and_then(|t| t["targetId"].as_str().map(String::from));
         // A context per flow is Chrome's (see `flow_contexts`): Firefox's first page stall was
-        // never measured, nor its contexts driven.
-        let contexts = launched && !browser.is_firefox() && flow_contexts(std::env::consts::OS);
+        // never measured, nor its contexts driven, and WebDriver classic (Safari) has none.
+        let contexts = launched && !browser.is_webdriver() && flow_contexts(std::env::consts::OS);
         Ok(WebDevice { browser, page: None, last_navigation: None, under: Vec::new(), dialog: None, last: None, known, worlds: Default::default(), viewport: None, phone: None, android: None, view: (0.0, 0.0, false), ahead: None, recording: None, typed: false, next_types: false, tapped: false, spare, launched, contexts, context: None, granted: Vec::new(), been_nowhere: launched, batched_drags: true, next_reads: false, settled_read: None, read_at: None, watch: None, launch_split: None, launch_untold: false, confirm_input: false, unconfirmed: false, opening: None, firefox: None, wait_scrolls: false, scroll_base: None })
     }
 
@@ -409,9 +414,9 @@ impl WebDevice {
 
     /// Whether the flow's tabs open in a browser context of their own, in a Chrome virtuoso
     /// launched (by default on the systems `flow_contexts` names), before its first launch: the
-    /// tests run that way on every system. Never a Firefox's (see `on`).
+    /// tests run that way on every system. Never a Firefox's or a Safari's (see `on`).
     pub fn use_flow_contexts(&mut self, on: bool) {
-        self.contexts = self.launched && on && !self.browser.is_firefox();
+        self.contexts = self.launched && on && !self.browser.is_webdriver();
     }
 
     /// Calls on the page sent at once (see `Cdp::calls`): the last one's result.
@@ -493,8 +498,9 @@ impl WebDevice {
                 calls.extend(self.screen_calls());
                 self.browser.cdp.calls(Some(session.as_str()), &calls, &|_| false)?;
                 // Firefox tells of the tab while it is still on its blank first document, its
-                // page not yet answered: a read there is of nothing.
-                if self.browser.is_firefox() && p["targetInfo"]["url"] == "about:blank" {
+                // page not yet answered: a read there is of nothing. Safari tells not what the
+                // tab holds: its page is waited for too (its transport tells of the load).
+                if (self.browser.is_firefox() && p["targetInfo"]["url"] == "about:blank") || self.browser.is_safari() {
                     self.opening = Some((session.clone(), Instant::now()));
                 }
                 if let Some(old) = self.page.replace(Page { target, session }) {
@@ -525,6 +531,13 @@ impl WebDevice {
                 if self.page.as_ref().is_some_and(|pg| pg.target == gone || pg.session == gone) {
                     self.page = self.under.pop();
                     self.dialog = None;
+                    // Safari's Back in a tab the page opened closes it and comes back to the
+                    // opener itself (that tab's history has a step back to it): the opener's mark
+                    // for the tab has done its job, as when Back closes the tab here. A failure
+                    // fails nothing (an opener under a dialog runs no script).
+                    if self.browser.is_safari() && self.page.is_some() {
+                        let _ = self.evaluate(CLEAR_OPENED);
+                    }
                 } else {
                     self.under.retain(|pg| pg.target != gone && pg.session != gone);
                 }
@@ -1426,6 +1439,14 @@ fn screen_calls(phone: Option<&Phone>, viewport: Option<(i32, i32)>, firefox: bo
     calls
 }
 
+/// Whether a settle after a tap skips the quiet: with a lookup next, in a desktop Chrome, which
+/// answers a click once the page has handled it. Not on a device, where a finger's click comes
+/// after the touch is answered, nor over WebDriver (Firefox, Safari), whose click was never
+/// measured to come back handled.
+fn tap_skips_quiet(tapped: bool, next_reads: bool, on_device: bool, webdriver: bool) -> bool {
+    tapped && next_reads && !on_device && !webdriver
+}
+
 /// What `--device` names on the web.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -1433,6 +1454,8 @@ pub enum Target {
     Chrome,
     /// The Firefox installed where virtuoso looks (or VIRTUOSO_FIREFOX), over WebDriver BiDi.
     Firefox,
+    /// Safari on the Mac, through safaridriver, over WebDriver classic.
+    Safari,
     /// A browser already running, by its WebSocket.
     Attach(String),
     /// A Chrome at this path.
@@ -1446,6 +1469,8 @@ pub fn target(device: &str) -> Target {
         Target::Chrome
     } else if device.eq_ignore_ascii_case("firefox") {
         Target::Firefox
+    } else if device.eq_ignore_ascii_case("safari") {
+        Target::Safari
     } else if device.eq_ignore_ascii_case("android") {
         Target::Android(None)
     } else if let Some(serial) = device.strip_prefix("android:") {
@@ -1736,6 +1761,7 @@ pub fn connect_as(device: &str, headless: bool, phone: Option<Phone>) -> Result<
         Target::Chrome => return WebDevice::launch_as(&crate::chrome::find_chrome()?, headless, phone),
         Target::Path(p) => return WebDevice::launch_as(Path::new(&p), headless, phone),
         Target::Firefox => return WebDevice::launch_firefox_as(&crate::firefox::find_firefox()?, headless, phone),
+        Target::Safari => WebDevice::launch_safari()?,
         Target::Attach(url) => WebDevice::attach(&url)?,
         Target::Android(serial) => {
             let pkg = android_browser(std::env::var("VIRTUOSO_ANDROID_BROWSER").ok().as_deref())?;
@@ -1940,8 +1966,9 @@ impl Device for WebDevice {
         // one wait a click, where each alone was a round trip.
         let m = "Input.dispatchMouseEvent";
         let mut batch = vec![(m, mouse_params("mouseMoved", x, y, 0))];
-        // Firefox counts a double click's clicks within one sequence of actions: one send.
-        let together = self.browser.is_firefox();
+        // Firefox (and Safari) count a double click's clicks within one sequence of WebDriver
+        // actions: one send.
+        let together = self.browser.is_webdriver();
         for n in 1..=count.max(1) {
             if n > 1 && !together {
                 self.page_calls(&batch)?;
@@ -1981,8 +2008,9 @@ impl Device for WebDevice {
         let t = "Input.dispatchTouchEvent";
         // Firefox: a touch reaches the page's handlers but scrolls nothing, and its times are
         // Firefox's own. What takes drags is swiped in real time (below); the rest is scrolled
-        // as a scroll's drag is, by script. (Some(whether it takes drags) on Firefox.)
-        let firefox_drag = if self.browser.is_firefox() && end != Lift::Cancel { Some(self.takes_drags(from)?.is_some()) } else { None };
+        // as a scroll's drag is, by script. (Some(whether it takes drags) on Firefox.) Safari on
+        // the Mac takes no touch at all: its finger is the mouse, and it goes the same way.
+        let firefox_drag = if self.browser.is_webdriver() && end != Lift::Cancel { Some(self.takes_drags(from)?.is_some()) } else { None };
         // A swipe takes its time (a scroll's drag, cancelled, need not): a script's scroll is
         // over at once, so the rest is waited.
         let began = Instant::now();
@@ -2130,8 +2158,8 @@ impl Device for WebDevice {
     fn drag(&mut self, from: (i32, i32), to: (i32, i32), hold_ms: u64, move_ms: u64) -> Result<()> {
         self.typed = false;
         self.tapped = false;
-        if self.browser.is_firefox() {
-            // Firefox starts no HTML5 drag and drop from WebDriver's input: a draggable element's
+        if self.browser.is_webdriver() {
+            // Firefox (and Safari) start no HTML5 drag and drop from WebDriver's input: a draggable element's
             // drag is its drag events, sent in the page (with one DataTransfer, as a browser's).
             let js = format!("({HTML5_DRAG_JS})({}, {}, {}, {})", from.0, from.1, to.0, to.1);
             if self.evaluate(&js)? == json!(true) {
@@ -2313,15 +2341,13 @@ impl Device for WebDevice {
     /// order, each handled before the next, so only the work they started (requests, timers,
     /// animations) is waited for; a lookup polls for what it wants itself. So does a tap with a
     /// lookup next in a desktop Chrome, which answers a click once the page has handled it (not
-    /// Firefox).
+    /// Firefox or Safari).
     fn settle(&mut self, no_change: Duration, timeout: Duration) -> Result<Settled> {
         // Typing with typing or a lookup next: the page has handled each key before the next
         // goes, and a lookup polls for what it wants itself.
         let typing_on = std::mem::take(&mut self.typed) && (self.next_types || self.next_reads);
-        // A tap with a lookup next, likewise. Not on a device, where a finger's click comes
-        // after the touch is answered, nor in Firefox, whose click was never measured to come
-        // back handled.
-        let tap_then_look = std::mem::take(&mut self.tapped) && self.next_reads && self.android.is_none() && !self.browser.is_firefox();
+        // A tap with a lookup next, likewise (see `tap_skips_quiet`).
+        let tap_then_look = tap_skips_quiet(std::mem::take(&mut self.tapped), self.next_reads, self.android.is_some(), self.browser.is_webdriver());
         let no_change = if typing_on || tap_then_look { Duration::ZERO } else { no_change.min(web_quiet(self.android.is_some())) };
         let deadline = Instant::now() + timeout;
         let mut changed = false;
@@ -2526,8 +2552,8 @@ impl Device for WebDevice {
         if self.been_nowhere {
             return Ok(());
         }
-        if self.browser.is_firefox() {
-            // WebDriver BiDi clears cookies alone: the rest of what the site stored is cleared
+        if self.browser.is_webdriver() {
+            // WebDriver (BiDi and classic) clears cookies alone: the rest of what the site stored is cleared
             // from a page of its own origin (a path the site has no page for), before the flow's
             // page loads.
             // A dialog that page opens (a "not found" alert) is dismissed, and the clearing is
@@ -2758,6 +2784,35 @@ mod tests {
         let before = d.round_trips();
         opened_tab_loaded(&mut d).unwrap();
         assert_eq!(d.round_trips(), before, "the page runs no script under its dialog");
+    }
+
+    #[test]
+    fn a_tab_the_page_opened_that_safari_closed_clears_the_openers_mark_for_it() {
+        // Safari's Back in a tab a link or window.open made goes back to the page that opened it,
+        // the tab closed by Safari: the opener's mark for the tab has done its job, as when Back
+        // closes the tab here.
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = sent.clone();
+        let mut d = crate::scripted::safari_device(Box::new(move |m| {
+            seen.lock().unwrap().push((m["sessionId"].clone(), m["params"]["expression"].clone()));
+            vec![crate::scripted::usual(m)]
+        }));
+        d.under.push(Page { target: "first".into(), session: "first".into() });
+        d.page = Some(Page { target: "tab".into(), session: "tab".into() });
+        d.on_event(&json!({"method": "Target.detachedFromTarget", "params": {"sessionId": "tab", "targetId": "tab"}})).unwrap();
+        assert_eq!(d.page.as_ref().map(|p| p.target.as_str()), Some("first"));
+        assert!(sent.lock().unwrap().contains(&(json!("first"), json!(CLEAR_OPENED))), "{:?}", sent.lock().unwrap());
+    }
+
+    #[test]
+    fn a_tab_the_page_opened_in_safari_is_waited_for_until_its_page_has_loaded() {
+        // Safari tells not what a new tab holds (blank until its page answers): its page is
+        // waited for, as Firefox's blank one is (the transport tells of its load).
+        let mut d = crate::scripted::safari_device(Box::new(|m| vec![crate::scripted::usual(m)]));
+        d.page = Some(Page { target: "first".into(), session: "first".into() });
+        d.on_event(&json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "tab", "type": "page", "url": ""}}})).unwrap();
+        assert_eq!(d.page.as_ref().map(|p| p.target.as_str()), Some("tab"));
+        assert_eq!(d.opening.as_ref().map(|(s, _)| s.as_str()), Some("tab"));
     }
 
     #[test]
@@ -3032,6 +3087,12 @@ mod tests {
         assert_eq!(target("Chrome"), Target::Chrome);
         assert_eq!(target("ws://127.0.0.1:9222/devtools/browser/x"), Target::Attach("ws://127.0.0.1:9222/devtools/browser/x".into()));
         assert_eq!(target("/opt/chrome/chrome"), Target::Path("/opt/chrome/chrome".into()));
+    }
+
+    #[test]
+    fn safari_names_the_macs_safari_through_safaridriver() {
+        assert_eq!(target("safari"), Target::Safari);
+        assert_eq!(target("Safari"), Target::Safari);
     }
 
     #[test]
@@ -3396,6 +3457,26 @@ mod tests {
         let mut d = crate::scripted::device(false, Box::new(|m| vec![crate::scripted::usual(m)]));
         d.use_flow_contexts(true);
         assert!(d.contexts, "a Chrome virtuoso launched does");
+    }
+
+    #[test]
+    fn a_safari_runs_no_flow_in_a_context_of_its_own_even_when_asked_to() {
+        // Nor Safari's: WebDriver classic has no browser contexts.
+        let mut d = crate::scripted::safari_device(Box::new(|m| vec![crate::scripted::usual(m)]));
+        assert!(!d.contexts);
+        d.use_flow_contexts(true);
+        assert!(!d.contexts);
+    }
+
+    #[test]
+    fn a_tap_with_a_lookup_next_skips_the_quiet_in_a_desktop_chrome_alone() {
+        // Chrome answers a click once the page has handled it; Firefox's and Safari's clicks
+        // (WebDriver's actions) were never measured to, nor a device's finger.
+        assert!(tap_skips_quiet(true, true, false, false));
+        assert!(!tap_skips_quiet(true, true, false, true), "WebDriver");
+        assert!(!tap_skips_quiet(true, true, true, false), "a device");
+        assert!(!tap_skips_quiet(true, false, false, false), "no lookup next");
+        assert!(!tap_skips_quiet(false, true, false, false), "no tap");
     }
 
     #[test]

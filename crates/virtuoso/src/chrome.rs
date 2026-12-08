@@ -93,6 +93,15 @@ impl<T: Transport> Cdp<T> {
         }
     }
 
+    /// What carries its messages.
+    pub fn transport(&self) -> &T {
+        &self.transport
+    }
+
+    pub fn transport_mut(&mut self) -> &mut T {
+        &mut self.transport
+    }
+
     /// The next event already read, without waiting for another.
     pub fn queued_event(&mut self) -> Option<Value> {
         self.events.pop_front()
@@ -418,6 +427,11 @@ pub struct Browser {
     _firefox: Option<crate::firefox::FirefoxProcess>,
     /// A Firefox, driven over WebDriver BiDi under `cdp` (launched here, or on an Android device).
     bidi: bool,
+    /// A Safari's session and safaridriver (the protocol is WebDriver classic under `cdp`):
+    /// ended, and stopped, with it.
+    _safari: Option<crate::safari::Safari>,
+    /// A Safari, driven over WebDriver classic under `cdp`.
+    classic: bool,
 }
 
 impl Browser {
@@ -476,6 +490,8 @@ impl Browser {
             ws_url,
             _firefox: None,
             bidi: false,
+            _safari: None,
+            classic: false,
         })
     }
 
@@ -502,6 +518,8 @@ impl Browser {
             ws_url,
             _firefox: Some(process),
             bidi: true,
+            _safari: None,
+            classic: false,
         })
     }
 
@@ -520,12 +538,64 @@ impl Browser {
             ws_url: ws_url.to_string(),
             _firefox: None,
             bidi: true,
+            _safari: None,
+            classic: false,
         })
     }
 
     /// A Firefox's processes stopped, and its profile removed, now (a drop's own stop, ahead of it).
     pub fn end_firefox(&mut self) {
         self._firefox = None;
+    }
+
+    /// Safari on the Mac, through safaridriver (`sudo safaridriver --enable` once): a session
+    /// opened, driven over WebDriver classic under CDP's calls. (Never headless: Safari has no
+    /// such mode.)
+    pub fn safari() -> Result<Browser> {
+        let s = crate::safari::Safari::launch()?;
+        // A desktop's window, the same as Chrome's.
+        use crate::classic::Driver;
+        s.driver.clone().command("POST", "/window/rect", Some(&json!({"width": DESKTOP_WINDOW.0, "height": DESKTOP_WINDOW.1}))).map_err(|e| anyhow!("sizing Safari's window: {e}"))?;
+        Ok(Browser::on_safari(s))
+    }
+
+    /// A browser on this Safari session: its calls run as the session's commands.
+    pub fn on_safari(safari: crate::safari::Safari) -> Browser {
+        let version = safari.capabilities["browserVersion"].as_str().unwrap_or_default();
+        let link: Link = Box::new(crate::classic::Classic::new(safari.driver.clone(), &format!("Safari/{version}")));
+        Browser {
+            #[cfg(windows)]
+            tree: None,
+            child: None,
+            profile: None,
+            // safaridriver is what was launched (Safari is started by it).
+            binary: Some(crate::safari::find_safaridriver()),
+            launch: None,
+            cdp: Cdp::new(link),
+            ws_url: String::new(),
+            _firefox: None,
+            bidi: false,
+            _safari: Some(safari),
+            classic: true,
+        }
+    }
+
+    /// Whether this is a Safari (driven over WebDriver classic under `cdp`).
+    pub fn is_safari(&self) -> bool {
+        self.classic
+    }
+
+    /// This browser taken for a Safari (a unit test's scripted one, whose calls the script answers).
+    #[cfg(test)]
+    pub(crate) fn speaking_classic(mut self) -> Browser {
+        self.classic = true;
+        self
+    }
+
+    /// Whether this browser is driven over WebDriver (Firefox's BiDi, Safari's classic) rather
+    /// than CDP: its input goes as WebDriver's actions, its storage is cleared from the page.
+    pub fn is_webdriver(&self) -> bool {
+        self.is_firefox() || self.is_safari()
     }
 
     /// The binary virtuoso launched (Chrome, or its headless shell; none for one attached to).
@@ -574,6 +644,8 @@ impl Browser {
             ws_url: ws_url.to_string(),
             _firefox: None,
             bidi,
+            _safari: None,
+            classic: false,
         }
     }
 }
