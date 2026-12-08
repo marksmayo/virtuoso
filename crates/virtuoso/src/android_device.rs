@@ -337,7 +337,8 @@ const MAX_ERROR_DIALOGS: usize = 3;
 /// can go meanwhile; joined by the first request.
 enum Boot {
     Starting(std::thread::JoinHandle<Result<AndroidAgent>>),
-    Ready(AndroidAgent),
+    /// Boxed: the agent is far larger than the other variants (clippy `large_enum_variant`).
+    Ready(Box<AndroidAgent>),
     /// It did not start: why.
     Failed(String),
 }
@@ -409,7 +410,7 @@ impl AndroidDevice {
     #[doc(hidden)]
     pub fn stand_in(agent: AndroidAgent) -> Self {
         let display = agent.display();
-        Self::on(Adb::new("stand-in"), Boot::Ready(agent), display)
+        Self::on(Adb::new("stand-in"), Boot::Ready(Box::new(agent)), display)
     }
 
     /// The device of an agent still starting (a stand-in's, for tests), with the adb server at
@@ -439,7 +440,7 @@ impl AndroidDevice {
                 Ok(agent) => {
                     let display = agent.display();
                     (self.width, self.height, self.rotation) = (display.width, display.height, display.rotation);
-                    self.agent = Boot::Ready(agent);
+                    self.agent = Boot::Ready(Box::new(agent));
                 }
                 Err(e) => self.agent = Boot::Failed(format!("{e:#}")),
             }
@@ -448,7 +449,7 @@ impl AndroidDevice {
             bail!("the agent did not start: {why}");
         }
         let Boot::Ready(agent) = &mut self.agent else { unreachable!("joined above") };
-        Ok(agent)
+        Ok(agent.as_mut())
     }
 
     /// A reply's bytes back to the client, for the next reply to be read into.

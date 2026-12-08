@@ -137,11 +137,24 @@ impl Adb {
     /// Runs adb with `args`; fails with adb's output when it exits non-zero.
     pub fn run(&self, args: &[&str]) -> Result<String> {
         let out = self.command().args(args).output().context("running adb")?;
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
-        if !out.status.success() {
-            bail!("adb {} failed: {}{}", args.join(" "), text, String::from_utf8_lossy(&out.stderr));
+        adb_result(args, out.status.success(), &out.stdout, &out.stderr)
+    }
+
+    /// `run`, through the adb server's socket when it answers (no `adb` started) for the
+    /// commands it speaks there (see `AdbWire::adb`), else through `adb`: the same result and
+    /// the same error either way.
+    pub fn call(&self, args: &[&str]) -> Result<String> {
+        self.call_via(&crate::adb_wire::AdbWire::local(), args, &|a| self.run(a))
+    }
+
+    /// `call` through the server `wire`, with `spawn` (`run`) when the server can't serve it:
+    /// not listening, refusing, or a command it doesn't speak there. adb then reports its own
+    /// result.
+    pub fn call_via(&self, wire: &crate::adb_wire::AdbWire, args: &[&str], spawn: &dyn Fn(&[&str]) -> Result<String>) -> Result<String> {
+        match wire.adb(&self.serial, args) {
+            Some(Ok(out)) => adb_result(args, out.success, &out.stdout, &out.stderr),
+            _ => spawn(args),
         }
-        Ok(text)
     }
 
     pub fn shell(&self, cmd: &str) -> Result<String> {
@@ -156,6 +169,16 @@ impl Adb {
         }
         self.run(&["forward", &format!("tcp:{local}"), &format!("tcp:{remote}")]).map(|_| ())
     }
+}
+
+/// What adb with `args` gave, as `Adb::run` reports it: its stdout, else an error with its
+/// output when it did not exit 0 (`success`).
+fn adb_result(args: &[&str], success: bool, stdout: &[u8], stderr: &[u8]) -> Result<String> {
+    let text = String::from_utf8_lossy(stdout).to_string();
+    if !success {
+        bail!("adb {} failed: {}{}", args.join(" "), text, String::from_utf8_lossy(stderr));
+    }
+    Ok(text)
 }
 
 /// The adb shell the agent runs in: a socket to the adb server, or an `adb` process.
