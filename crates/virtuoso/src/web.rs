@@ -498,8 +498,9 @@ impl WebDevice {
                 calls.extend(self.screen_calls());
                 self.browser.cdp.calls(Some(session.as_str()), &calls, &|_| false)?;
                 // Firefox tells of the tab while it is still on its blank first document, its
-                // page not yet answered: a read there is of nothing.
-                if self.browser.is_firefox() && p["targetInfo"]["url"] == "about:blank" {
+                // page not yet answered: a read there is of nothing. Safari tells not what the
+                // tab holds: its page is waited for too (its transport tells of the load).
+                if (self.browser.is_firefox() && p["targetInfo"]["url"] == "about:blank") || self.browser.is_safari() {
                     self.opening = Some((session.clone(), Instant::now()));
                 }
                 if let Some(old) = self.page.replace(Page { target, session }) {
@@ -2773,6 +2774,17 @@ mod tests {
         let before = d.round_trips();
         opened_tab_loaded(&mut d).unwrap();
         assert_eq!(d.round_trips(), before, "the page runs no script under its dialog");
+    }
+
+    #[test]
+    fn a_tab_the_page_opened_in_safari_is_waited_for_until_its_page_has_loaded() {
+        // Safari tells not what a new tab holds (blank until its page answers): its page is
+        // waited for, as Firefox's blank one is (the transport tells of its load).
+        let mut d = crate::scripted::safari_device(Box::new(|m| vec![crate::scripted::usual(m)]));
+        d.page = Some(Page { target: "first".into(), session: "first".into() });
+        d.on_event(&json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "tab", "type": "page", "url": ""}}})).unwrap();
+        assert_eq!(d.page.as_ref().map(|p| p.target.as_str()), Some("tab"));
+        assert_eq!(d.opening.as_ref().map(|(s, _)| s.as_str()), Some("tab"));
     }
 
     #[test]

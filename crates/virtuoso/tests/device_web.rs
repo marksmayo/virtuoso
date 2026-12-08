@@ -872,6 +872,11 @@ fn a_launch_whose_navigation_is_aborted_navigates_again() {
 fn a_launch_whose_url_nothing_answers_fails_on_its_first_try() {
     // Only an aborted navigation or one the machine had no socket for goes again: a refused
     // connection is the flow's URL failing, said at once.
+    // Safari: a refused connection is its own error page, loaded, and WebDriver classic answers
+    // the navigation as done.
+    if on_safari() {
+        return;
+    }
     let Some(mut d) = device() else { return };
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let e = d.launch_app(&format!("http://127.0.0.1:{port}/start"), &LaunchOptions { stop_app: true, ..Default::default() }).unwrap_err().to_string();
@@ -1464,13 +1469,18 @@ fn back_goes_back_in_the_pages_history() {
 
 fn wait_for(d: &mut WebDevice, condition: &str) {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut last = String::new();
     while std::time::Instant::now() < end {
-        if d.evaluate(condition).map(|v| v == json!(true)).unwrap_or(false) {
-            return;
+        match d.evaluate(condition) {
+            Ok(serde_json::Value::Bool(true)) => return,
+            Ok(v) => last = v.to_string(),
+            Err(e) => last = e.to_string(),
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    panic!("never true: {condition}");
+    // Where the page was, for the failure to say.
+    let page = d.evaluate("[location.href, history.length, document.readyState]").map_or_else(|e| e.to_string(), |v| v.to_string());
+    panic!("never true: {condition} (last: {last}; the page: {page})");
 }
 
 #[test]
@@ -1800,14 +1810,19 @@ fn a_scrolls_drag_is_not_an_action_whose_timers_hold_its_settle() {
     let url = serve_fixtures();
     launch(&mut d, &format!("{url}/loadmore.html"), false);
     std::thread::sleep(std::time::Duration::from_millis(1600));
+    let swiped = std::time::Instant::now();
     d.swipe((200, 250), (200, 50), 50, Lift::Cancel).unwrap();
     let t = std::time::Instant::now();
     let s = d.settle(std::time::Duration::ZERO, std::time::Duration::from_secs(5)).unwrap();
+    let settled = t.elapsed();
     assert!(!s.timed_out);
     // (Safari: each of its WebDriver round trips is a few ms more than a CDP one.)
     let most = if on_safari() { 700 } else { 300 };
-    assert!(t.elapsed() < std::time::Duration::from_millis(most), "took {:?}", t.elapsed());
-    assert_eq!(out(&mut d), "Nothing yet", "back before the load");
+    assert!(settled < std::time::Duration::from_millis(most), "took {settled:?}");
+    let shown = out(&mut d);
+    // When the page's last action began (its tracker's mark), for a failure to say.
+    let since_mark = num(&mut d, "performance.now() - __virtuoso.marked");
+    assert_eq!(shown, "Nothing yet", "back before the load (swipe {:?} before the read, its settle {settled:?}; the action began {since_mark:.0} ms ago)", swiped.elapsed());
 }
 
 /// A tall page that goes on moving after a scroll reaches it, as Chrome on a phone kept a page
@@ -2641,7 +2656,8 @@ fn a_popup_whose_page_is_slow_to_answer_is_waited_for_not_read_while_it_is_still
     d.tap(x, y).unwrap();
     d.settle(std::time::Duration::from_millis(200), std::time::Duration::from_secs(10)).unwrap();
     let texts = texts(&d.screen().unwrap());
-    assert!(texts.iter().any(|t| t.trim() == "ok"), "the popup's page is the screen: {texts:?}");
+    let page = d.evaluate("[location.href, document.readyState]").map_or_else(|e| e.to_string(), |v| v.to_string());
+    assert!(texts.iter().any(|t| t.trim() == "ok"), "the popup's page is the screen: {texts:?} (the page: {page})");
 }
 
 #[test]
@@ -3005,6 +3021,8 @@ fn a_page_taller_than_the_window_is_a_scrolling_list() {
     assert!(s.elements[0].has(SCROLLABLE) && &*s.elements[0].class == "html", "the page scrolls: {:?}", s.elements[0]);
     let row = s.elements.iter().position(|e| e.id == "row-20").unwrap();
     assert_eq!(s.vertical_list_around(row), Some(0), "its rows are in it");
+    // One browser at a time (safaridriver drives one session): the first gone before the next.
+    drop(d);
     let Some(mut d) = opened("form.html") else { return };
     assert!(!d.screen().unwrap().elements[0].has(SCROLLABLE), "a page that fits does not");
 }
@@ -3233,6 +3251,8 @@ fn only_a_page_a_drag_target_was_swiped_on_counts_its_pointer_events() {
     let Some(mut d) = opened("list.html") else { return };
     d.swipe((300, 500), (300, 300), 300, Lift::Fling).unwrap();
     assert_eq!(d.evaluate("!!__virtuoso.counting").unwrap(), serde_json::json!(false), "a scroll's swipe");
+    // One browser at a time (safaridriver drives one session): the first gone before the next.
+    drop(d);
     let Some(mut d) = opened("drag.html") else { return };
     let (x, y) = centre(&mut d, "knob");
     d.swipe((x, y), (x + 200, y + 100), 400, Lift::Fling).unwrap();
@@ -3287,10 +3307,14 @@ fn back_closing_a_tab_the_page_opened_settles_without_waiting_for_the_tab_again(
     // The opener's mark for the tab it opened has done its job (the tab was taken up, and is now
     // closed): the settle back on the opener does not wait out the rest of its 5 s.
     let started = std::time::Instant::now();
+    let trips = d.round_trips();
     d.settle(std::time::Duration::from_millis(150), std::time::Duration::from_secs(10)).unwrap();
     let took = started.elapsed();
+    let trips = d.round_trips() - trips;
     assert!(texts(&d.screen().unwrap()).contains(&"Nothing yet".to_string()), "back on the first tab");
-    assert!(took < std::time::Duration::from_secs(2), "the settle after Back took {took:?}");
+    // What the opener's tracker held, for a failure to say.
+    let page = d.evaluate("JSON.stringify([document.visibilityState, __virtuoso.opened, __virtuoso.state()])").map_or_else(|e| e.to_string(), |v| v.to_string());
+    assert!(took < std::time::Duration::from_secs(2), "the settle after Back took {took:?} in {trips} round trips (the page then: {page})");
 }
 
 #[test]

@@ -43,9 +43,11 @@ pub trait Driver {
 /// A page script, run by safaridriver as an asynchronous one: the scripts every document is to
 /// run first (once a document: classic WebDriver has none of its own), then the expression,
 /// by indirect eval (as a script's completion value, the way CDP evaluates it), awaited if
-/// asked. What it answers: `{value}`, or `{thrown}` with what was thrown.
+/// asked. What it answers: `{value}`, or `{thrown}` with what was thrown. The settle's tracker
+/// (web_tracker.js), run here late, has its action begin where the document began, as it does
+/// run first: a scroll's timers set just after it is installed are no action's work.
 pub const EVALUATE_JS: &str = "const [expression, preload, awaited, byValue, done] = arguments;
-if (preload && !window.__virtuosoPreloaded) { window.__virtuosoPreloaded = true; for (const s of preload) { try { (0, eval)(s); } catch (e) {} } }
+if (preload && !window.__virtuosoPreloaded) { window.__virtuosoPreloaded = true; for (const s of preload) { try { (0, eval)(s); } catch (e) {} } if (window.__virtuoso) window.__virtuoso.marked = 0; }
 const fail = (e) => done({thrown: String(e)});
 let v;
 try { v = (0, eval)(expression); } catch (e) { fail(e); return; }
@@ -75,7 +77,20 @@ pub struct Classic<D: Driver> {
     dialog: bool,
     /// Until when calls look for tabs input opened (see `TAB_WATCH`).
     pub watch_until: Option<Instant>,
+    /// The tabs input opened whose pages have not yet been seen loaded, and since when.
+    pub opening: Vec<(String, Instant)>,
 }
+
+/// How long a tab input opened is looked at for its page's load (as the web device waits for an
+/// opened tab's page up to 5 s).
+const OPENING_LOOK: Duration = Duration::from_secs(5);
+
+/// How long a wait for news sleeps between looks at the tabs still opening.
+const OPENING_POLL: Duration = Duration::from_millis(20);
+
+/// Whether a tab's page has loaded: not still the blank document a new tab starts on until its
+/// page answers.
+const LOADED_JS: &str = "return location.href !== 'about:blank' && document.readyState === 'complete'";
 
 /// How long after input calls look for the tabs it opened or closed (as the web tracker counts a
 /// tab a page opens as work pending for 5 s).
@@ -86,7 +101,7 @@ type Answered = std::result::Result<Value, String>;
 
 impl<D: Driver> Classic<D> {
     pub fn new(driver: D, product: &str) -> Classic<D> {
-        Classic { driver, ready: VecDeque::new(), current: None, preload: Vec::new(), events: Vec::new(), navigations: 0, product: product.to_string(), handles: Vec::new(), pointers: Pointers::default(), dialog: false, watch_until: None }
+        Classic { driver, ready: VecDeque::new(), current: None, preload: Vec::new(), events: Vec::new(), navigations: 0, product: product.to_string(), handles: Vec::new(), pointers: Pointers::default(), dialog: false, watch_until: None, opening: Vec::new() }
     }
 
     /// A command on the tab `ctx`: its window made the current one first, if it is not.
@@ -108,8 +123,29 @@ impl<D: Driver> Classic<D> {
         if self.dialog {
             return;
         }
-        self.dialog = true;
         let message = self.driver.command("GET", "/alert/text", None).ok().and_then(|m| m.as_str().map(String::from)).unwrap_or_default();
+        self.told_of_dialog(ctx, message);
+    }
+
+    /// Whether a dialog is open, told of if it was not yet. Safari answers a click or a
+    /// navigation whose page opened a dialog as done, and holds up the command after it: the
+    /// dialog is looked for at once.
+    fn dialog_shown(&mut self, ctx: Option<&str>) -> bool {
+        if self.dialog {
+            return true;
+        }
+        match self.driver.command("GET", "/alert/text", None) {
+            Ok(Value::String(message)) => {
+                self.told_of_dialog(ctx, message);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The open dialog with this message, told of (see `dialog_opened`).
+    fn told_of_dialog(&mut self, ctx: Option<&str>, message: String) {
+        self.dialog = true;
         let kind = if self.driver.command("POST", "/alert/text", Some(&json!({"text": ""}))).is_ok() { "prompt" } else { "confirm" };
         let ctx = ctx.map(String::from).or_else(|| self.current.clone());
         self.events.push(json!({"method": "Page.javascriptDialogOpening", "sessionId": ctx, "params": {"type": kind, "message": message, "defaultPrompt": ""}}));
@@ -155,17 +191,23 @@ impl<D: Driver> Classic<D> {
             }
             // The top frame alone: frames from other origins are not read on Safari.
             "Page.getFrameTree" => Ok(json!({"frameTree": {"frame": {"id": ctx, "url": ""}, "childFrames": []}})),
-            "Page.navigate" => match self.on(ctx, "POST", "/url", Some(&json!({"url": params["url"]}))) {
-                Ok(_) => {
-                    // Classic WebDriver answers a navigation once its page has loaded.
-                    self.events.push(json!({"method": "Page.loadEventFired", "sessionId": ctx, "params": {}}));
-                    self.navigations += 1;
-                    Ok(json!({"frameId": "", "loaderId": self.navigations.to_string()}))
+            "Page.navigate" => {
+                let r = self.on(ctx, "POST", "/url", Some(&json!({"url": params["url"]})));
+                // Held up by a dialog the page opened as it loaded (which Safari can answer as
+                // done): back with it open.
+                if matches!(&r, Err(e) if e.error == HELD) || self.dialog_shown(ctx) {
+                    return Ok(json!({"frameId": ""}));
                 }
-                // Held up by a dialog the page opened as it loaded: back with it open.
-                Err(e) if e.error == HELD => Ok(json!({"frameId": ""})),
-                Err(e) => Ok(json!({"frameId": "", "errorText": e.to_string()})),
-            },
+                match r {
+                    Ok(_) => {
+                        // Classic WebDriver answers a navigation once its page has loaded.
+                        self.events.push(json!({"method": "Page.loadEventFired", "sessionId": ctx, "params": {}}));
+                        self.navigations += 1;
+                        Ok(json!({"frameId": "", "loaderId": self.navigations.to_string()}))
+                    }
+                    Err(e) => Ok(json!({"frameId": "", "errorText": e.to_string()})),
+                }
+            }
             "Page.handleJavaScriptDialog" => {
                 if let Some(t) = params["promptText"].as_str().filter(|t| !t.is_empty()) {
                     self.driver.command("POST", "/alert/text", Some(&json!({"text": t}))).map_err(wd)?;
@@ -243,6 +285,7 @@ impl<D: Driver> Classic<D> {
         if !self.handles.is_empty() {
             for h in now.iter().filter(|h| !self.handles.contains(h)) {
                 self.events.push(json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": h, "type": "page", "url": ""}}}));
+                self.opening.push((h.clone(), Instant::now()));
             }
             for h in self.handles.iter().filter(|h| !now.contains(h)) {
                 if self.current.as_ref() == Some(h) {
@@ -251,7 +294,32 @@ impl<D: Driver> Classic<D> {
                 self.events.push(json!({"method": "Target.detachedFromTarget", "params": {"sessionId": h, "targetId": h}}));
             }
         }
+        self.opening.retain(|(h, _)| now.contains(h));
         self.handles = now;
+    }
+
+    /// Whether the tabs input opened have loaded their pages: each that has is told of, as
+    /// Chrome tells of a load (a new tab is blank until its page answers, and classic WebDriver
+    /// tells of no load). One gone, held up by a dialog (told of), or looked at for
+    /// OPENING_LOOK is let go. With nothing to tell, a short sleep (of `timeout` at most).
+    fn look_at_opening(&mut self, timeout: Duration) {
+        self.opening.retain(|(_, at)| at.elapsed() < OPENING_LOOK);
+        for (h, _) in self.opening.clone() {
+            let r = self.on(Some(&h), "POST", "/execute/sync", Some(&json!({"script": LOADED_JS, "args": []})));
+            if r == Ok(Value::Bool(false)) {
+                continue;
+            }
+            self.opening.retain(|(o, _)| *o != h);
+            if r == Ok(Value::Bool(true)) {
+                self.events.push(json!({"method": "Page.loadEventFired", "sessionId": h, "params": {}}));
+            }
+        }
+        if self.events.is_empty() {
+            std::thread::sleep(timeout.min(OPENING_POLL));
+        }
+        for e in self.events.drain(..) {
+            self.ready.push_back(e.to_string());
+        }
     }
 }
 
@@ -312,14 +380,15 @@ impl<D: Driver> Transport for Classic<D> {
         // A run of one source's input (a click's move, press and release; a word's keys): one
         // sequence of actions, one command.
         let mut group: Option<Group> = None;
-        let mut input = false;
+        // The tab of the last input sent, if any was.
+        let mut input: Option<Option<String>> = None;
         for t in texts {
             let m: Value = serde_json::from_str(t)?;
             let id = m["id"].as_u64().unwrap_or(0);
             let method = m["method"].as_str().unwrap_or_default();
             let ctx = m["sessionId"].as_str().map(String::from);
             if let Some((source, actions)) = input_actions(method, &m["params"], ctx.as_deref(), &mut self.pointers) {
-                input = true;
+                input = Some(ctx.clone());
                 match &mut group {
                     Some(g) if g.ctx == ctx && g.source["id"] == source["id"] => {
                         g.actions.extend(actions);
@@ -337,19 +406,26 @@ impl<D: Driver> Transport for Classic<D> {
             if let Some(g) = group.take() {
                 self.flush(g, &mut answers);
             }
-            input |= method == "input.performActions";
+            if method == "input.performActions" {
+                input = Some(m["params"]["context"].as_str().map(String::from));
+            }
             let answered = self.run(method, &m["params"], ctx.as_deref());
             answers.push(answer(id, answered));
         }
         if let Some(g) = group.take() {
             self.flush(g, &mut answers);
         }
+        // After input: whether it opened a dialog (Safari answers a click that opened one as
+        // done).
+        if let Some(ctx) = &input {
+            self.dialog_shown(ctx.as_deref());
+        }
         // After input, and for a while after (Safari tells of a tab a link opened a moment after
         // the click's answer): whether tabs came or went.
-        if input {
+        if input.is_some() {
             self.watch_until = Some(Instant::now() + TAB_WATCH);
         }
-        if input || self.watch_until.is_some_and(|t| Instant::now() < t) {
+        if input.is_some() || self.watch_until.is_some_and(|t| Instant::now() < t) {
             self.look_for_tabs();
         }
         // The events first: a browser tells of what a call did (a tab it opened, a dialog that
@@ -361,7 +437,11 @@ impl<D: Driver> Transport for Classic<D> {
         Ok(())
     }
 
-    fn recv_text(&mut self, _timeout: Duration) -> Result<Option<String>> {
+    fn recv_text(&mut self, timeout: Duration) -> Result<Option<String>> {
+        // Nothing to hand on: news of a tab input opened, should its page have loaded.
+        if self.ready.is_empty() && !self.opening.is_empty() {
+            self.look_at_opening(timeout);
+        }
         Ok(self.ready.pop_front())
     }
 }
@@ -478,9 +558,45 @@ mod tests {
                 {"type": "pointerUp", "button": 0},
             ]}]})
         );
-        // Then whether input opened (or closed) a tab.
-        assert_eq!(s[1].1, "/window/handles");
-        assert_eq!(s.len(), 2, "{s:?}");
+        // Then whether it opened a dialog, and whether it opened (or closed) a tab.
+        assert_eq!(s[1].1, "/alert/text");
+        assert_eq!(s[2].1, "/window/handles");
+        assert_eq!(s.len(), 3, "{s:?}");
+    }
+
+    #[test]
+    fn a_dialog_a_click_opened_is_told_of_with_the_clicks_answer() {
+        // Safari answers the click as done, the prompt it opened open: the dialog is looked for
+        // then, not found at the next command (typing into the prompt would be lost).
+        let mut open = false;
+        let mut c = cdp(move |m, p, _| match (m, p) {
+            ("POST", "/actions") if !open => {
+                open = true;
+                Ok(Value::Null)
+            }
+            ("GET", "/alert/text") if open => Ok(json!("Your name?")),
+            ("POST", "/alert/text") if open => Ok(Value::Null),
+            (_, "/alert/text") => Err(WdError::new("no such alert", "")),
+            ("GET", "/window/handles") => Ok(json!(["tab-1"])),
+            _ if open => Err(WdError::new("unexpected alert open", "")),
+            _ => Ok(Value::Null),
+        });
+        let m = "Input.dispatchMouseEvent";
+        let opening = |e: &Value| e["method"] == "Page.javascriptDialogOpening";
+        let a = c.calls(Some("tab-1"), &[(m, json!({"type": "mousePressed", "x": 1, "y": 1})), (m, json!({"type": "mouseReleased", "x": 1, "y": 1}))], &opening).unwrap();
+        let crate::chrome::Answer::Stopped(e) = a else { panic!("the dialog went untold") };
+        assert_eq!(e, json!({"method": "Page.javascriptDialogOpening", "sessionId": "tab-1", "params": {"type": "prompt", "message": "Your name?", "defaultPrompt": ""}}));
+    }
+
+    #[test]
+    fn input_with_no_dialog_after_it_tells_of_none() {
+        let mut c = cdp(|m, p, _| match (m, p) {
+            (_, "/alert/text") => Err(WdError::new("no such alert", "")),
+            _ => Ok(Value::Null),
+        });
+        batch(&mut c, &[("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "a"}))]);
+        assert!(c.queued_event().is_none());
+        assert!(!c.transport().dialog);
     }
 
     #[test]
@@ -620,6 +736,81 @@ mod tests {
     }
 
     #[test]
+    fn a_navigation_safari_answered_with_its_pages_dialog_open_ends_unloaded() {
+        // Safari answers a navigation whose page alerted as it loaded as done: the alert is the
+        // page's, its load still to come (the clearing of a site's storage from its "not found"
+        // page dismisses it first, or the clearing script is what the alert holds up).
+        let mut c = cdp(|m, p, _| match (m, p) {
+            ("POST", "/url") => Ok(Value::Null),
+            ("GET", "/alert/text") => Ok(json!("Not found")),
+            ("POST", "/alert/text") => Err(WdError::new("element not interactable", "")),
+            _ => Err(WdError::new("unexpected alert open", "")),
+        });
+        let r = c.call(Some("tab-1"), "Page.navigate", json!({"url": "http://x/.virtuoso-clear-state"})).unwrap();
+        assert_eq!(r, json!({"frameId": ""}));
+        let e = c.queued_event().unwrap();
+        assert_eq!((&e["method"], &e["params"]["message"]), (&json!("Page.javascriptDialogOpening"), &json!("Not found")));
+        assert!(c.queued_event().is_none(), "no load");
+    }
+
+    #[test]
+    fn a_tab_input_opened_is_looked_at_until_its_page_has_loaded() {
+        // A tab a page opens is blank until its page answers, and classic WebDriver tells of no
+        // load: a wait for news looks at the tab until its page has loaded.
+        let mut looks = 0;
+        let mut c = cdp(move |m, p, _| match (m, p) {
+            ("GET", "/window/handles") => Ok(json!(["tab-1", "tab-9"])),
+            ("POST", "/execute/sync") => {
+                looks += 1;
+                Ok(json!(looks > 1))
+            }
+            _ => Ok(Value::Null),
+        });
+        c.transport_mut().handles = vec!["tab-1".into()];
+        let m = "Input.dispatchMouseEvent";
+        batch(&mut c, &[(m, json!({"type": "mousePressed", "x": 1, "y": 1})), (m, json!({"type": "mouseReleased", "x": 1, "y": 1}))]);
+        assert_eq!(c.queued_event().unwrap()["method"], json!("Target.targetCreated"));
+        assert_eq!(c.next_event(Duration::from_millis(1)).unwrap(), None, "still blank");
+        let s = sent(&c);
+        let n = s.len();
+        assert_eq!((s[n - 2].1.as_str(), &s[n - 2].2), ("/window", &json!({"handle": "tab-9"})));
+        assert_eq!((s[n - 1].1.as_str(), &s[n - 1].2["script"]), ("/execute/sync", &json!(LOADED_JS)));
+        assert_eq!(c.next_event(Duration::from_millis(1)).unwrap().unwrap(), json!({"method": "Page.loadEventFired", "sessionId": "tab-9", "params": {}}));
+        // Loaded: looked at no more.
+        let n = sent(&c).len();
+        assert_eq!(c.next_event(Duration::ZERO).unwrap(), None);
+        assert_eq!(sent(&c).len(), n);
+    }
+
+    #[test]
+    fn a_tab_input_opened_that_is_gone_or_never_loads_is_let_go() {
+        let mut c = cdp(|m, p, _| match (m, p) {
+            ("POST", "/execute/sync") => Err(WdError::new("no such window", "")),
+            _ => Ok(Value::Null),
+        });
+        c.transport_mut().opening = vec![("tab-9".into(), Instant::now()), ("tab-8".into(), Instant::now() - OPENING_LOOK)];
+        assert_eq!(c.next_event(Duration::ZERO).unwrap(), None);
+        assert!(c.transport().opening.is_empty());
+        assert_eq!(sent(&c).iter().filter(|s| s.1 == "/execute/sync").count(), 1, "the one past its time not looked at");
+    }
+
+    #[test]
+    fn a_tracker_run_late_has_its_action_begin_where_its_document_began() {
+        // Run before the page's own scripts (Chrome, Firefox), the tracker's action begins as the
+        // document does; run here, at the first script after, it begins there too.
+        let rt = rquickjs::Runtime::new().unwrap();
+        let ctx = rquickjs::Context::full(&rt).unwrap();
+        ctx.with(|ctx| {
+            ctx.eval::<(), _>("globalThis.window = globalThis;").unwrap();
+            let run = format!("(function () {{ {EVALUATE_JS} }})('window.__virtuoso.marked', ['window.__virtuoso = {{marked: 1234}}'], false, true, (r) => {{ globalThis.out = r; }}); out.value");
+            assert_eq!(ctx.eval::<i32, _>(run.as_str()).unwrap(), 0);
+            // A document's own tracker is left as it is from then on.
+            ctx.eval::<(), _>("window.__virtuoso.marked = 99").unwrap();
+            assert_eq!(ctx.eval::<i32, _>(run.as_str()).unwrap(), 99);
+        });
+    }
+
+    #[test]
     fn a_screenshot_is_the_windows() {
         let mut c = cdp(|_, _, _| Ok(json!("iVBOR")));
         assert_eq!(c.call(Some("tab-1"), "Page.captureScreenshot", json!({"format": "png"})).unwrap(), json!({"data": "iVBOR"}));
@@ -696,9 +887,10 @@ mod tests {
         c.transport_mut().current = Some("tab-2".into());
         c.call(None, "input.performActions", json!({"context": "tab-2", "actions": []})).unwrap();
         assert_eq!(c.transport().current, None);
-        // The next call on a tab switches to its window.
+        // The next call on a tab switches to its window (after the actions, the looks for a
+        // dialog and for tabs).
         c.call(Some("tab-1"), "Page.captureScreenshot", json!({})).unwrap();
-        assert_eq!(sent(&c)[2], ("POST".to_string(), "/window".to_string(), json!({"handle": "tab-1"})));
+        assert_eq!(sent(&c)[3],("POST".to_string(), "/window".to_string(), json!({"handle": "tab-1"})));
     }
 
     #[test]
@@ -706,7 +898,7 @@ mod tests {
         let mut c = cdp(handles(&["tab-1"]));
         batch(&mut c, &[("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "a"})), ("Runtime.evaluate", json!({"expression": "1"}))]);
         let paths: Vec<String> = sent(&c).iter().map(|s| s.1.clone()).collect();
-        assert_eq!(paths, ["/actions", "/execute/async", "/window/handles"]);
+        assert_eq!(paths, ["/actions", "/execute/async", "/alert/text", "/window/handles"]);
         c.post(Some("tab-1"), "Page.captureScreenshot", json!({})).unwrap();
         // (Then, input being recent, a look for tabs.)
         let s = sent(&c);
@@ -729,7 +921,8 @@ mod tests {
         let mut c = cdp(|_, _, _| Ok(Value::Null));
         let r = c.call(Some("tab-1"), "Page.navigate", json!({"url": "http://x/"})).unwrap();
         assert_eq!(r["loaderId"].as_str().map(|s| !s.is_empty()), Some(true), "{r}");
-        assert_eq!(sent(&c), [("POST".to_string(), "/url".to_string(), json!({"url": "http://x/"}))]);
+        // Then whether its page opened a dialog as it loaded.
+        assert_eq!(sent(&c), [("POST".to_string(), "/url".to_string(), json!({"url": "http://x/"})), ("GET".to_string(), "/alert/text".to_string(), Value::Null)]);
         let load = c.next_event(Duration::ZERO).unwrap().unwrap();
         assert_eq!(load, json!({"method": "Page.loadEventFired", "sessionId": "tab-1", "params": {}}));
     }
