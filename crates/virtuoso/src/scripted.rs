@@ -66,6 +66,42 @@ pub fn device(firefox: bool, script: Script) -> WebDevice {
     WebDevice::on_browser(browser).expect("a scripted browser answers")
 }
 
+/// A web device on a scripted Firefox as virtuoso launches one: its session made, its events
+/// not yet subscribed (the device's start subscribes them). The calls `sent` as they came,
+/// with the write each went in.
+pub fn launched_firefox(script: Script, sent: std::sync::Arc<std::sync::Mutex<Vec<(usize, Value)>>>) -> WebDevice {
+    let link: Link = Box::new(Batches { inner: Scripted { script, out: VecDeque::new() }, sent, writes: 0 });
+    let mut browser = Browser::over(link, "", true);
+    browser.cdp.call_timeout = Duration::from_millis(100);
+    WebDevice::on_launched_firefox(browser).expect("a scripted browser answers")
+}
+
+/// A scripted browser that keeps each call it is sent, numbered by the write it went in.
+struct Batches {
+    inner: Scripted,
+    sent: std::sync::Arc<std::sync::Mutex<Vec<(usize, Value)>>>,
+    writes: usize,
+}
+
+impl Transport for Batches {
+    fn send_text(&mut self, text: &str) -> Result<()> {
+        self.send_texts(&[text])
+    }
+
+    fn send_texts(&mut self, texts: &[&str]) -> Result<()> {
+        self.writes += 1;
+        for t in texts {
+            self.sent.lock().unwrap().push((self.writes, serde_json::from_str(t)?));
+            self.inner.send_text(t)?;
+        }
+        Ok(())
+    }
+
+    fn recv_text(&mut self, timeout: Duration) -> Result<Option<String>> {
+        self.inner.recv_text(timeout)
+    }
+}
+
 /// The same, on a scripted Safari (its calls answered as WebDriver classic's would be, by the script).
 pub fn safari_device(script: Script) -> WebDevice {
     let link: Link = Box::new(Scripted { script, out: VecDeque::new() });

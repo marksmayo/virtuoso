@@ -299,7 +299,7 @@ impl WebDevice {
     /// A Firefox of its own as `phone` if any: launched with the phone's touch (the whole
     /// browser's, set at its start), and every tab given the phone's screen and user agent.
     pub fn launch_firefox_as(path: &Path, headless: bool, phone: Option<Phone>) -> Result<WebDevice> {
-        let mut d = start_firefox(|| WebDevice::on(Browser::firefox_as(path, headless, phone.as_ref())?, true))?;
+        let mut d = start_firefox(|| WebDevice::on_launched_firefox(Browser::firefox_unsubscribed(path, headless, phone.as_ref())?))?;
         d.firefox = Some((path.to_path_buf(), headless));
         if let Some(p) = phone {
             d.emulate(p)?;
@@ -348,10 +348,15 @@ impl WebDevice {
     /// Tabs opened from now on are told of (Target.targetCreated): those already there are not
     /// a page's. A Chrome virtuoso `launched` starts on a blank tab of its own, kept for the
     /// first page; another's tabs are left alone.
-    fn on(mut browser: Browser, launched: bool) -> Result<WebDevice> {
+    fn on(browser: Browser, launched: bool) -> Result<WebDevice> {
+        WebDevice::on_after(browser, launched, None)
+    }
+
+    /// `on`, its calls sent after `first` if any, in the same batch.
+    fn on_after(mut browser: Browser, launched: bool, first: Option<(&str, Value)>) -> Result<WebDevice> {
         // Together, one wait: the news of tabs turned on, then the tabs there (the last call's
         // answer). Those there are known before any news of them is read.
-        let calls = [("Target.setDiscoverTargets", json!({"discover": true})), ("Target.getTargets", json!({}))];
+        let calls: Vec<(&str, Value)> = first.into_iter().chain([("Target.setDiscoverTargets", json!({"discover": true})), ("Target.getTargets", json!({}))]).collect();
         let targets = match browser.cdp.calls(None, &calls, &|_| false)? {
             crate::chrome::Answer::Reply(v) | crate::chrome::Answer::Stopped(v) => v,
         };
@@ -364,6 +369,16 @@ impl WebDevice {
         // never measured, nor its contexts driven, and WebDriver classic (Safari) has none.
         let contexts = launched && !browser.is_webdriver() && flow_contexts(std::env::consts::OS);
         Ok(WebDevice { browser, page: None, last_navigation: None, under: Vec::new(), dialog: None, last: None, known, worlds: Default::default(), viewport: None, phone: None, android: None, view: (0.0, 0.0, false), ahead: None, recording: None, typed: false, next_types: false, tapped: false, spare, launched, contexts, context: None, granted: Vec::new(), been_nowhere: launched, batched_drags: true, next_reads: false, settled_read: None, read_at: None, watch: None, launch_split: None, launch_untold: false, confirm_input: false, unconfirmed: false, opening: None, firefox: None, wait_scrolls: false, scroll_base: None })
+    }
+
+    /// A Firefox virtuoso launched, its events not yet subscribed (`Browser::firefox_unsubscribed`):
+    /// subscribed together with `on`'s calls, one wait where there were two. The tabs listed are
+    /// the same: the start-up tab is there before the session is made. The news the subscription
+    /// replays of it is read after they are known (kept for the next pump), so it is passed over.
+    pub(crate) fn on_launched_firefox(browser: Browser) -> Result<WebDevice> {
+        let d = WebDevice::on_after(browser, true, Some(crate::chrome::subscribe_call()))?;
+        crate::phases::Steps::run().mark("bidi subscribed");
+        Ok(d)
     }
 
     /// A device on a browser virtuoso launched, as it is (a unit test's scripted one).
@@ -3457,6 +3472,64 @@ mod tests {
         let mut d = crate::scripted::device(false, Box::new(|m| vec![crate::scripted::usual(m)]));
         d.use_flow_contexts(true);
         assert!(d.contexts, "a Chrome virtuoso launched does");
+    }
+
+    /// What a Firefox virtuoso launched answers at the device's start: its start-up tab `tab-0`
+    /// listed, and told of again (as a new subscription replays the contexts already there)
+    /// before the subscription is answered.
+    fn launched_firefox_answers(m: &Value) -> Vec<Value> {
+        match m["method"].as_str().unwrap_or_default() {
+            "session.subscribe" => vec![
+                json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "tab-0", "type": "page", "url": "about:blank"}}}),
+                crate::scripted::reply(m, json!({"subscription": "s1"})),
+            ],
+            "Target.getTargets" => vec![crate::scripted::reply(m, json!({"targetInfos": [{"targetId": "tab-0", "type": "page", "url": "about:blank"}]}))],
+            _ => vec![crate::scripted::usual(m)],
+        }
+    }
+
+    type Sent = std::sync::Arc<std::sync::Mutex<Vec<(usize, Value)>>>;
+
+    #[test]
+    fn a_launched_firefoxs_device_subscribes_and_lists_its_tabs_in_one_write_and_one_wait() {
+        let sent = Sent::default();
+        let d = crate::scripted::launched_firefox(Box::new(launched_firefox_answers), sent.clone());
+        let sent = sent.lock().unwrap().clone();
+        let methods: Vec<(usize, &str)> = sent.iter().map(|(w, m)| (*w, m["method"].as_str().unwrap_or_default())).collect();
+        assert_eq!(methods, [(1, "session.subscribe"), (1, "Target.setDiscoverTargets"), (1, "Target.getTargets")]);
+        assert_eq!(sent[0].1["params"], json!({"events": crate::bidi::EVENTS}), "the events a web device follows");
+        assert_eq!(d.round_trips(), 1);
+        assert_eq!(d.known, ["tab-0".to_string()].into_iter().collect(), "the start-up tab, from the list");
+    }
+
+    #[test]
+    fn a_launched_firefoxs_start_up_tab_told_of_again_by_its_subscription_is_known_and_left_alone() {
+        let sent = Sent::default();
+        let mut d = crate::scripted::launched_firefox(Box::new(launched_firefox_answers), sent.clone());
+        d.page = Some(Page { target: "tab".into(), session: "tab".into() });
+        let replayed = d.browser.cdp.queued_event().expect("the replayed news, kept for the next pump");
+        assert_eq!(replayed["params"]["targetInfo"]["targetId"], json!("tab-0"));
+        let before = d.round_trips();
+        d.on_event(&replayed).unwrap();
+        assert_eq!(d.page.as_ref().map(|p| p.target.as_str()), Some("tab"), "the flow's page kept");
+        assert_eq!(d.round_trips(), before, "nothing sent to the start-up tab");
+    }
+
+    #[test]
+    fn a_chromes_and_an_already_subscribed_firefoxs_device_start_subscribes_nothing() {
+        // Chrome has no subscription, and a Firefox attached to (Firefox for Android's) is
+        // subscribed as its session is made: their start is the tab list alone, one wait.
+        for firefox in [false, true] {
+            let sent = Sent::default();
+            let log = sent.clone();
+            let d = crate::scripted::device(firefox, Box::new(move |m| {
+                log.lock().unwrap().push((0, m.clone()));
+                vec![crate::scripted::usual(m)]
+            }));
+            let methods: Vec<Value> = sent.lock().unwrap().iter().map(|(_, m)| m["method"].clone()).collect();
+            assert_eq!(methods, [json!("Target.setDiscoverTargets"), json!("Target.getTargets")], "firefox: {firefox}");
+            assert_eq!(d.round_trips(), 1);
+        }
     }
 
     #[test]

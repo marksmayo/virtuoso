@@ -503,9 +503,19 @@ impl Browser {
 
     /// The same, launched as `phone` if any (its touch and user agent: see `firefox::prefs`).
     pub fn firefox_as(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> Result<Browser> {
+        Browser::firefox_started(path, headless, phone, true)
+    }
+
+    /// The same, its events not yet subscribed: a web device's start subscribes them together
+    /// with its first calls (see `subscribe_call`), one wait where there were two.
+    pub(crate) fn firefox_unsubscribed(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> Result<Browser> {
+        Browser::firefox_started(path, headless, phone, false)
+    }
+
+    fn firefox_started(path: &Path, headless: bool, phone: Option<&crate::web::Phone>, subscribe: bool) -> Result<Browser> {
         let (process, url) = crate::firefox::start(path, headless, phone)?;
         let ws_url = format!("{url}/session");
-        let cdp = bidi_session(&ws_url)?;
+        let cdp = bidi_session(&ws_url, subscribe)?;
         Ok(Browser {
             #[cfg(windows)]
             tree: None,
@@ -526,7 +536,7 @@ impl Browser {
     /// A Firefox already running elsewhere (Firefox for Android, its remote agent forwarded here),
     /// driven over WebDriver BiDi: a session opened at `ws_url`, as for one launched here.
     pub fn firefox_remote(ws_url: &str) -> Result<Browser> {
-        let cdp = bidi_session(ws_url)?;
+        let cdp = bidi_session(ws_url, true)?;
         Ok(Browser {
             #[cfg(windows)]
             tree: None,
@@ -650,18 +660,27 @@ impl Browser {
     }
 }
 
+/// `session.subscribe`'s call for the events a web device follows.
+pub(crate) fn subscribe_call() -> (&'static str, Value) {
+    ("session.subscribe", json!({"events": crate::bidi::EVENTS}))
+}
+
 /// A WebDriver BiDi session at `ws_url`, under CDP's calls, with the events a web device follows
-/// subscribed to. Dialogs are left open for the flow to answer (a session dismisses them by default).
-/// Traced (VIRTUOSO_DEBUG), each step is marked: connected, the session made, its events subscribed.
-fn bidi_session(ws_url: &str) -> Result<Cdp<Link>> {
+/// subscribed to if `subscribe` (if not, the caller subscribes them). Dialogs are left open for
+/// the flow to answer (a session dismisses them by default). Traced (VIRTUOSO_DEBUG), each step
+/// is marked: connected, the session made, its events subscribed.
+fn bidi_session(ws_url: &str, subscribe: bool) -> Result<Cdp<Link>> {
     let steps = crate::phases::Steps::run();
     let link: Link = Box::new(crate::bidi::Bidi::new(WebSocket::connect(ws_url)?));
     steps.mark("bidi connected");
     let mut cdp = Cdp::new(link);
     cdp.call(None, "session.new", json!({"capabilities": {"alwaysMatch": {"unhandledPromptBehavior": {"default": "ignore"}}}}))?;
     steps.mark("bidi session.new answered");
-    cdp.call(None, "session.subscribe", json!({"events": crate::bidi::EVENTS}))?;
-    steps.mark("bidi subscribed");
+    if subscribe {
+        let (method, params) = subscribe_call();
+        cdp.call(None, method, params)?;
+        steps.mark("bidi subscribed");
+    }
     Ok(cdp)
 }
 
