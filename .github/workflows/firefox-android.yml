@@ -23,14 +23,14 @@ jobs:
       # Mozilla Release Engineering's signing certificate (apksigner --print-certs).
       MOZILLA_CERT_SHA256: a78b62a5165b4494b2fead9e76a280d22d937fee6251aece599446b2ea319b04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: firefox-android
       - name: Build the tests
         run: cargo test -p virtuoso --test device_firefox_android --no-run
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/fenix
           key: fenix-${{ env.FIREFOX_ANDROID }}-x86_64

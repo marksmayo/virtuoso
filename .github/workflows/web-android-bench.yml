@@ -44,7 +44,7 @@ jobs:
     outputs:
       groups: ${{ steps.plan.outputs.groups }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: plan
         run: |
           if [ -n "${{ inputs.only }}" ]; then
@@ -72,7 +72,7 @@ jobs:
       VIRTUOSO_BENCH_WEB_DEVICE: android
       EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -memory 4096 -noaudio -no-boot-anim -no-snapshot -no-metrics
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -96,7 +96,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             bench/tools/maestro-2.12.1
@@ -155,7 +155,7 @@ jobs:
           name=$(echo "${{ matrix.group }}" | cut -d, -f1 | tr '/' '_')
           echo "RESULT_NAME=$name" >> "$GITHUB_ENV"
           [ -f results.json ] && mv results.json "results-$name.json" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: web-android-results-${{ env.RESULT_NAME }}
@@ -164,7 +164,7 @@ jobs:
       - name: Keep the emulator's crash reports
         if: always()
         run: mkdir -p outputs/emulator-crash && cp -r /tmp/android-runner/emu-crash* outputs/emulator-crash/ 2>/dev/null || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: web-android-outputs-${{ env.RESULT_NAME }}
@@ -177,12 +177,12 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: web-android-bench-report
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: web-android-results-*
           path: results
@@ -198,7 +198,7 @@ jobs:
             target/harness/virtuoso-bench ab web-android.json | tee report/ab-web-android.txt
             { echo "### A/B on the emulator (base ${{ inputs.ab_base }})"; echo '```'; cat report/ab-web-android.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web-android-report
           path: |

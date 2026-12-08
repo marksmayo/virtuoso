@@ -52,7 +52,7 @@ jobs:
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The flows dealt round-robin into six groups (each ~1.5 h with seven tools and five
       # iterations), crossed with the systems and the fields asked for.
       - id: plan
@@ -88,7 +88,7 @@ jobs:
       BENCH_TOOLS: ${{ inputs.tools }}
       VIRTUOSO_BENCH_WEB_BROWSER: ${{ inputs.browser || 'chrome' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -133,7 +133,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Maestro and the built app, once per system: GitHub's release downloads time out on and off.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             bench/tools/maestro-2.12.1
@@ -180,13 +180,13 @@ jobs:
           name="${{ inputs.browser == 'firefox' && 'firefox-' || '' }}${{ matrix.job.field }}-${{ matrix.job.system }}-${{ matrix.job.index }}"
           echo "RESULT_NAME=$name" >> "$GITHUB_ENV"
           [ -f results.json ] && mv results.json "results-$name.json" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: web-results-${{ env.RESULT_NAME }}
           path: results-*.json
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: web-outputs-${{ env.RESULT_NAME }}
@@ -207,12 +207,12 @@ jobs:
       # A Firefox run's results and reports are firefox-<field>-<system>.
       PREFIX: ${{ inputs.browser == 'firefox' && 'firefox-' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: web-bench-report
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: web-results-${{ env.PREFIX }}${{ matrix.field }}-${{ matrix.system }}-*
           path: results
@@ -229,7 +229,7 @@ jobs:
             target/harness/virtuoso-bench ab $out.json | tee report/ab-$out.txt
             { echo "### A/B ${{ matrix.field }} ${{ matrix.system }} (base ${{ inputs.ab_base }})"; echo '```'; cat report/ab-$out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web-report-${{ env.PREFIX }}${{ matrix.field }}-${{ matrix.system }}
           path: |

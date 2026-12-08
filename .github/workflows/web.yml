@@ -33,7 +33,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # A web recording is Chrome's screencast made a video by ffmpeg: apt's on Linux (the setup
@@ -68,7 +68,7 @@ jobs:
             Windows) powershell -NoProfile -Command "(Get-Item 'C:\Program Files\Google\Chrome\Application\chrome.exe').VersionInfo.ProductVersion" ;;
             macOS) "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version ;;
           esac
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: matrix.browser == 'headless-shell'
         with:
           node-version: 22
@@ -112,7 +112,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - id: firefox

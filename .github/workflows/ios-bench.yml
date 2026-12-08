@@ -41,9 +41,9 @@ jobs:
       groups: ${{ steps.groups.outputs.groups }}
       tools: ${{ steps.groups.outputs.tools }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Its flows folder alone: all a job reads of speedrun's repository (VIRTUOSO_BENCH_APP_FLOWS).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
           ref: v0.2.11
@@ -82,13 +82,13 @@ jobs:
       hit: ${{ steps.cache.outputs.cache-hit }}
     steps:
       - id: cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ios-apps.tgz
           key: ios-apps-tgz-${{ env.TAM_COMMIT }}-${{ env.SPEEDRUN_APP }}
           enableCrossOsArchive: true
       - if: steps.cache.outputs.cache-hit == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-apps
           path: ios-apps.tgz
@@ -101,7 +101,7 @@ jobs:
     if: needs.apps-cache.outputs.hit != 'true'
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: tester-army/e2e
           ref: ${{ env.TAM_COMMIT }}
@@ -113,7 +113,7 @@ jobs:
         run: |
           corepack enable
           echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ${{ steps.pnpm.outputs.store }}
@@ -147,12 +147,12 @@ jobs:
           rm -rf apps/speedrun
       - name: Pack (an .app is a folder)
         run: tar czf ios-apps.tgz apps
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         with:
           path: ios-apps.tgz
           key: ios-apps-tgz-${{ env.TAM_COMMIT }}-${{ env.SPEEDRUN_APP }}
           enableCrossOsArchive: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ios-apps
           path: ios-apps.tgz
@@ -163,7 +163,7 @@ jobs:
   build:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -184,7 +184,7 @@ jobs:
       # first to finish saved it. Built by the Xcode the bench jobs select: its folder is named
       # by the Xcode too. A failed build here leaves it to the jobs, as before.
       - id: agent
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/Library/Caches/virtuoso
           key: ios-agent-${{ hashFiles('agent/ios/**') }}-xcode26
@@ -195,11 +195,11 @@ jobs:
           x="$XCODE"; [ -d "$x" ] || x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$x"; echo "Xcode: $x ($(xcodebuild -version | head -1))"
           bin/virtuoso --platform ios doctor
       - if: steps.agent.outputs.cache-hit != 'true' && steps.agent-build.outcome == 'success'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/Library/Caches/virtuoso
           key: ios-agent-${{ hashFiles('agent/ios/**') }}-xcode26
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-binaries
           path: bin
@@ -209,7 +209,7 @@ jobs:
   harness:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -217,7 +217,7 @@ jobs:
       - run: |
           ANDROID_HOME= cargo build --profile harness -p virtuoso-bench
           mkdir -p bin && cp target/harness/virtuoso-bench bin/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: harness-linux
           path: bin
@@ -255,18 +255,18 @@ jobs:
           xcrun simctl boot "$udid"
           echo "UDID=$udid" >> "$GITHUB_ENV"
           echo "Booting $dtype on $rid: $udid"
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
           ref: v0.2.11
           path: speedrun
           sparse-checkout: bench/app/flows
           sparse-checkout-cone-mode: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ios-apps
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: macos-binaries
           path: target/release
@@ -290,7 +290,7 @@ jobs:
             bench/argent/package.json
       # Maestro, maestro-runner and speedrun from their releases, once: GitHub's release
       # downloads time out on and off.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             bench/tools/maestro-2.12.1
@@ -298,7 +298,7 @@ jobs:
             bench/tools/speedrun
           key: macos-tools-maestro-2.12.1-runner-1.1.29-speedrun-0.2.11
       # virtuoso's iOS agent, built once per agent source and Xcode (each job built it, a minute).
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/Library/Caches/virtuoso
           key: ios-agent-${{ hashFiles('agent/ios/**') }}-xcode26
@@ -306,14 +306,14 @@ jobs:
       # install, before any run, at the pinned versions.
       - if: contains(format(',{0},', env.BENCH_TOOLS), ',appium,')
         id: appium-home
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/.appium
           key: appium-home-macos-appium-3.9.0-xcuitest-12.22.8-node22
       - name: The competitors
         run: bash bench/ci/setup-macos.sh
       - if: contains(format(',{0},', env.BENCH_TOOLS), ',appium,') && steps.appium-home.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/.appium
           key: appium-home-macos-appium-3.9.0-xcuitest-12.22.8-node22
@@ -364,14 +364,14 @@ jobs:
           name=$(echo "${{ matrix.group }}" | tr '/,' '__' | cut -c1-60)
           echo "RESULT_NAME=$name" >> "$GITHUB_ENV"
           [ -f results.json ] && mv results.json "results-$name.json" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results-${{ env.RESULT_NAME }}
           path: results-*.json
           if-no-files-found: ignore
       # Every run's whole output: why one failed, and where the time went.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: outputs-${{ env.RESULT_NAME }}
@@ -383,7 +383,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: if [ -d ~/.virtuoso/tests ]; then rsync -a --exclude '*.mp4' ~/.virtuoso/tests/ virtuoso-debug/; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: debug-${{ env.RESULT_NAME }}
@@ -396,13 +396,13 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Merging JSON and writing a page: the harness built while the bench jobs ran.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: harness-linux
           path: target/harness
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: results-*
           path: results
@@ -412,7 +412,7 @@ jobs:
           chmod +x target/harness/virtuoso-bench
           target/harness/virtuoso-bench merge ios.json results/*.json
           target/harness/virtuoso-bench report ios.json --no-readme --out report/ios.html
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ios-report
           path: |
