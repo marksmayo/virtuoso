@@ -861,23 +861,36 @@ impl<'a> Runner<'a> {
 
     /// `find_within` for a selector already expanded (a tapOn expands its own once). `act`: the
     /// first look is at a screen to act on (`Device::screen_to_act_on`). `recognize`: once the
-    /// tree has had the whole wait, the text drawn on the screen is looked in, once; and at once,
-    /// once, when the tree already shows the text as a whole part of a merged label (the text is
-    /// drawn, only merged into its container's one element: no wait will split it out).
+    /// tree has had the whole wait, the text drawn on the screen is looked in, once; and early,
+    /// once, when the tree shows the text as a whole part of a merged label and has held still
+    /// for MERGED_QUIET (the text is drawn, only merged into its container's one element: no
+    /// wait will split it out). A tree still changing may yet show the text on its own (iOS 26's
+    /// Settings as it starts): the pixels are not paid for then.
     fn find_expanded(&mut self, sel: &Selector, timeout: Duration, act: bool, recognize: bool) -> Result<(ScreenTree, usize)> {
         let deadline = Instant::now() + timeout;
         let mut fresh_at = state_fresh_at(sel);
         let mut screen = if act { self.dev.screen_to_act_on()? } else { self.dev.screen()? };
         let mut merged_looked = false;
+        // The tree that showed the text merged, and since when it has: the early look's quiet.
+        let mut merged_since: Option<(std::sync::Arc<[crate::screen::Element]>, Instant)> = None;
         loop {
             if let Some(&i) = select(&screen, sel).map_err(|e| anyhow!(e))?.first() {
                 return Ok((screen, i));
             }
             if recognize && !merged_looked && !crate::recognize::merged_frames(&screen, sel).is_empty() {
-                merged_looked = true;
-                if let Some(Ok(found)) = self.recognized(sel, &screen, recognize)? {
-                    return Ok((found, 1));
+                match &merged_since {
+                    Some((held, since)) if same_elements(held, &screen.elements) => {
+                        if since.elapsed() >= MERGED_QUIET {
+                            merged_looked = true;
+                            if let Some(Ok(found)) = self.recognized(sel, &screen, recognize)? {
+                                return Ok((found, 1));
+                            }
+                        }
+                    }
+                    _ => merged_since = Some((screen.elements.clone(), Instant::now())),
                 }
+            } else {
+                merged_since = None;
             }
             let now = Instant::now();
             if now >= deadline {
@@ -1721,6 +1734,17 @@ const CHANGE_WAIT: Duration = Duration::from_millis(200);
 /// How often a wait on an element's state (enabled, checked, selected, focused) reads past the
 /// cache: a whole tree each, so not on every look.
 const STATE_FRESH_READ: Duration = Duration::from_secs(1);
+
+/// How long a tree showing a text only inside a merged label holds still before the text is
+/// looked for in the pixels ahead of the wait's end: a settle's quiet (iOS 26's Settings adds
+/// rows a moment after it starts, and holds still this long once they are in).
+const MERGED_QUIET: Duration = Duration::from_millis(300);
+
+/// Whether two reads have the same elements: the same shared tree (an iOS read of a screen that
+/// did not change), or equal ones.
+fn same_elements(a: &std::sync::Arc<[crate::screen::Element]>, b: &std::sync::Arc<[crate::screen::Element]>) -> bool {
+    std::sync::Arc::ptr_eq(a, b) || a == b
+}
 
 /// When a wait on `sel` first reads past the cache: None when it asks no state.
 fn state_fresh_at(sel: &Selector) -> Option<Instant> {

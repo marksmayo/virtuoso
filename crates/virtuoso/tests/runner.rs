@@ -1767,18 +1767,27 @@ fn a_part_of_a_merged_label_is_tapped_where_it_is_drawn_inside_that_element() {
     assert_eq!(d.log, ["recognize", "tap 500,1230"]);
 }
 
+/// `cmds` run with a lookup's wait of `wait`: long enough for a merged label to hold still
+/// (the runner's MERGED_QUIET) well before its end.
+fn run_waiting(d: &mut FakeDevice, cmds: &str, wait: Duration) -> virtuoso::runner::FlowResult {
+    let flow = parse_flow(&format!("appId: com.app\n---\n{cmds}"), None).unwrap();
+    Runner::new(d, RunOptions { lookup_timeout: wait, ..opts() }).run_flow(&flow)
+}
+
 #[test]
-fn a_part_of_a_merged_label_is_recognised_at_once_not_after_the_whole_wait() {
-    // The tree already shows "SIGN IN" as a whole part of the form's one label: the text is
-    // drawn and merged, not still loading, so the pixels are read at once. In the flattened
-    // login each such step waited the whole 17 s first.
+fn a_part_of_a_merged_label_is_recognised_once_it_holds_still_not_after_the_whole_wait() {
+    // The tree shows "SIGN IN" as a whole part of the form's one label, and holds still: the
+    // text is drawn and merged, not still loading, so the pixels are read well before the wait
+    // ends. In the flattened login each such step waited the whole 17 s first.
     let mut d = FakeDevice::new();
     d.add_screen("form", FakeScreen::new(vec![node("Use tester, Email, Password, SIGN IN", [0, 400, 1080, 1400])]));
     d.show("form");
     d.drawn = Some(vec![line("SIGN IN", [400, 1200, 600, 1260])]);
+    let wait = Duration::from_secs(3);
     let start = std::time::Instant::now();
-    passes(&mut d, "- tapOn: SIGN IN\n");
-    assert!(start.elapsed() < opts().lookup_timeout / 2, "recognised at once: {:?}", start.elapsed());
+    let r = run_waiting(&mut d, "- tapOn: SIGN IN\n", wait);
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    assert!(start.elapsed() < wait / 2, "recognised early: {:?}", start.elapsed());
     assert_eq!(d.log, ["recognize", "tap 500,1230"]);
 }
 
@@ -1790,11 +1799,45 @@ fn a_merged_part_the_pixels_do_not_show_yet_is_waited_for_and_looked_for_again_a
     d.add_screen("form", FakeScreen::new(vec![node("Use tester, Email, Password, SIGN IN", [0, 400, 1080, 1400])]));
     d.show("form");
     d.drawn = Some(vec![line("Email", [400, 600, 600, 660])]);
+    let wait = Duration::from_secs(1);
     let start = std::time::Instant::now();
-    let err = fails(&mut d, "- tapOn: SIGN IN\n");
-    assert!(start.elapsed() >= opts().lookup_timeout, "{:?}", start.elapsed());
+    let r = run_waiting(&mut d, "- tapOn: SIGN IN\n", wait);
+    assert_eq!(r.status, FlowStatus::Failed);
+    let err = r.error.unwrap();
+    assert!(start.elapsed() >= wait, "{:?}", start.elapsed());
     assert!(err.contains("recognised on screen: \"Email\""), "{err}");
     assert_eq!(d.log, ["recognize", "recognize"], "once early, once at the end");
+}
+
+#[test]
+fn a_merged_label_the_tree_splits_a_moment_later_costs_no_recognition() {
+    // iOS 26's Settings as it starts: a read shows "General" only inside a merged label, and
+    // the next reads show it as a row of its own. The early look in the pixels waits for the
+    // merged label to hold still, so the tree finds it first and no recognition is paid for
+    // (each costs a screenshot and a Vision pass, ~0.5 s on CI).
+    let mut d = FakeDevice::new();
+    d.add_screen("starting", FakeScreen::new(vec![node("General, Accessibility, Camera", [0, 400, 1080, 1400])]));
+    d.add_screen("rows", FakeScreen::new(vec![node("General", [0, 400, 1080, 500]), node("Accessibility", [0, 500, 1080, 600])]));
+    d.show("starting");
+    d.show_after_reads("rows", 3);
+    d.drawn = Some(vec![line("General", [40, 420, 300, 480])]);
+    passes(&mut d, "- assertVisible: General\n");
+    assert!(d.log.is_empty(), "the tree found it; no recognition: {:?}", d.log);
+}
+
+#[test]
+fn a_merged_label_that_keeps_changing_is_looked_for_in_the_pixels_only_at_the_end_of_the_wait() {
+    // The tree never holds still with the text merged: no early look, the tree has its whole
+    // wait, then the pixels their one look as before.
+    let mut d = FakeDevice::new();
+    d.add_screen("a", FakeScreen::new(vec![node("Use tester, Email, Password, SIGN IN", [0, 400, 1080, 1400])]));
+    d.add_screen("b", FakeScreen::new(vec![node("Use tester, Email, Password, SIGN IN", [0, 401, 1080, 1401])]));
+    d.flicker("a", "b");
+    d.drawn = Some(vec![line("SIGN IN", [400, 1200, 600, 1260])]);
+    let start = std::time::Instant::now();
+    passes(&mut d, "- assertVisible: SIGN IN\n");
+    assert!(start.elapsed() >= opts().lookup_timeout, "not before the wait's end: {:?}", start.elapsed());
+    assert_eq!(d.log, ["recognize"], "one look, at the end");
 }
 
 #[test]
