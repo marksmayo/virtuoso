@@ -218,7 +218,7 @@ impl<'a> Runner<'a> {
             let next = steps.get(n + 1).map(|next| &next.cmd);
             self.dev.next_step_reads(next.is_some_and(starts_with_a_lookup));
             self.dev.next_step_types(next.is_some_and(types));
-            self.dev.next_step_expects(next.and_then(expected_text));
+            self.dev.next_step_expects(next.and_then(expected_text).as_deref());
             let outcome = self.exec(&step.cmd, step.optional);
             // As in Maestro, only a command that completes: one skipped by its condition, or
             // one that failed (optional or not), leaves the window where it was.
@@ -1804,15 +1804,38 @@ const REST_POLL: Duration = Duration::from_millis(15);
 /// Whether the command's first request to the device is a read of the screen for a lookup.
 /// The text the step waits to see, when it is a plain positive text lookup (no pattern, no
 /// variable, nothing else to match): a settle before it may end once the screen shows that text.
-fn expected_text(cmd: &Cmd) -> Option<&str> {
+/// A text whose every metacharacter is escaped (`Cart \(3\)`) matches one string only, so it
+/// counts, unescaped.
+fn expected_text(cmd: &Cmd) -> Option<std::borrow::Cow<'_, str>> {
     let sel = match cmd {
         Cmd::AssertVisible(sel) | Cmd::ExtendedWaitUntil { visible: Some(sel), .. } => sel,
         _ => return None,
     };
     let text = sel.text.as_deref()?;
     let plain = Selector { text: sel.text.clone(), ..Selector::default() } == *sel;
-    let literal = !text.is_empty() && !text.contains("${") && !text.chars().any(|c| ".*+?()[]{}|^$\\".contains(c));
-    (plain && literal).then_some(text)
+    if !plain || text.is_empty() || text.contains("${") {
+        return None;
+    }
+    unescaped_literal(text)
+}
+
+/// The one string a regex matches when it is a literal: every metacharacter in it escaped with
+/// a backslash. None when it has a bare metacharacter or another escape (`\d`, `\n`).
+fn unescaped_literal(text: &str) -> Option<std::borrow::Cow<'_, str>> {
+    const META: &str = ".*+?()[]{}|^$\\";
+    if !text.chars().any(|c| META.contains(c)) {
+        return Some(std::borrow::Cow::Borrowed(text));
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.push(chars.next().filter(|e| META.contains(*e))?),
+            c if META.contains(c) => return None,
+            c => out.push(c),
+        }
+    }
+    Some(std::borrow::Cow::Owned(out))
 }
 
 /// List box `b` (element `k`) cut so that a drag through its middle (`cx`), whose ends are
