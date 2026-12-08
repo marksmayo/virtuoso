@@ -225,6 +225,46 @@ fn kept_in_template(name: &str) -> bool {
 
 /// `from`'s files and folders into `to`, less what a template leaves out.
 fn copy_template(from: &Path, to: &Path) -> std::io::Result<()> {
+    copy_tree(from, to, COPY_THREADS, &|from: &Path, to: &Path| std::fs::copy(from, to))
+}
+
+/// How many files of a template are copied at once: on Windows several, so one slow file (a
+/// scan on its open, say) holds up less of the copy; elsewhere one, as the copy always was.
+const COPY_THREADS: usize = if cfg!(windows) { 4 } else { 1 };
+
+/// A file copy: `std::fs::copy`, or a test's.
+type CopyFile<'a> = dyn Fn(&Path, &Path) -> std::io::Result<u64> + Sync + 'a;
+
+/// `from`'s files and folders into `to`, less what a template leaves out, `threads` files at a
+/// time with `copy`. A file that fails fails the whole copy, its error naming the file.
+fn copy_tree(from: &Path, to: &Path, threads: usize, copy: &CopyFile<'_>) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let mut files = Vec::new();
+    folders_and_files(from, to, &mut files)?;
+    let copy_one = |(from, to): &(PathBuf, PathBuf)| copy(from, to).map(drop).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", from.display())));
+    if threads <= 1 {
+        return files.iter().try_for_each(copy_one);
+    }
+    let (next, stop, failed) = (AtomicUsize::new(0), AtomicBool::new(false), std::sync::Mutex::new(None));
+    std::thread::scope(|s| {
+        for _ in 0..threads.min(files.len()) {
+            s.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
+                    if let Err(e) = copy_one(file) {
+                        stop.store(true, Ordering::Relaxed);
+                        failed.lock().unwrap().get_or_insert(e);
+                    }
+                }
+            });
+        }
+    });
+    failed.into_inner().unwrap().map_or(Ok(()), Err)
+}
+
+/// `from`'s folders made in `to`, and its files listed into `files` with where each goes, less
+/// what a template leaves out.
+fn folders_and_files(from: &Path, to: &Path, files: &mut Vec<(PathBuf, PathBuf)>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -234,9 +274,9 @@ fn copy_template(from: &Path, to: &Path) -> std::io::Result<()> {
         let target = to.join(&name);
         if entry.file_type()?.is_dir() {
             std::fs::create_dir_all(&target)?;
-            copy_template(&entry.path(), &target)?;
+            folders_and_files(&entry.path(), &target, files)?;
         } else {
-            std::fs::copy(entry.path(), &target)?;
+            files.push((entry.path(), target));
         }
     }
     Ok(())
@@ -687,6 +727,103 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.join("startupCache").join("startupCache.8.little")).unwrap(), "s");
         assert_eq!(std::fs::read_to_string(to.join("extensions.json")).unwrap(), "e");
         assert!(!to.join("prefs.js").exists() && !to.join("sessionstore-backups").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Every file under `dir`, by its path from `dir`, with its bytes.
+    fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = std::collections::BTreeMap::new();
+        let mut left = vec![dir.to_path_buf()];
+        while let Some(at) = left.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    files.insert(path.strip_prefix(dir).unwrap().to_path_buf(), Vec::new());
+                    left.push(path);
+                } else {
+                    files.insert(path.strip_prefix(dir).unwrap().to_path_buf(), std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        files
+    }
+
+    /// A template-like folder of many files, some in folders in folders, each of its own size.
+    fn many_files(from: &Path) {
+        for d in 0..3 {
+            let dir = from.join(format!("storage{d}")).join("default").join("deep");
+            std::fs::create_dir_all(&dir).unwrap();
+            for f in 0..8 {
+                std::fs::write(dir.join(format!("file{f}.sqlite")), vec![(d * 8 + f) as u8; 100 * (d * 8 + f + 1)]).unwrap();
+            }
+        }
+        std::fs::create_dir_all(from.join("empty")).unwrap();
+        for f in 0..12 {
+            std::fs::write(from.join(format!("top{f}.json")), format!("{{\"n\":{f}}}")).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_template_of_many_files_in_folders_in_folders_is_copied_byte_for_byte() {
+        let base = std::env::temp_dir().join(format!("virtuoso-copy-many-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let from = base.join("from");
+        many_files(&from);
+        for threads in [1, COPY_THREADS, 4] {
+            let to = base.join(format!("to{threads}"));
+            std::fs::create_dir_all(&to).unwrap();
+            copy_tree(&from, &to, threads, &|a: &Path, b: &Path| std::fs::copy(a, b)).unwrap();
+            assert_eq!(tree(&to), tree(&from), "{threads} at a time");
+            std::fs::remove_dir_all(&to).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_templates_files_are_copied_several_at_a_time() {
+        use std::sync::{Condvar, Mutex};
+        let base = std::env::temp_dir().join(format!("virtuoso-copy-together-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (from, to) = (base.join("from"), base.join("to"));
+        many_files(&from);
+        std::fs::create_dir_all(&to).unwrap();
+        // Each copy waits (up to a time, so a one-at-a-time copy fails rather than hangs) until
+        // four are under way at once.
+        let (in_flight, changed) = (Mutex::new((0usize, 0usize)), Condvar::new());
+        let copy = |a: &Path, b: &Path| {
+            let mut n = in_flight.lock().unwrap();
+            n.0 += 1;
+            n.1 = n.1.max(n.0);
+            changed.notify_all();
+            let (mut n, waited) = changed.wait_timeout_while(n, Duration::from_secs(5), |n| n.1 < 4).unwrap();
+            n.0 -= 1;
+            drop(n);
+            if waited.timed_out() {
+                return Err(std::io::Error::other("copied one at a time"));
+            }
+            std::fs::copy(a, b)
+        };
+        let result = copy_tree(&from, &to, 4, &copy);
+        let together = in_flight.lock().unwrap().1;
+        assert!(result.is_ok(), "{result:?}, at most {together} at once");
+        assert_eq!(tree(&to), tree(&from));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_copied_fails_the_whole_copy_and_is_named() {
+        let base = std::env::temp_dir().join(format!("virtuoso-copy-fail-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let from = base.join("from");
+        many_files(&from);
+        let bad = from.join("storage1").join("default").join("deep").join("file5.sqlite");
+        for threads in [1, 4] {
+            let to = base.join(format!("to{threads}"));
+            std::fs::create_dir_all(&to).unwrap();
+            let copy = |a: &Path, b: &Path| if a == bad { Err(std::io::Error::other("disk on fire")) } else { std::fs::copy(a, b) };
+            let err = copy_tree(&from, &to, threads, &copy).unwrap_err().to_string();
+            assert!(err.contains(&bad.display().to_string()) && err.contains("disk on fire"), "{threads} at a time: {err}");
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 
