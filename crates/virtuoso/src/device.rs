@@ -187,6 +187,11 @@ pub trait Device {
     /// The text the next step waits to see (a plain `assertVisible` or `extendedWaitUntil`): a
     /// settle may end once the screen shows it.
     fn next_step_expects(&mut self, _text: Option<&str>) {}
+    /// The id the next step waits to see (an `assertVisible` or `extendedWaitUntil` naming a
+    /// literal id, whatever else it asks for): a settle may end once an element with that id
+    /// shows, and the step's own lookup checks the rest. A device whose settle cannot look for
+    /// an id leaves it.
+    fn next_step_expects_id(&mut self, _id: Option<&str>) {}
     /// `tap_if_unchanged`, and once tapped the settle after it: `Ok` with the settle's outcome,
     /// else `Err` with the screen as it is now, untapped. A device that can send the check, the
     /// tap and the settle as one request does.

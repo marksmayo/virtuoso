@@ -219,6 +219,7 @@ impl<'a> Runner<'a> {
             self.dev.next_step_reads(next.is_some_and(starts_with_a_lookup));
             self.dev.next_step_types(next.is_some_and(types));
             self.dev.next_step_expects(next.and_then(expected_text).as_deref());
+            self.dev.next_step_expects_id(next.and_then(expected_id).as_deref());
             let outcome = self.exec(&step.cmd, step.optional);
             // As in Maestro, only a command that completes: one skipped by its condition, or
             // one that failed (optional or not), leaves the window where it was.
@@ -1817,6 +1818,18 @@ fn expected_text(cmd: &Cmd) -> Option<std::borrow::Cow<'_, str>> {
         return None;
     }
     unescaped_literal(text)
+}
+
+/// The id the step waits to see, when it is a positive lookup naming a literal id (escaped as a
+/// text may be), whatever else it asks for: a settle before it may end once an element with that
+/// id shows. The step's own lookup still checks its text, its state and the rest.
+fn expected_id(cmd: &Cmd) -> Option<std::borrow::Cow<'_, str>> {
+    let sel = match cmd {
+        Cmd::AssertVisible(sel) | Cmd::ExtendedWaitUntil { visible: Some(sel), .. } => sel,
+        _ => return None,
+    };
+    let id = sel.id.as_deref().filter(|id| !id.is_empty() && !id.contains("${"))?;
+    unescaped_literal(id)
 }
 
 /// The one string a regex matches when it is a literal: every metacharacter in it escaped with

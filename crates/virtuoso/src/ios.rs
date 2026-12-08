@@ -882,6 +882,8 @@ pub struct IosDevice {
     appearance_by_simctl: bool,
     /// The text the next step waits to see: this step's settles end once the screen shows it.
     expect_next: Option<String>,
+    /// The id the next step waits to see: this step's settles end once an element with it shows.
+    expect_id_next: Option<String>,
     /// An Apple app was just launched (`rows_come_after_launch`): the first look to act on waits
     /// for its rows to hold still. Until then, or an action.
     rows_due: bool,
@@ -951,9 +953,9 @@ fn action_request(act: Act) -> Result<Value> {
 /// A settle; `held` is the screen the host holds (its read's number): ending on it, the agent
 /// sends no tree. `focus`: typing comes next, which waits for a focused field itself, so the
 /// settle ends once a field has the keyboard (the keyboard sliding in is not waited out).
-/// `until`: the text the next step waits for: the settle ends once the screen shows it (the
-/// step's own lookup still decides), not after the screen held still too.
-fn settle_request(no_change: Duration, timeout: Duration, held: Option<u64>, focus: bool, until: Option<&str>) -> Value {
+/// `until`: what the next step waits for, its text or an element's id: the settle ends once the
+/// screen shows it (the step's own lookup still decides), not after the screen held still too.
+fn settle_request(no_change: Duration, timeout: Duration, held: Option<u64>, focus: bool, until: Until<'_>) -> Value {
     let mut req = json!({"op": "settle", "nochange": no_change.as_millis() as u64, "timeout": timeout.as_millis() as u64});
     if let Some(seq) = held {
         req["ifNot"] = seq.into();
@@ -961,13 +963,29 @@ fn settle_request(no_change: Duration, timeout: Duration, held: Option<u64>, foc
     if focus {
         req["focus"] = true.into();
     }
-    if let Some(text) = until {
+    if let Some(text) = until.text {
         req["until"] = text.into();
+    }
+    if let Some(id) = until.id {
+        req["untilId"] = id.into();
     }
     req
 }
 
+/// What the next step waits to see, for a settle to end on: a text an element says, an
+/// element's id.
+#[derive(Clone, Copy, Default)]
+struct Until<'a> {
+    text: Option<&'a str>,
+    id: Option<&'a str>,
+}
+
 impl IosDevice {
+    /// What the next step waits to see, for this step's settles.
+    fn until(&self) -> Until<'_> {
+        Until { text: self.expect_next.as_deref(), id: self.expect_id_next.as_deref() }
+    }
+
     /// The whole tree of one app, in front or not (the home screen's, a system prompt's).
     pub fn app_screen(&mut self, app: &str) -> Result<ScreenTree> {
         self.pay_due()?;
@@ -1031,7 +1049,7 @@ impl IosDevice {
             None => agent.client.call(json!({"op": "info"}))?,
         };
         let (width, height) = (info["width"].as_i64().unwrap_or(0) as i32, info["height"].as_i64().unwrap_or(0) as i32);
-        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, agent_trace: String::new(), rows_due: false })
+        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, expect_id_next: None, agent_trace: String::new(), rows_due: false })
     }
 
     /// The launched app's wait, if one is due.
@@ -1172,7 +1190,7 @@ impl IosDevice {
         self.rows_due = false;
         let held = self.settled.borrow().last_seq();
         let start = Instant::now();
-        let (acted, settled) = self.agent.client.call_raw_pair(req, &settle_request(no_change, timeout, held, self.types_next, self.expect_next.as_deref()))?;
+        let (acted, settled) = self.agent.client.call_raw_pair(req, &settle_request(no_change, timeout, held, self.types_next, self.until()))?;
         if tracing() {
             trace(&format!("{} + settle", req["op"].as_str().unwrap_or("")), start);
         }
@@ -1198,7 +1216,7 @@ impl IosDevice {
         while settles < ROWS_SETTLES {
             let Some(left) = ROWS_WAIT.checked_sub(read_in.elapsed()).filter(|l| !l.is_zero()) else { break };
             let held = self.settled.borrow().last_seq();
-            let body = self.call_raw(&settle_request(ROWS_QUIET, left, held, false, None))?;
+            let body = self.call_raw(&settle_request(ROWS_QUIET, left, held, false, Until::default()))?;
             let s = self.settled_from(body)?;
             settles += 1;
             if !s.changed || s.timed_out {
@@ -1284,7 +1302,7 @@ impl Device for IosDevice {
         // What it gives back is read now.
         self.gave_kept.set(false);
         let held = self.settled.borrow().last_seq();
-        let req = json!({"op": "tap", "x": x, "y": y, "ifSeq": seq, "settle": settle_request(no_change, timeout, held, self.types_next, self.expect_next.as_deref())});
+        let req = json!({"op": "tap", "x": x, "y": y, "ifSeq": seq, "settle": settle_request(no_change, timeout, held, self.types_next, self.until())});
         let body = self.call_raw(&req)?;
         let r = ScreenReply::parse(&body, self.width, self.height)?;
         self.agent.client.recycle(body);
@@ -1374,9 +1392,13 @@ impl Device for IosDevice {
         self.expect_next = text.map(String::from);
     }
 
+    fn next_step_expects_id(&mut self, id: Option<&str>) {
+        self.expect_id_next = id.map(String::from);
+    }
+
     fn settle(&mut self, no_change: Duration, timeout: Duration) -> Result<Settled> {
         let held = self.settled.borrow().last_seq();
-        let body = self.call_raw(&settle_request(no_change, timeout, held, self.types_next, self.expect_next.as_deref()))?;
+        let body = self.call_raw(&settle_request(no_change, timeout, held, self.types_next, self.until()))?;
         self.settled_from(body)
     }
 
