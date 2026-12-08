@@ -50,6 +50,14 @@ fn a_screen_read_comes_from_the_agent_and_its_buffer_is_kept_for_the_next() {
 }
 
 #[test]
+fn android_recognises_no_text_so_a_lookup_stays_with_the_tree() {
+    // Text recognition is iOS's (Vision in its agent): Android's agent is not asked.
+    let (mut d, seen) = device(|_| screen(1));
+    assert_eq!(d.recognize_text().unwrap(), None);
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[test]
 fn an_android_apps_scroll_ends_with_its_drag_and_is_not_waited_for_still() {
     // The agent's drag lands its list before it answers: nothing moves on after, and the
     // agent is not asked.
