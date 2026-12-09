@@ -1709,8 +1709,7 @@ fn firefox_android_state(pkg: &str, port: u16) -> String {
 /// A port free on this machine now: the device's remote agent gets the same number (one fixed
 /// port, bug 1754016, could be in use here).
 fn free_port() -> Result<u16> {
-    // An IP, not a name: resolving "127.0.0.1" links getaddrinfo (tests/size.rs).
-    Ok(std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port())
+    crate::ports::free_port()
 }
 
 /// The WebDriver BiDi endpoint of Firefox on a device whose agent listens on `port`, forwarded to
@@ -3222,7 +3221,7 @@ mod tests {
     /// with exit status 0 too), on `connections` connections.
     fn fake_adb_server(connections: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{Read, Write};
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let l = crate::ports::listener().unwrap();
         let port = l.local_addr().unwrap().port();
         let h = std::thread::spawn(move || {
             let mut seen = Vec::new();

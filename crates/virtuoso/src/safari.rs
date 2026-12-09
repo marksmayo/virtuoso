@@ -23,11 +23,8 @@ pub fn safaridriver_at(named: Option<String>) -> PathBuf {
     PathBuf::from(named.unwrap_or_else(|| "/usr/bin/safaridriver".into()))
 }
 
-/// A port nothing listens on now (on 127.0.0.1).
-pub fn free_port() -> Result<u16> {
-    // An address, not a name: no resolver is linked (see tests/size.rs).
-    Ok(std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))?.local_addr()?.port())
-}
+/// A port nothing listens on now (on 127.0.0.1): see `ports`.
+pub use crate::ports::free_port;
 
 /// The request text for `method` on `path` at `addr`, with a JSON body if there is one.
 pub fn request_text(method: &str, path: &str, addr: SocketAddr, body: Option<&Value>) -> String {
@@ -449,7 +446,10 @@ mod tests {
 
     /// `stand_in` on this port (0: any).
     fn stand_in_on(port: u16, replies: Vec<String>) -> (SocketAddr, mpsc::Receiver<String>) {
-        let l = TcpListener::bind(("127.0.0.1", port)).unwrap();
+        let l = match port {
+            0 => crate::ports::listener().unwrap(),
+            p => TcpListener::bind(("127.0.0.1", p)).unwrap(),
+        };
         let addr = l.local_addr().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -564,15 +564,13 @@ mod tests {
 
     #[test]
     fn no_server_is_an_error() {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let a = l.local_addr().unwrap();
-        drop(l);
+        let a = SocketAddr::from(([127, 0, 0, 1], free_port().unwrap()));
         assert!(http(a, "GET", "/status", None, Duration::from_secs(1)).is_err());
     }
 
     /// A server that takes connections and never answers (a safaridriver stuck on a command).
     fn hung() -> (TcpListener, SocketAddr) {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let l = crate::ports::listener().unwrap();
         let a = l.local_addr().unwrap();
         (l, a)
     }
@@ -737,9 +735,7 @@ mod tests {
 
     #[test]
     fn a_server_that_never_answers_is_given_up_on() {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let a = l.local_addr().unwrap();
-        drop(l);
+        let a = SocketAddr::from(([127, 0, 0, 1], free_port().unwrap()));
         let t = Instant::now();
         let e = WebDriver::new(a).wait_ready(Duration::from_millis(300)).unwrap_err();
         assert!(e.to_string().contains("did not answer"), "{e}");
@@ -1019,9 +1015,7 @@ mod tests {
 
     #[test]
     fn a_driver_ending_while_waited_for_ends_the_wait() {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let a = l.local_addr().unwrap();
-        drop(l);
+        let a = SocketAddr::from(([127, 0, 0, 1], free_port().unwrap()));
         let mut polls = 0;
         let e = WebDriver::new(a)
             .wait_ready_while(Duration::from_secs(20), &mut || {
@@ -1040,10 +1034,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_free_port_is_one_nothing_listens_on() {
-        let p = free_port().unwrap();
-        assert_ne!(p, 0);
-        TcpListener::bind(("127.0.0.1", p)).unwrap();
-    }
 }

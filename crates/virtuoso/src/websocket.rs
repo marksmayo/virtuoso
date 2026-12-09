@@ -240,7 +240,6 @@ fn read_message<R: BufRead, W: Write>(r: &mut R, w: &mut W, mask: &mut u32) -> R
 mod tests {
     use super::*;
     use std::io::{Cursor, Read};
-    use std::net::TcpListener;
 
     /// A frame as Chrome sends one: unmasked.
     fn server_frame(fin: bool, opcode: u8, payload: &[u8]) -> Vec<u8> {
@@ -352,7 +351,7 @@ mod tests {
 
     /// `server`, echoing the first `echoes` text frames.
     fn server_echoing(reply: &'static str, then: Vec<u8>, echoes: usize) -> (String, std::thread::JoinHandle<String>) {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let l = crate::ports::listener().unwrap();
         let port = l.local_addr().unwrap().port();
         let h = std::thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();
