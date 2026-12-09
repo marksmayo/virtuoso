@@ -499,15 +499,12 @@ impl Drop for FirefoxProcess {
     fn drop(&mut self) {
         if let Some(mut c) = self.child.take() {
             // The profile is thrown away, nothing in it to save: every process ended at once.
-            // Windows: as Chrome's, ended, they cannot come back; the profile (its files let go
-            // a while after) is left for the sweep after the run (chrome::sweep_after_exit), the
-            // oldest of this process's past a few removed (chrome::left_for_sweep).
+            // Windows: as Chrome's, ended and waited for until gone; the profile is removed
+            // below, inside the run (left for a sweep after it, its removal fell in whatever ran
+            // next).
             #[cfg(windows)]
-            if self.tree.take().is_some_and(|t| t.end()) {
-                if let Some(p) = self.profile.take() {
-                    crate::chrome::left_for_sweep(p);
-                }
-                return;
+            if let Some(t) = self.tree.take() {
+                t.end();
             }
             // Linux: the processes under it killed with it, as Chrome's are, not left to find
             // their parent gone and end by themselves a moment later.
@@ -518,8 +515,9 @@ impl Drop for FirefoxProcess {
         }
         if let Some(p) = self.profile.take() {
             crate::chrome::closed(&p);
-            // Its last processes hold files a moment after they are ended.
-            let end = Instant::now() + Duration::from_secs(5);
+            // Its last processes hold files a moment after they are ended (on a loaded Windows,
+            // seconds: up to 15 s waited, as the sweep after the run did before).
+            let end = Instant::now() + Duration::from_secs(15);
             while std::fs::remove_dir_all(&p).is_err() && p.exists() && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(20));
             }

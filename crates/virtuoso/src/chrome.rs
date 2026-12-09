@@ -719,17 +719,13 @@ impl Browser {
         let began = Instant::now();
         if let Some(mut c) = self.child.take() {
             // Windows: the profile is thrown away, nothing in it to save, so every process is
-            // ended at once (no graceful close to wait for), and not waited for: ended, they
-            // cannot come back, and Windows tears them down (tens of ms) without the stop
-            // watching. Its files are let go a while after (removing it took longer than the
-            // rest of the stop): left for the sweep after the run (see `sweep_after_exit`).
+            // ended at once (no graceful close to wait for); Chrome is waited for and the profile
+            // removed below, inside the run, as elsewhere (left for a sweep after the run, its
+            // removal and Chrome's teardown fell in whatever ran next).
             #[cfg(windows)]
-            if self.tree.take().is_some_and(|t| t.end()) {
-                if let Some(p) = self.profile.take() {
-                    closed(&p);
-                }
-                return crate::phases::Close { chrome_exit: began.elapsed(), profile_removed: None };
-            }
+            let ended = self.tree.take().is_some_and(|t| t.end());
+            #[cfg(not(any(windows, target_os = "linux")))]
+            let ended = false;
             // Linux: as on Windows, nothing to save, so every process is killed at once (no
             // graceful close, in which Chrome wrote its session and preferences and took each
             // process down: CPU on every run). Chrome is waited for; the processes under it are
@@ -741,7 +737,7 @@ impl Browser {
             // Elsewhere, connected (a Browser is made once its WebSocket is): asked to close,
             // then waited for.
             #[cfg(not(target_os = "linux"))]
-            {
+            if !ended {
                 self.cdp.call_timeout = Duration::from_secs(2);
                 let _ = self.cdp.call(None, "Browser.close", json!({}));
                 let end = Instant::now() + Duration::from_secs(2);
@@ -802,37 +798,6 @@ fn open_profiles() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
 
 pub(crate) fn closed(p: &Path) {
     open_profiles().retain(|o| o != p);
-}
-
-/// How many stopped browsers' profiles a process leaves for the sweep after it, at most: a run
-/// of one flow (a launch or a few) leaves its own as before; a suite or a long session of flows
-/// launching browser after browser does not pile them up (a Firefox's, copied from its template,
-/// is some 40 MB).
-pub(crate) const LEFT_FOR_SWEEP: usize = 2;
-
-/// The profiles of this process's stopped browsers left for the sweep, oldest first.
-fn stopped_profiles() -> std::sync::MutexGuard<'static, std::collections::VecDeque<PathBuf>> {
-    static STOPPED: std::sync::Mutex<std::collections::VecDeque<PathBuf>> = std::sync::Mutex::new(std::collections::VecDeque::new());
-    STOPPED.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// `p` added to the stopped profiles `stopped`: the oldest past `keep`, taken out to remove.
-fn past_keep(stopped: &mut std::collections::VecDeque<PathBuf>, p: PathBuf, keep: usize) -> Vec<PathBuf> {
-    stopped.push_back(p);
-    let over = stopped.len().saturating_sub(keep);
-    stopped.drain(..over).collect()
-}
-
-/// A stopped browser's profile `p`, left for the sweep after the run (its files are let go a
-/// while after the stop, which does not wait for them): the oldest of this process's left past
-/// LEFT_FOR_SWEEP removed in a thread of its own, long let go by then, the stop not waiting.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn left_for_sweep(p: PathBuf) {
-    closed(&p);
-    let old = past_keep(&mut stopped_profiles(), p, LEFT_FOR_SWEEP);
-    if !old.is_empty() {
-        std::thread::spawn(move || old.iter().for_each(|o| remove_profile(o)));
-    }
 }
 
 /// The last sweep's summary (`Sweep::summary`), in the profiles' folder, for whoever wants it (a
@@ -1129,7 +1094,8 @@ pub(crate) mod tree {
             }
         }
 
-        /// Ends every process in it (not waited for: Windows has them gone a little after):
+        /// Ends every process in it (Windows has them gone a little after; the stop then waits
+        /// for Chrome itself, and for its profile's files to be let go, as it removes it):
         /// whether it could.
         pub fn end(&self) -> bool {
             // SAFETY: the job handle is valid while the Tree lives.
@@ -1324,39 +1290,6 @@ mod tests {
         assert_eq!(p, root.join("virtuoso-firefox-81-0"));
         assert!(p.is_dir());
         closed(&p);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn stopped_profiles_past_the_last_few_are_taken_out_oldest_first() {
-        let mut stopped = std::collections::VecDeque::new();
-        let p = |n: u32| PathBuf::from(format!("p{n}"));
-        assert!(past_keep(&mut stopped, p(0), 2).is_empty());
-        assert!(past_keep(&mut stopped, p(1), 2).is_empty());
-        assert_eq!(past_keep(&mut stopped, p(2), 2), vec![p(0)]);
-        assert_eq!(past_keep(&mut stopped, p(3), 2), vec![p(1)]);
-        assert_eq!(stopped, [p(2), p(3)]);
-    }
-
-    #[test]
-    fn a_stopped_browsers_profile_is_left_but_the_older_ones_past_a_few_are_removed() {
-        // The stop does not wait: the oldest are removed in a thread of their own.
-        let root = std::env::temp_dir().join(format!("virtuoso-left-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let profiles: Vec<PathBuf> = (0..LEFT_FOR_SWEEP + 2).map(|n| root.join(format!("virtuoso-firefox-4000000002-{n}"))).collect();
-        for p in &profiles {
-            std::fs::create_dir_all(p.join("cache")).unwrap();
-            std::fs::write(p.join("cache").join("f"), "x").unwrap();
-            open_profiles().push(p.clone());
-            left_for_sweep(p.clone());
-            assert!(!open_profiles().contains(p), "no longer open");
-        }
-        assert!(profiles.last().unwrap().exists(), "the last stopped one left for the sweep");
-        let end = Instant::now() + Duration::from_secs(10);
-        while profiles[..2].iter().any(|p| p.exists()) && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(profiles[..2].iter().all(|p| !p.exists()), "the oldest removed");
         let _ = std::fs::remove_dir_all(&root);
     }
 
