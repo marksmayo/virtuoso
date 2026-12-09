@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Hint</title>
+<style>body{font:16px system-ui;margin:16px} button{display:block;margin:6px 0;padding:6px;width:260px}</style></head>
+<body>
+<!-- Each button shows what a next step waits to see: at once, with a request still going, or
+     a text already on the screen. -->
+<button id="show" onclick="out('Signed in')">Sign in</button>
+<button id="fetching" onclick="out('Signed in'); fetch('slow?ms=400')">Sign in, a request still going</button>
+<button id="again" onclick="out('Welcome back')">Say welcome again</button>
+<button id="home-tab" onclick="document.getElementById('home').hidden = false; out('Home shown')">Show home</button>
+<p id="seen">Welcome back</p>
+<p id="out">Nothing yet</p>
+<div id="home" hidden>Home</div>
+<script>
+function out(t) { document.getElementById('out').textContent = t; window.shownAt = window.shownAt || performance.now() }
+// ?late: the text shows a while after the load, with nothing done.
+if (location.search === '?late') addEventListener('load', () => setTimeout(() => out('Signed in'), 150));
+</script>
+</body></html>
