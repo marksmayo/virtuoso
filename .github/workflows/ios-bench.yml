@@ -1,8 +1,7 @@
 name: ios-bench
 
 # The iOS benchmark on GitHub's macOS runners: one job per group of scenarios, each on its own
-# booted simulator with every tool taking turns on it, then one report from all. The tools
-# that run Maestro flows first; Appium, e2e and Argent once their tests have iOS versions.
+# booted simulator with every tool taking turns on it, then one report from all.
 on:
   workflow_dispatch:
     inputs:
@@ -26,8 +25,8 @@ on:
 env:
   TAM_COMMIT: f4be1c456858b6c8bd4839053f5e267f75c937d8
   SPEEDRUN_APP: speedrun-bench-c2bd948be9b6-ios-simulator.zip
-  # The default set; Argent and Appium are dispatched on their own (tools input).
-  TOOLS: virtuoso,speedrun,maestro-runner,maestro,e2e
+  # The default set: every tool, as a field compares them all in the same jobs.
+  TOOLS: virtuoso,speedrun,maestro-runner,maestro,e2e,argent,appium
   # The same toolchain, Xcode and simulator runtime for every job and every batch: a runner
   # image update otherwise changes them between batches that are compared.
   RUST_TOOLCHAIN: "1.99.1"

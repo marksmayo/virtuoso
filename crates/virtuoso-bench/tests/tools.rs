@@ -454,6 +454,17 @@ fn every_field_runs_the_maestro_its_setup_installs() {
 }
 
 #[test]
+fn ios_bench_runs_every_tool_when_none_are_named() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let wf = std::fs::read_to_string(root.join(".github/workflows/ios-bench.yml")).unwrap();
+    let line = wf.lines().find(|l| l.trim_start().starts_with("TOOLS:")).expect("a default TOOLS set");
+    let tools: Vec<&str> = line.trim_start().trim_start_matches("TOOLS:").trim().split(',').collect();
+    for tool in ["virtuoso", "speedrun", "maestro-runner", "maestro", "e2e", "argent", "appium"] {
+        assert!(tools.contains(&tool), "{tool} is in the default set: {line}");
+    }
+}
+
+#[test]
 fn ios_bench_runs_an_ab_of_two_builds_only_when_asked_and_a_plain_run_is_as_before() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let wf = std::fs::read_to_string(root.join(".github/workflows/ios-bench.yml")).unwrap();
