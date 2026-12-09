@@ -417,6 +417,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "presto"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "fancy-regex",
+ "libc",
+ "png",
+ "regex-automata",
+ "rquickjs",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "windows-sys 0.59.0",
+ "zopfli",
+]
+
+[[package]]
+name = "presto-bench"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "presto-benches"
+version = "0.1.0"
+dependencies = [
+ "codspeed-divan-compat",
+ "png",
+ "presto",
+ "serde_json",
+]
+
+[[package]]
 name = "proc-macro-crate"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -694,46 +734,6 @@ name = "unsafe-libyaml"
 version = "0.2.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
-
-[[package]]
-name = "presto"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "fancy-regex",
- "libc",
- "png",
- "regex-automata",
- "rquickjs",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "windows-sys 0.59.0",
- "zopfli",
-]
-
-[[package]]
-name = "presto-bench"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
- "serde",
- "serde_json",
- "tempfile",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "presto-benches"
-version = "0.1.0"
-dependencies = [
- "codspeed-divan-compat",
- "png",
- "serde_json",
- "presto",
-]
 
 [[package]]
 name = "windows-link"
