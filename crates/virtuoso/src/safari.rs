@@ -103,8 +103,19 @@ pub fn http(addr: SocketAddr, method: &str, path: &str, body: Option<&Value>, ti
     let mut s = TcpStream::connect_timeout(&addr, timeout).with_context(|| format!("nothing answers on {addr}"))?;
     s.set_read_timeout(Some(timeout))?;
     s.set_write_timeout(Some(timeout))?;
-    s.write_all(request_text(method, path, addr, body).as_bytes())?;
-    read_response(&mut BufReader::new(s)).with_context(|| format!("{method} {path} on {addr}"))
+    let sent = s.write_all(request_text(method, path, addr, body).as_bytes()).map_err(anyhow::Error::from);
+    let answered = sent.and_then(|()| read_response(&mut BufReader::new(s)));
+    // A wait run out is named as one: the socket's own error says only "Resource temporarily
+    // unavailable" (macOS) or "did not properly respond" (Windows).
+    answered.map_err(|e| match timed_out(&e) {
+        true => anyhow!("safaridriver on {addr} did not answer {method} {path} within {timeout:?}"),
+        false => e.context(format!("{method} {path} on {addr}")),
+    })
+}
+
+/// Whether `e` is a socket's wait run out.
+fn timed_out(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some_and(|io| matches!(io.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)))
 }
 
 /// A WebDriver reply's `value`, or its error (`{"value":{"error":…,"message":…}}`) as one.
@@ -149,8 +160,19 @@ pub fn new_session_body(always_match: Value) -> Value {
 /// Safari on the Mac: dialogs left open for the flow to answer (a session dismisses them by
 /// default), and a script given as long as a settle's wait in the page can take.
 pub fn desktop_capabilities() -> Value {
-    json!({"browserName": "safari", "unhandledPromptBehavior": "ignore", "timeouts": {"script": 120_000}})
+    json!({"browserName": "safari", "unhandledPromptBehavior": "ignore", "timeouts": {"script": SCRIPT_TIMEOUT.as_millis() as u64}})
 }
+
+/// How long Safari lets a page script run (a settle's wait in the page is one).
+pub const SCRIPT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long a command is waited for: longer than a script may run, so that a script that runs
+/// out its time is Safari's to answer (a script timeout), not a wait given up on here first.
+pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(SCRIPT_TIMEOUT.as_secs() + 10);
+
+/// How long the session's end is waited for as a Safari is dropped: a safaridriver stuck on a
+/// command holds a run's end up no longer than this.
+pub const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Safari in the iOS Simulator with this UDID (safaridriver's own capabilities: see
 /// `man safaridriver`).
@@ -170,7 +192,7 @@ pub struct WebDriver {
 
 impl WebDriver {
     pub fn new(addr: SocketAddr) -> WebDriver {
-        WebDriver { addr, session: None, timeout: Duration::from_secs(120) }
+        WebDriver { addr, session: None, timeout: COMMAND_TIMEOUT }
     }
 
     /// One command: its reply's value.
@@ -347,8 +369,9 @@ impl Safari {
 
     /// A session for these capabilities on a server `spawn` starts on the port it is given,
     /// waiting up to `ready` for it to answer. A server that does not answer ready in that
-    /// time, or ends first, is stopped and another started on a fresh port, `STARTS` in all
-    /// (on a busy machine a safaridriver can start and never listen).
+    /// time, ends first, or cannot make the session (`session not created`) is stopped and
+    /// another started on a fresh port, `STARTS` in all (on a busy machine a safaridriver can
+    /// start and never listen, or time out reaching Safari). Any other refusal is the error.
     pub fn start_with(mut spawn: impl FnMut(u16) -> Result<Started>, always_match: Value, ready: Duration) -> Result<Safari> {
         let mut failed = Vec::new();
         for start in 1..=STARTS {
@@ -357,14 +380,20 @@ impl Safari {
             // From here a failure drops the Safari, which stops the process.
             let mut s = Safari { driver: WebDriver::new(SocketAddr::from(([127, 0, 0, 1], port))), capabilities: Value::Null, process: Some(process) };
             match s.wait_ready(ready) {
-                Ok(()) => {
-                    s.capabilities = s.driver.new_session(always_match)?;
-                    return Ok(s);
-                }
+                Ok(()) => match s.driver.new_session(always_match.clone()) {
+                    Ok(capabilities) => {
+                        s.capabilities = capabilities;
+                        return Ok(s);
+                    }
+                    // safaridriver could not reach a Safari ("timed out while connecting to a
+                    // Safari instance"): as a start that failed.
+                    Err(e) if not_created(&e) => failed.push(format!("start {start} of {STARTS}: {e:#}")),
+                    Err(e) => return Err(e),
+                },
                 Err(e) => failed.push(format!("start {start} of {STARTS}: {e:#}")),
             }
         }
-        bail!("safaridriver did not answer ready: {}", failed.join("; "))
+        bail!("safaridriver did not start a session: {}", failed.join("; "))
     }
 
     /// A session for these capabilities on the server at `addr`, which `process` (if any) is.
@@ -383,12 +412,21 @@ impl Safari {
     }
 }
 
+/// Whether `e` is safaridriver's refusal to make a session (`session not created`).
+fn not_created(e: &anyhow::Error) -> bool {
+    e.to_string().starts_with(&format!("safaridriver: {NOT_CREATED}"))
+}
+
+/// The code of a session safaridriver could not make.
+const NOT_CREATED: &str = "session not created";
+
 /// How many times a launch starts safaridriver before it gives up.
 const STARTS: usize = 2;
 
 impl Drop for Safari {
     fn drop(&mut self) {
         // One session at a time: a session left open keeps the next launch from opening one.
+        self.driver.timeout = self.driver.timeout.min(TEARDOWN_TIMEOUT);
         let _ = self.driver.delete_session();
         if let Some(mut p) = self.process.take() {
             p.stop();
@@ -530,6 +568,44 @@ mod tests {
         let a = l.local_addr().unwrap();
         drop(l);
         assert!(http(a, "GET", "/status", None, Duration::from_secs(1)).is_err());
+    }
+
+    /// A server that takes connections and never answers (a safaridriver stuck on a command).
+    fn hung() -> (TcpListener, SocketAddr) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = l.local_addr().unwrap();
+        (l, a)
+    }
+
+    #[test]
+    fn a_server_that_does_not_answer_in_time_is_named_with_the_command_and_the_wait() {
+        let (_l, a) = hung();
+        let t = Instant::now();
+        let e = http(a, "POST", "/session/S/execute/async", Some(&json!({})), Duration::from_millis(300)).unwrap_err();
+        let e = format!("{e:#}");
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        assert_eq!(e, format!("safaridriver on {a} did not answer POST /session/S/execute/async within 300ms"));
+        assert!(!e.contains("os error"), "{e}");
+    }
+
+    #[test]
+    fn a_command_waits_longer_than_safari_lets_a_script_run() {
+        // A script that runs out its time is Safari's to answer (a script timeout): the command
+        // is not given up on first, with an error that says nothing of what happened.
+        assert!(COMMAND_TIMEOUT >= SCRIPT_TIMEOUT + Duration::from_secs(5));
+        assert_eq!(WebDriver::new(addr()).timeout, COMMAND_TIMEOUT);
+        assert_eq!(desktop_capabilities()["timeouts"]["script"], json!(SCRIPT_TIMEOUT.as_millis() as u64));
+    }
+
+    #[test]
+    fn dropping_a_safari_whose_driver_does_not_answer_ends_within_the_teardown_bound() {
+        let (_l, a) = hung();
+        let s = Safari { driver: WebDriver { addr: a, session: Some("S".into()), timeout: COMMAND_TIMEOUT }, capabilities: Value::Null, process: None };
+        let t = Instant::now();
+        drop(s);
+        let took = t.elapsed();
+        assert!(took >= TEARDOWN_TIMEOUT - Duration::from_millis(100) && took < TEARDOWN_TIMEOUT + Duration::from_secs(5), "{took:?}");
+        assert!(TEARDOWN_TIMEOUT <= Duration::from_secs(10));
     }
 
     #[test]
@@ -809,6 +885,76 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         assert!(e.contains("ended before it answered ready: exit status: 1; it said: boom"), "{e}");
         assert_eq!(*log.lock().unwrap(), ["start 1", "stop 1", "start 2", "stop 2"]);
+    }
+
+    #[test]
+    fn a_driver_that_cannot_make_a_session_is_stopped_and_started_once_more() {
+        // safaridriver answers ready, then cannot reach a Safari to make the session in ("timed
+        // out while connecting to a Safari instance"): as a start that failed.
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut starts = 0;
+        let mut rx = Vec::new();
+        let s = Safari::start_with(
+            |port| {
+                starts += 1;
+                let session = match starts {
+                    1 => error(500, "session not created", "Could not create a session: The session timed out while connecting to a Safari instance."),
+                    _ => ok(json!({"sessionId": "S2", "capabilities": {"browserName": "Safari"}})),
+                };
+                let (_, r) = stand_in_on(port, vec![ok(json!({"ready": true})), session, ok(Value::Null)]);
+                rx.push(r);
+                Ok(fake(&starts.to_string(), &log, None))
+            },
+            desktop_capabilities(),
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(s.capabilities["browserName"], "Safari");
+        assert_eq!(*log.lock().unwrap(), ["start 1", "stop 1", "start 2"]);
+        drop(s);
+        assert!(rx[1].recv().unwrap().starts_with("GET /status "));
+        assert!(rx[1].recv().unwrap().starts_with("POST /session "));
+        assert!(rx[1].recv().unwrap().starts_with("DELETE /session/S2 "));
+    }
+
+    #[test]
+    fn a_driver_that_cannot_make_a_session_twice_is_an_error_naming_both_starts() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut starts = 0;
+        let e = Safari::start_with(
+            |port| {
+                starts += 1;
+                stand_in_on(port, vec![ok(json!({"ready": true})), error(500, "session not created", "timed out")]);
+                Ok(fake(&starts.to_string(), &log, None))
+            },
+            desktop_capabilities(),
+            Duration::from_secs(5),
+        )
+        .err()
+        .unwrap();
+        let e = format!("{e:#}");
+        assert_eq!(*log.lock().unwrap(), ["start 1", "stop 1", "start 2", "stop 2"]);
+        assert!(e.contains("start 1 of 2: safaridriver: session not created: timed out"), "{e}");
+        assert!(e.contains("start 2 of 2: safaridriver: session not created: timed out"), "{e}");
+    }
+
+    #[test]
+    fn a_session_refused_for_another_reason_is_not_tried_again() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut starts = 0;
+        let e = Safari::start_with(
+            |port| {
+                starts += 1;
+                stand_in_on(port, vec![ok(json!({"ready": true})), error(400, "invalid argument", "no such capability")]);
+                Ok(fake(&starts.to_string(), &log, None))
+            },
+            desktop_capabilities(),
+            Duration::from_secs(5),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(*log.lock().unwrap(), ["start 1", "stop 1"]);
+        assert_eq!(e.to_string(), "safaridriver: invalid argument: no such capability");
     }
 
     #[test]
