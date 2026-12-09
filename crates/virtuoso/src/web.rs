@@ -527,7 +527,15 @@ impl WebDevice {
                     ("Runtime.evaluate", json!({"expression": tracker})),
                 ];
                 calls.extend(self.screen_calls());
-                self.browser.cdp.calls(Some(session.as_str()), &calls, &|_| false)?;
+                match self.browser.cdp.calls(Some(session.as_str()), &calls, &|_| false) {
+                    // Safari lists a new tab before it can be switched to (its transport has
+                    // told of one gone): not ready yet, its page waited for below, the tracker
+                    // going in at its load.
+                    Err(e) if self.browser.is_safari() && e.to_string().contains("no such window") => {}
+                    r => {
+                        r?;
+                    }
+                }
                 // Firefox tells of the tab while it is still on its blank first document, its
                 // page not yet answered: a read there is of nothing. Safari tells not what the
                 // tab holds: its page is waited for too (its transport tells of the load).
@@ -1777,8 +1785,7 @@ fn firefox_android_state(pkg: &str, port: u16) -> String {
 /// A port free on this machine now: the device's remote agent gets the same number (one fixed
 /// port, bug 1754016, could be in use here).
 fn free_port() -> Result<u16> {
-    // An IP, not a name: resolving "127.0.0.1" links getaddrinfo (tests/size.rs).
-    Ok(std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port())
+    crate::ports::free_port()
 }
 
 /// The WebDriver BiDi endpoint of Firefox on a device whose agent listens on `port`, forwarded to
@@ -2917,6 +2924,34 @@ mod tests {
         assert_eq!(d.opening.as_ref().map(|(s, _)| s.as_str()), Some("tab"));
     }
 
+    /// A browser whose new tab `tab` cannot be scripted yet: its scripts answer "no such window".
+    fn new_tab_not_scriptable(m: &Value) -> Vec<Value> {
+        if m["method"] == "Runtime.evaluate" && m["sessionId"] == "tab" {
+            return vec![json!({"id": m["id"], "error": {"message": "no such window"}})];
+        }
+        vec![crate::scripted::usual(m)]
+    }
+
+    #[test]
+    fn a_tab_the_page_opened_in_safari_that_cannot_be_scripted_yet_is_waited_for_and_fails_no_step() {
+        // Safari lists a new tab before it can be switched to: the tracker goes in once its page
+        // has loaded (the transport keeps looking at it, and tells of the load).
+        let mut d = crate::scripted::safari_device(Box::new(new_tab_not_scriptable));
+        d.page = Some(Page { target: "first".into(), session: "first".into() });
+        d.on_event(&json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "tab", "type": "page", "url": ""}}})).unwrap();
+        assert_eq!(d.page.as_ref().map(|p| p.target.as_str()), Some("tab"));
+        assert_eq!(d.opening.as_ref().map(|(s, _)| s.as_str()), Some("tab"));
+        assert_eq!(d.under.len(), 1);
+    }
+
+    #[test]
+    fn a_tab_the_page_opened_in_chrome_that_cannot_be_scripted_fails_the_step_as_before() {
+        let mut d = crate::scripted::device(false, Box::new(new_tab_not_scriptable));
+        d.page = Some(Page { target: "first".into(), session: "first".into() });
+        let e = d.on_event(&json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "tab", "type": "page", "url": ""}}})).unwrap_err();
+        assert!(e.to_string().contains("no such window"), "{e}");
+    }
+
     #[test]
     fn a_restart_under_a_launch_that_keeps_stored_state_warns_it_is_gone() {
         assert_eq!(restart_notice(true), "the browser was stuck: restarted");
@@ -3306,7 +3341,7 @@ mod tests {
     /// with exit status 0 too), on `connections` connections.
     fn fake_adb_server(connections: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{Read, Write};
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let l = crate::ports::listener().unwrap();
         let port = l.local_addr().unwrap().port();
         let h = std::thread::spawn(move || {
             let mut seen = Vec::new();
