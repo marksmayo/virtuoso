@@ -1,7 +1,7 @@
 //! Builds the Android agent (agent/android) into a dex jar that the binary embeds.
 //!
 //! Needs a JDK (`javac`/`java` on PATH or in JAVA_HOME) and an Android SDK (ANDROID_HOME or
-//! ANDROID_SDK_ROOT) with a platform and build-tools. VIRTUOSO_AGENT_JAR=<path> uses a jar built
+//! ANDROID_SDK_ROOT) with a platform and build-tools. PRESTO_AGENT_JAR=<path> uses a jar built
 //! elsewhere instead (cross builds). Without either, the binary embeds an empty agent and
 //! refuses Android devices at run time.
 
@@ -15,10 +15,10 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("virtuoso-agent.jar");
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agent/android/src");
     println!("cargo:rerun-if-changed={}", src.display());
-    println!("cargo:rerun-if-env-changed=VIRTUOSO_AGENT_JAR");
+    println!("cargo:rerun-if-env-changed=PRESTO_AGENT_JAR");
 
-    if let Ok(prebuilt) = env::var("VIRTUOSO_AGENT_JAR") {
-        fs::copy(&prebuilt, &out).unwrap_or_else(|e| panic!("VIRTUOSO_AGENT_JAR {prebuilt}: {e}"));
+    if let Ok(prebuilt) = env::var("PRESTO_AGENT_JAR") {
+        fs::copy(&prebuilt, &out).unwrap_or_else(|e| panic!("PRESTO_AGENT_JAR {prebuilt}: {e}"));
     } else if let Err(e) = build(&src, &out) {
         println!("cargo:warning=Android agent not built ({e}); Android devices will be refused");
         fs::write(&out, b"").unwrap();
@@ -31,7 +31,7 @@ fn main() {
     }
     // `--version` names the agent: two builds with different agents push over each other's.
     let jar = fs::read(&out).unwrap();
-    println!("cargo:rustc-env=VIRTUOSO_AGENT_HASH={:016x}", fnv1a(&jar));
+    println!("cargo:rustc-env=PRESTO_AGENT_HASH={:016x}", fnv1a(&jar));
 }
 
 /// FNV-1a, as the agent's file name on the device uses (`android::fnv1a`).

@@ -22,9 +22,9 @@ if (!existsSync(join(root, spec))) {
   process.exit(2);
 }
 const cli = join(root, 'node_modules', 'cypress', 'bin', 'cypress');
-// Chrome, or in a Firefox field (VIRTUOSO_BENCH_WEB_BROWSER) the pinned Firefox (browser.mjs).
+// Chrome, or in a Firefox field (PRESTO_BENCH_WEB_BROWSER) the pinned Firefox (browser.mjs).
 const browser = cypressBrowser();
-// A phone (VIRTUOSO_BENCH_EMULATE): Cypress's viewport and user agent, with the shared values
+// A phone (PRESTO_BENCH_EMULATE): Cypress's viewport and user agent, with the shared values
 // (Cypress has no touch emulation).
 const p = phone();
 // (As CYPRESS_* variables: --config cannot parse a user agent's commas.)

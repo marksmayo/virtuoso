@@ -30,7 +30,7 @@ on:
         description: "Browser: chrome, or firefox (bench/web/FIREFOX.md)"
         default: chrome
       trace:
-        description: "true: virtuoso's runs traced (VIRTUOSO_DEBUG), the trace in each run's output (the web-outputs artifacts); a diagnostic, its times not for the tables"
+        description: "true: virtuoso's runs traced (PRESTO_DEBUG), the trace in each run's output (the web-outputs artifacts); a diagnostic, its times not for the tables"
         default: ""
       ab_base:
         description: "A/B: a ref whose virtuoso each job runs in turn with this one's, run by run on the same runner (virtuoso alone; read with virtuoso-bench ab). Every flow in one job per system and field unless only names some"
@@ -86,7 +86,7 @@ jobs:
         shell: bash
     env:
       BENCH_TOOLS: ${{ inputs.tools }}
-      VIRTUOSO_BENCH_WEB_BROWSER: ${{ inputs.browser || 'chrome' }}
+      PRESTO_BENCH_WEB_BROWSER: ${{ inputs.browser || 'chrome' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -144,31 +144,31 @@ jobs:
       - name: Run
         env:
           # Every tool's Chrome, virtuoso's too: a headless virtuoso drives Chrome's headless shell
-          # only when VIRTUOSO_CHROME_SHELL names one or puppeteer installed one beside Chrome,
+          # only when PRESTO_CHROME_SHELL names one or puppeteer installed one beside Chrome,
           # and setup-chrome installs none. (To give virtuoso the shell, a lighter binary none of
           # the other tools here would drive: install chrome-headless-shell@CHROME_VERSION and
-          # name it in VIRTUOSO_CHROME_SHELL.)
-          VIRTUOSO_CHROME: ${{ steps.chrome.outputs.chrome-path }}
-          VIRTUOSO_FIREFOX: ${{ steps.firefox.outputs.firefox-path }}
+          # name it in PRESTO_CHROME_SHELL.)
+          PRESTO_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          PRESTO_FIREFOX: ${{ steps.firefox.outputs.firefox-path }}
           # A phone field: every tool emulates the phone (bench/web/phones.json).
-          VIRTUOSO_BENCH_EMULATE: ${{ matrix.job.field != 'desktop' && matrix.job.field || '' }}
-          VIRTUOSO_BENCH_BROWSER: ${{ inputs.browser == 'firefox' && format('Firefox {0} (Playwright and e2e on Playwright''s own Firefox build)', env.FIREFOX_VERSION) || format('Chrome for Testing {0}', env.CHROME_VERSION) }}, headless${{ matrix.job.field != 'desktop' && format(', emulating a {0}', matrix.job.field) || ', 1280 x 800' }}
-          VIRTUOSO_BENCH_HOST: GitHub ${{ runner.os }} runner
+          PRESTO_BENCH_EMULATE: ${{ matrix.job.field != 'desktop' && matrix.job.field || '' }}
+          PRESTO_BENCH_BROWSER: ${{ inputs.browser == 'firefox' && format('Firefox {0} (Playwright and e2e on Playwright''s own Firefox build)', env.FIREFOX_VERSION) || format('Chrome for Testing {0}', env.CHROME_VERSION) }}, headless${{ matrix.job.field != 'desktop' && format(', emulating a {0}', matrix.job.field) || ', 1280 x 800' }}
+          PRESTO_BENCH_HOST: GitHub ${{ runner.os }} runner
         run: |
           exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
-          export VIRTUOSO_WEB_BIN="$PWD/target/release/virtuoso$exe"
+          export PRESTO_WEB_BIN="$PWD/target/release/virtuoso$exe"
           # Set only when asked: virtuoso reads any value, an empty one too, as traced.
           if [ "${{ inputs.trace }}" = true ]; then
-            export VIRTUOSO_DEBUG=1
+            export PRESTO_DEBUG=1
           fi
-          if [ "$VIRTUOSO_BENCH_WEB_BROWSER" = firefox ]; then
-            export VIRTUOSO_BENCH_NOT_MEASURED="maestro: its web mode drives Chrome only (chromedriver and the Chrome DevTools Protocol)"
+          if [ "$PRESTO_BENCH_WEB_BROWSER" = firefox ]; then
+            export PRESTO_BENCH_NOT_MEASURED="maestro: its web mode drives Chrome only (chromedriver and the Chrome DevTools Protocol)"
           fi
           args=(run --platform web --iterations "${{ inputs.iterations || '5' }}" --scenarios "${{ matrix.job.flows }}" --out results.json --outputs outputs)
           if [ -n "${{ inputs.ab_base }}" ]; then
             # A/B: this ref's virtuoso and the base's (virtuoso-base) take turns run by run, who
             # goes first alternating by round; each run's Chrome counted as in every run (#74).
-            export VIRTUOSO_WEB_BASE_BIN="$(cd ../base && pwd)/target/release/virtuoso$exe"
+            export PRESTO_WEB_BASE_BIN="$(cd ../base && pwd)/target/release/virtuoso$exe"
             args+=(--tools virtuoso,virtuoso-base --version-runs 0)
           elif [ -n "${{ inputs.tools }}" ]; then
             args+=(--tools "${{ inputs.tools }}")

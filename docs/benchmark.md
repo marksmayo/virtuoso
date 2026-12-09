@@ -58,7 +58,7 @@ gh release download bench-app -R hubastard/speedrun -p 'speedrun-bench-<hash>.ap
 adb install -r speedrun-bench-<hash>.apk # <hash>: `bench/app/bench.sh hash` in that checkout
 ```
 
-`VIRTUOSO_BENCH_APP_FLOWS` points at another flows folder. Maestro takes about 45 minutes for
+`PRESTO_BENCH_APP_FLOWS` points at another flows folder. Maestro takes about 45 minutes for
 the suite (over 20 of them on the flow with screens that never stop moving), so run the app
 with one iteration: `--scenarios app --iterations 1`.
 
@@ -135,7 +135,7 @@ show each tool's time against virtuoso's: the geometric mean, over the scenarios
 of the tool's time over virtuoso's.
 
 What a field leaves out, and why (the README says so under each field, from the run's
-`VIRTUOSO_BENCH_NOT_MEASURED`):
+`PRESTO_BENCH_NOT_MEASURED`):
 
 - **speedrun on Windows runners.** speedrun is POSIX-only, so on Windows it runs in WSL. WSL 1's
   kernel cannot run it ("Flow directories do not contain any Flow files", even for a flow in
@@ -202,7 +202,7 @@ Build the two virtuoso binaries first, with `sh bench/build.sh`:
   statically linked against musl, non-PIE, and stripped of unwind tables and notes. It needs
   `musl-tools` and `lld` in the distribution (see `docs/install-size-backlog.md`).
 - It checks the Linux binary against its size budget (`crates/virtuoso/tests/size.rs`).
-- Set `VIRTUOSO_BENCH_WSL` when the distribution has another name.
+- Set `PRESTO_BENCH_WSL` when the distribution has another name.
 
 ```sh
 sh bench/build.sh
@@ -220,7 +220,7 @@ a different file, and `--no-readme` leaves the README alone.
 
 Guards against measuring the wrong build:
 - **Newest build:** `virtuoso-windows` runs the most recently built `target/*/release/virtuoso.exe`,
-  or `VIRTUOSO_WINDOWS_BIN` when that is set.
+  or `PRESTO_WINDOWS_BIN` when that is set.
 - **Same agent:** the run is refused when the virtuoso builds name different agents in
   `--version`. Builds with different agents delete each other's agent jar on the device and
   push their own on every run.

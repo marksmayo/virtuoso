@@ -9,7 +9,7 @@
 # Needs musl-tools and lld in the distribution. Run from the repository root in Git Bash:
 #   sh bench/build.sh
 set -e
-distro=${VIRTUOSO_BENCH_WSL:-VirtuosoUbuntu}
+distro=${PRESTO_BENCH_WSL:-VirtuosoUbuntu}
 
 cargo build --release -p virtuoso
 jar=$(ls -t target/release/build/virtuoso-*/out/virtuoso-agent.jar | head -n 1)
@@ -22,9 +22,9 @@ MSYS_NO_PATHCONV=1 wsl -d "$distro" -u root -- sh -c "
   set -e
   . /root/.cargo/env
   cd '$repo'
-  export VIRTUOSO_AGENT_JAR='$repo/bench/tools/virtuoso-agent.jar'
+  export PRESTO_AGENT_JAR='$repo/bench/tools/virtuoso-agent.jar'
   tr -d '\r' < bench/ci/build-linux.sh | CARGO_TARGET_DIR=/root/virtuoso-target sh -s /opt/bench/virtuoso
-  CARGO_TARGET_DIR=/root/virtuoso-target-test VIRTUOSO_SIZE_BIN=/opt/bench/virtuoso \
+  CARGO_TARGET_DIR=/root/virtuoso-target-test PRESTO_SIZE_BIN=/opt/bench/virtuoso \
     cargo test -q --release -p virtuoso --test size --target x86_64-unknown-linux-musl
 "
 target/release/virtuoso.exe --version

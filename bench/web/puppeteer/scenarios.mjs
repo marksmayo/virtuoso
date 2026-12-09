@@ -38,7 +38,7 @@ const see = (where, t) => element(where, exactly(t));
 // 280 ms, and a page that rebuilds itself meanwhile takes it elsewhere. An element replaced
 // between its find and its tap ("detached") is found again, as Puppeteer's locators and
 // Playwright do, within the step's time.
-const onPhone = !!process.env.VIRTUOSO_BENCH_ANDROID;
+const onPhone = !!process.env.PRESTO_BENCH_ANDROID;
 const typing = () => {
   const a = document.activeElement;
   return !!a && (a.isContentEditable || a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !/^(button|checkbox|radio|submit|reset|file|image|range|color)$/.test(a.type)));

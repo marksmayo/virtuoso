@@ -69,7 +69,7 @@ jobs:
     env:
       BENCH_TOOLS: ${{ inputs.tools }}
       BENCH_DIAGNOSE: ${{ inputs.diagnose }}
-      VIRTUOSO_BENCH_WEB_DEVICE: android
+      PRESTO_BENCH_WEB_DEVICE: android
       EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -memory 4096 -noaudio -no-boot-anim -no-snapshot -no-metrics
     steps:
       - uses: actions/checkout@v7
@@ -113,14 +113,14 @@ jobs:
         run: |
           label="on a Pixel 7 emulator (API 36, Google APIs)"
           if [ "$CHROMIUM" = chrome ]; then
-            echo "VIRTUOSO_BENCH_BROWSER=Chrome $label" >> "$GITHUB_ENV"
+            echo "PRESTO_BENCH_BROWSER=Chrome $label" >> "$GITHUB_ENV"
             exit 0
           fi
           dir="$RUNNER_TEMP/chromium-${CHROMIUM:-default}"
           bash bench/ci/install-android-browser.sh download "${CHROMIUM:-default}" "$dir"
           echo "CHROMIUM_APK=$dir/ChromePublic.apk" >> "$GITHUB_ENV"
-          echo "VIRTUOSO_ANDROID_BROWSER=org.chromium.chrome" >> "$GITHUB_ENV"
-          echo "VIRTUOSO_BENCH_BROWSER=Chromium $label" >> "$GITHUB_ENV"
+          echo "PRESTO_ANDROID_BROWSER=org.chromium.chrome" >> "$GITHUB_ENV"
+          echo "PRESTO_BENCH_BROWSER=Chromium $label" >> "$GITHUB_ENV"
       - name: KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -129,12 +129,12 @@ jobs:
       - name: Run
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          VIRTUOSO_BENCH_HOST: "GitHub ubuntu-latest runner (4 vCPU, 16 GB), Android emulator on KVM"
+          PRESTO_BENCH_HOST: "GitHub ubuntu-latest runner (4 vCPU, 16 GB), Android emulator on KVM"
           ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
           APPIUM_HOME: /home/runner/.appium
           # A/B: this ref's virtuoso and the base's (virtuoso-base) take turns run by run, who
           # goes first alternating by round (run-web-android.sh).
-          VIRTUOSO_WEB_BASE_BIN: ${{ inputs.ab_base != '' && format('{0}/../base/target/release/virtuoso', github.workspace) || '' }}
+          PRESTO_WEB_BASE_BIN: ${{ inputs.ab_base != '' && format('{0}/../base/target/release/virtuoso', github.workspace) || '' }}
         with:
           api-level: 36
           target: google_apis

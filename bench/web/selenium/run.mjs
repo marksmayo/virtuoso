@@ -53,13 +53,13 @@ if (!scenario) {
   console.error(`no Selenium test of ${name}`);
   process.exit(2);
 }
-const BASE = process.env.VIRTUOSO_BENCH_WEB_URL ?? 'http://127.0.0.1:4280';
+const BASE = process.env.PRESTO_BENCH_WEB_URL ?? 'http://127.0.0.1:4280';
 const options = new chrome.Options().addArguments('--headless=new', '--window-size=1280,800');
-if (process.env.VIRTUOSO_CHROME) options.setChromeBinaryPath(process.env.VIRTUOSO_CHROME);
-// A phone (VIRTUOSO_BENCH_EMULATE): chromedriver's mobileEmulation, with the shared values.
+if (process.env.PRESTO_CHROME) options.setChromeBinaryPath(process.env.PRESTO_CHROME);
+// A phone (PRESTO_BENCH_EMULATE): chromedriver's mobileEmulation, with the shared values.
 const p = phone();
 if (p) options.setMobileEmulation({ deviceMetrics: { width: p.width, height: p.height, pixelRatio: p.scale, touch: true }, userAgent: p.userAgent });
-// On an Android device (VIRTUOSO_BENCH_ANDROID): chromedriver's Android mode drives the
+// On an Android device (PRESTO_BENCH_ANDROID): chromedriver's Android mode drives the
 // device's Chrome; its chromedriver the one for that Chrome's version (Selenium Manager finds
 // it), the app's port reversed so the device reaches it.
 const serial = androidSerial();
@@ -71,7 +71,7 @@ if (serial) {
   driverOptions.setBrowserVersion(deviceChromeVersion(serial));
 }
 // A new session's profile is a fresh one: clearState (on a device, chromedriver clears Chrome's
-// data as it starts it). In a Firefox field (VIRTUOSO_BENCH_WEB_BROWSER): geckodriver, the
+// data as it starts it). In a Firefox field (PRESTO_BENCH_WEB_BROWSER): geckodriver, the
 // pinned Firefox, and a phone's viewport and scale set over WebDriver BiDi (geckodriver has no
 // mobile emulation), its touch too where Firefox has BiDi's touch override (browser.mjs).
 const driver = isFirefox() ? await firefoxDriver(p) : await new Builder().forBrowser('chrome').setChromeOptions(driverOptions).build();

@@ -1,9 +1,9 @@
-// The phone a run emulates, if any: VIRTUOSO_BENCH_EMULATE names one in phones.json (the same
+// The phone a run emulates, if any: PRESTO_BENCH_EMULATE names one in phones.json (the same
 // values virtuoso's --emulate uses: its viewport, device pixel ratio and user agent).
 import { readFileSync } from 'node:fs';
 
 export function phone() {
-  const name = process.env.VIRTUOSO_BENCH_EMULATE;
+  const name = process.env.PRESTO_BENCH_EMULATE;
   if (!name) return null;
   const all = JSON.parse(readFileSync(new URL('./phones.json', import.meta.url), 'utf8'));
   const p = all[name];

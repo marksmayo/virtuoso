@@ -390,7 +390,7 @@ fn the_run_uses_the_connection_that_found_its_agent_answering() {
     let build = format!("{}/reuse-{}.xctestrun", std::env::temp_dir().display(), std::process::id());
     let state = std::env::temp_dir().join(format!("virtuoso-ios-agent-{udid}.json"));
     std::fs::write(&state, serde_json::json!({"port": port, "token": "t", "build": build}).to_string()).unwrap();
-    std::env::set_var("VIRTUOSO_IOS_AGENT", &build);
+    std::env::set_var("PRESTO_IOS_AGENT", &build);
     assert!(agent_answers(&udid));
     let d = IosDevice::connect(&udid);
     std::fs::remove_file(&state).unwrap();
@@ -452,9 +452,9 @@ fn stand_in_agent(udid: &str) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
             }
         }
     });
-    // Every test names the same build: VIRTUOSO_IOS_AGENT is the process's, set by tests at once.
+    // Every test names the same build: PRESTO_IOS_AGENT is the process's, set by tests at once.
     let build = format!("{}/reuse-{}.xctestrun", std::env::temp_dir().display(), std::process::id());
-    std::env::set_var("VIRTUOSO_IOS_AGENT", &build);
+    std::env::set_var("PRESTO_IOS_AGENT", &build);
     let state = std::env::temp_dir().join(format!("virtuoso-ios-agent-{udid}.json"));
     std::fs::write(&state, serde_json::json!({"port": port, "token": "t", "build": build}).to_string()).unwrap();
     log
@@ -701,7 +701,7 @@ fn an_apps_bundle_is_remembered_while_it_is_there() {
 #[test]
 fn an_actions_own_trace_is_the_line_the_host_prints() {
     // R7-M-01: hideKeyboard answers where its time went (its first look, each way tried with its
-    // time and whether the keyboard went): with VIRTUOSO_IOS_TRACE the host prints it under the
+    // time and whether the keyboard went): with PRESTO_IOS_TRACE the host prints it under the
     // step's own line, and nothing without it.
     use virtuoso::ios::action_trace;
     let r = serde_json::json!({"ok": true, "trace": "look 40 ms, tap 610 ms up, drag 820 ms gone"});

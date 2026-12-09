@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
-static TRACE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("VIRTUOSO_DEBUG").is_some());
+static TRACE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("PRESTO_DEBUG").is_some());
 
 /// How long after `am start -W` returns to wait for a window of the app itself. An app's task
 /// may show another package's activity on top (Settings' search), so this does not fail.
@@ -381,7 +381,7 @@ pub struct AndroidDevice {
     /// The tree the last screen() gave out, with the request count then: while no request goes
     /// in between and no event comes (`last_seq`), the next read is that tree again.
     last_read: Option<(u64, ScreenTree)>,
-    /// The connect's steps, marked on stderr when traced (VIRTUOSO_DEBUG).
+    /// The connect's steps, marked on stderr when traced (PRESTO_DEBUG).
     steps: crate::phases::Steps,
 }
 

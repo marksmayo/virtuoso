@@ -31,7 +31,7 @@ jobs:
       groups: ${{ steps.groups.outputs.groups }}
     steps:
       - uses: actions/checkout@v7
-      # Its flows folder alone: all a job reads of speedrun's repository (VIRTUOSO_BENCH_APP_FLOWS).
+      # Its flows folder alone: all a job reads of speedrun's repository (PRESTO_BENCH_APP_FLOWS).
       - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
@@ -195,7 +195,7 @@ jobs:
       - name: virtuoso for Windows, with the Linux build's agent, and the harness
         shell: pwsh
         run: |
-          $env:VIRTUOSO_AGENT_JAR = "${{ github.workspace }}\linux\virtuoso-agent.jar"
+          $env:PRESTO_AGENT_JAR = "${{ github.workspace }}\linux\virtuoso-agent.jar"
           cargo build --release -p virtuoso
           if ($LASTEXITCODE -ne 0) { throw "the virtuoso build failed" }
           cargo build --profile harness -p virtuoso-bench
@@ -209,7 +209,7 @@ jobs:
         run: |
           git fetch --no-tags origin "${{ inputs.ab_base }}"
           git worktree add ../base FETCH_HEAD
-          $env:VIRTUOSO_AGENT_JAR = "${{ github.workspace }}\linux\virtuoso-agent-base.jar"
+          $env:PRESTO_AGENT_JAR = "${{ github.workspace }}\linux\virtuoso-agent-base.jar"
           Push-Location ../base
           cargo build --release -p virtuoso
           if ($LASTEXITCODE -ne 0) { throw "the A/B base's build failed" }
@@ -246,13 +246,13 @@ jobs:
       matrix:
         group: ${{ fromJson(needs.plan.outputs.groups) }}
     env:
-      VIRTUOSO_BENCH_WSL: Ubuntu-24.04
-      VIRTUOSO_BENCH_HOST: "GitHub windows-latest runner (4 vCPU, 16 GB), Android emulator on WHPX"
-      VIRTUOSO_BENCH_NOT_MEASURED: "speedrun, which runs on Linux and macOS only, so here in WSL: under WSL 1 it finds no flows, and WSL 2 cannot reach the emulator's adb-forwarded ports on GitHub's Windows runners (mirrored networking is unsupported there)"
-      VIRTUOSO_BENCH_GPU: software GPU (SwiftShader)
+      PRESTO_BENCH_WSL: Ubuntu-24.04
+      PRESTO_BENCH_HOST: "GitHub windows-latest runner (4 vCPU, 16 GB), Android emulator on WHPX"
+      PRESTO_BENCH_NOT_MEASURED: "speedrun, which runs on Linux and macOS only, so here in WSL: under WSL 1 it finds no flows, and WSL 2 cannot reach the emulator's adb-forwarded ports on GitHub's Windows runners (mirrored networking is unsupported there)"
+      PRESTO_BENCH_GPU: software GPU (SwiftShader)
       MAESTRO_RUNNER_HOME: ${{ github.workspace }}\maestro-runner
-      VIRTUOSO_BENCH_APP_FLOWS: ${{ github.workspace }}\speedrun\bench\app\flows
-      VIRTUOSO_LINUX_DIR: ${{ github.workspace }}\linux
+      PRESTO_BENCH_APP_FLOWS: ${{ github.workspace }}\speedrun\bench\app\flows
+      PRESTO_LINUX_DIR: ${{ github.workspace }}\linux
       # The tools to set up (setup-windows.ps1): those of the tools input; all when empty.
       BENCH_TOOLS: ${{ inputs.tools }}
     steps:
@@ -350,8 +350,8 @@ jobs:
         # this emulator, the harness alternating who goes first by round.
         run: |
           if ("${{ inputs.ab_base }}") {
-            $env:VIRTUOSO_AB_BASE_BIN = "${{ github.workspace }}\target\release\virtuoso-base.exe"
-            $env:VIRTUOSO_AB_BASE_OF = "virtuoso-windows"   # VIRTUOSO_AB_BASE_OF=virtuoso-windows
+            $env:PRESTO_AB_BASE_BIN = "${{ github.workspace }}\target\release\virtuoso-base.exe"
+            $env:PRESTO_AB_BASE_OF = "virtuoso-windows"   # PRESTO_AB_BASE_OF=virtuoso-windows
             ./bench/ci/run-android-windows.ps1 -Scenarios "${{ matrix.group }}" -Iterations "${{ inputs.iterations }}" -Tools "virtuoso-windows,virtuoso-base"
           } else {
             ./bench/ci/run-android-windows.ps1 -Scenarios "${{ matrix.group }}" -Iterations "${{ inputs.iterations }}" -Tools "${{ inputs.tools }}"

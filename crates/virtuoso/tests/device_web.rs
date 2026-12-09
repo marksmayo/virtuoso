@@ -1,6 +1,6 @@
-//! Tests against a real Chrome: run with VIRTUOSO_WEB=1 (and VIRTUOSO_CHROME=<path> where
+//! Tests against a real Chrome: run with PRESTO_WEB=1 (and PRESTO_CHROME=<path> where
 //! Chrome is not installed in the usual place). Without it they pass without running. With
-//! VIRTUOSO_WEB_BROWSER=firefox the same tests drive Firefox (Chrome's own tests are skipped).
+//! PRESTO_WEB_BROWSER=firefox the same tests drive Firefox (Chrome's own tests are skipped).
 
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
@@ -9,15 +9,15 @@ use virtuoso::chrome::{browser_for, find_chrome, is_headless_shell, Browser};
 use virtuoso::device::{Device, LaunchOptions};
 use virtuoso::web::WebDevice;
 
-/// Whether this run's web tests drive Firefox (VIRTUOSO_WEB_BROWSER=firefox) rather than Chrome.
+/// Whether this run's web tests drive Firefox (PRESTO_WEB_BROWSER=firefox) rather than Chrome.
 fn on_firefox() -> bool {
-    std::env::var("VIRTUOSO_WEB_BROWSER").is_ok_and(|b| b.eq_ignore_ascii_case("firefox"))
+    std::env::var("PRESTO_WEB_BROWSER").is_ok_and(|b| b.eq_ignore_ascii_case("firefox"))
 }
 
-/// Whether this run's web tests drive Safari (VIRTUOSO_WEB_BROWSER=safari, macOS only, through
+/// Whether this run's web tests drive Safari (PRESTO_WEB_BROWSER=safari, macOS only, through
 /// safaridriver: `sudo safaridriver --enable` once).
 fn on_safari() -> bool {
-    std::env::var("VIRTUOSO_WEB_BROWSER").is_ok_and(|b| b.eq_ignore_ascii_case("safari"))
+    std::env::var("PRESTO_WEB_BROWSER").is_ok_and(|b| b.eq_ignore_ascii_case("safari"))
 }
 
 /// Whether this run's browser is driven over WebDriver (Firefox's BiDi, Safari's classic).
@@ -34,10 +34,10 @@ fn phones() -> bool {
 /// Chrome, for the tests of Chrome itself (its switches, its processes): none on a Firefox or
 /// Safari run.
 fn chrome() -> Option<std::path::PathBuf> {
-    if std::env::var("VIRTUOSO_WEB").is_err() || on_webdriver() {
+    if std::env::var("PRESTO_WEB").is_err() || on_webdriver() {
         return None;
     }
-    Some(find_chrome().expect("Chrome, for VIRTUOSO_WEB"))
+    Some(find_chrome().expect("Chrome, for PRESTO_WEB"))
 }
 
 /// A server on a free port that answers every request with `page`: its base URL.
@@ -127,11 +127,11 @@ Connection: close
 
 /// The browser this run drives, launched headless.
 fn device() -> Option<WebDevice> {
-    if std::env::var("VIRTUOSO_WEB").is_ok() && on_firefox() {
-        let path = virtuoso::firefox::find_firefox().expect("Firefox, for VIRTUOSO_WEB_BROWSER=firefox");
+    if std::env::var("PRESTO_WEB").is_ok() && on_firefox() {
+        let path = virtuoso::firefox::find_firefox().expect("Firefox, for PRESTO_WEB_BROWSER=firefox");
         return Some(WebDevice::launch_firefox(&path, true).unwrap());
     }
-    if std::env::var("VIRTUOSO_WEB").is_ok() && on_safari() {
+    if std::env::var("PRESTO_WEB").is_ok() && on_safari() {
         return Some(WebDevice::launch_safari().expect("Safari through safaridriver (`sudo safaridriver --enable` once)"));
     }
     let path = chrome()?;
@@ -145,8 +145,8 @@ fn phone_device(name: &str) -> Option<WebDevice> {
         return None;
     }
     let phone = virtuoso::web::emulation(name).unwrap();
-    if std::env::var("VIRTUOSO_WEB").is_ok() && on_firefox() {
-        let path = virtuoso::firefox::find_firefox().expect("Firefox, for VIRTUOSO_WEB_BROWSER=firefox");
+    if std::env::var("PRESTO_WEB").is_ok() && on_firefox() {
+        let path = virtuoso::firefox::find_firefox().expect("Firefox, for PRESTO_WEB_BROWSER=firefox");
         return Some(WebDevice::launch_firefox_as(&path, true, Some(phone)).unwrap());
     }
     let mut d = device()?;
@@ -175,10 +175,10 @@ fn a_launched_chrome_is_headless_answers_and_opens_a_page() {
     assert!(t["targetId"].as_str().is_some_and(|s| !s.is_empty()), "{t}");
 }
 
-/// The headless shell a headless launch of `chrome` runs instead (VIRTUOSO_CHROME_SHELL, or one
+/// The headless shell a headless launch of `chrome` runs instead (PRESTO_CHROME_SHELL, or one
 /// of its version installed beside it), if there is one.
 fn shell_of(chrome: &std::path::Path) -> Option<std::path::PathBuf> {
-    let shell = browser_for(chrome, true, std::env::var("VIRTUOSO_CHROME_SHELL").ok().as_deref());
+    let shell = browser_for(chrome, true, std::env::var("PRESTO_CHROME_SHELL").ok().as_deref());
     is_headless_shell(&shell).then_some(shell)
 }
 
@@ -187,8 +187,8 @@ fn a_headless_launch_drives_chromes_headless_shell_when_there_is_one() {
     // The old headless mode, a binary of its own: it starts sooner, in less memory.
     let Some(path) = chrome() else { return };
     let Some(shell) = shell_of(&path) else {
-        // CI's shell leg sets VIRTUOSO_WEB_SHELL: there, none found is a failure, not a skip.
-        assert!(std::env::var("VIRTUOSO_WEB_SHELL").unwrap_or_default().is_empty(), "no headless shell found for {}", path.display());
+        // CI's shell leg sets PRESTO_WEB_SHELL: there, none found is a failure, not a skip.
+        assert!(std::env::var("PRESTO_WEB_SHELL").unwrap_or_default().is_empty(), "no headless shell found for {}", path.display());
         return;
     };
     let mut b = Browser::launch(&path, true).unwrap();
@@ -2496,7 +2496,7 @@ fn with_virtuoso_timings_a_run_says_how_long_the_browser_took_to_start_and_to_st
 ---
 - launchApp
 ", serve(PROBE))).unwrap();
-    let o = std::process::Command::new(env!("CARGO_BIN_EXE_virtuoso")).env("VIRTUOSO_TIMINGS", "1").args(["--platform", "web", "test", "--no-ansi"]).arg(&path).output().unwrap();
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_virtuoso")).env("PRESTO_TIMINGS", "1").args(["--platform", "web", "test", "--no-ansi"]).arg(&path).output().unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(o.status.success(), "{err}");
     for phase in ["connect", "close"] {
@@ -3435,9 +3435,9 @@ fn a_chrome_launched_as_a_phone_has_a_window_the_phones_size_and_the_page_its_sc
     assert_eq!((&seen[0][2], &seen[0][3], &seen[0][4]), (&json!(2.625), &json!(412), &json!(839)));
 }
 
-/// Chrome on the Android device VIRTUOSO_WEB_ANDROID names (a serial), else no test.
+/// Chrome on the Android device PRESTO_WEB_ANDROID names (a serial), else no test.
 fn android_chrome() -> Option<WebDevice> {
-    let serial = std::env::var("VIRTUOSO_WEB_ANDROID").ok().filter(|s| !s.is_empty())?;
+    let serial = std::env::var("PRESTO_WEB_ANDROID").ok().filter(|s| !s.is_empty())?;
     Some(virtuoso::web::connect(&format!("android:{serial}")).unwrap())
 }
 
@@ -3472,7 +3472,7 @@ fn on_a_phone_a_tap_after_typing_is_a_click_on_its_target() {
     // shifts back from it, and the release and its click fall elsewhere. And Chrome makes the
     // click of a touch a little after it: a tap is done once the page has had it, or what the
     // flow does next comes first and the click is lost.
-    let Ok(serial) = std::env::var("VIRTUOSO_WEB_ANDROID") else { return };
+    let Ok(serial) = std::env::var("PRESTO_WEB_ANDROID") else { return };
     if serial.is_empty() {
         return;
     }

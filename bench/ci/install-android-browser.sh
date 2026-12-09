@@ -15,7 +15,7 @@
 # Installed, it is made the device's browser (Maestro opens a link in the default browser), its
 # notification prompt answered (it covers the page on a first start) and the image's Chrome
 # disabled (see below); the tools then drive it
-# with VIRTUOSO_ANDROID_BROWSER=org.chromium.chrome.
+# with PRESTO_ANDROID_BROWSER=org.chromium.chrome.
 set -euo pipefail
 bucket=https://commondatastorage.googleapis.com/chromium-browser-snapshots/AndroidDesktop_x64
 pkg=org.chromium.chrome

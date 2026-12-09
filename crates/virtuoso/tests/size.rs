@@ -3,7 +3,7 @@
 //!
 //!   cargo test --release -p virtuoso --test size
 //!
-//! VIRTUOSO_SIZE_BIN checks another build (the Linux release in WSL) against its own budget.
+//! PRESTO_SIZE_BIN checks another build (the Linux release in WSL) against its own budget.
 
 #[cfg(not(debug_assertions))]
 mod release {
@@ -21,7 +21,7 @@ mod release {
     const BUDGET: u64 = 2_500_000;
 
     fn binary() -> (String, Vec<u8>) {
-        let path = std::env::var("VIRTUOSO_SIZE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_virtuoso").to_string());
+        let path = std::env::var("PRESTO_SIZE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_virtuoso").to_string());
         let bytes = std::fs::read(&path).unwrap();
         (path, bytes)
     }
@@ -37,7 +37,7 @@ mod release {
 #[cfg(not(debug_assertions))]
 mod linked {
     fn binary() -> Vec<u8> {
-        std::fs::read(std::env::var("VIRTUOSO_SIZE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_virtuoso").to_string())).unwrap()
+        std::fs::read(std::env::var("PRESTO_SIZE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_virtuoso").to_string())).unwrap()
     }
 
     fn contains(hay: &[u8], needle: &[u8]) -> bool {
@@ -80,7 +80,7 @@ fn the_embedded_agent_fits_its_budget() {
 fn the_built_agent_is_kept_for_other_builds_of_the_same_sources() {
     // Under target/virtuoso-agent, named by a hash of what went into it: another profile, or a
     // build script run again for an iOS change, copies it instead of running javac and R8.
-    if std::env::var_os("VIRTUOSO_AGENT_JAR").is_some() || virtuoso::android::AGENT_JAR.is_empty() {
+    if std::env::var_os("PRESTO_AGENT_JAR").is_some() || virtuoso::android::AGENT_JAR.is_empty() {
         return;
     }
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("../virtuoso-agent");
@@ -95,11 +95,11 @@ fn the_built_agent_is_kept_for_other_builds_of_the_same_sources() {
 }
 
 /// The Linux release as `bench/ci/build-linux.sh` builds it (bench/build.sh installs it in WSL as
-/// /opt/bench/virtuoso; VIRTUOSO_SIZE_BIN points here at it).
+/// /opt/bench/virtuoso; PRESTO_SIZE_BIN points here at it).
 #[cfg(all(not(debug_assertions), target_os = "linux"))]
 mod linux {
     fn binary() -> Vec<u8> {
-        std::fs::read(std::env::var("VIRTUOSO_SIZE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_virtuoso").to_string())).unwrap()
+        std::fs::read(std::env::var("PRESTO_SIZE_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_virtuoso").to_string())).unwrap()
     }
 
     fn contains(hay: &[u8], needle: &[u8]) -> bool {

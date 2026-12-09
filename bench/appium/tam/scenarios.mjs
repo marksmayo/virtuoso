@@ -1,7 +1,7 @@
 // Tester Army's mobile benchmark (github.com/tester-army/e2e, apps/mobile-benchmark) as Appium
 // tests, step for step with the bench's flows (bench/tam-flows): UiAutomator2, UiSelector
 // lookups, the W3C calls and UiAutomator2's `mobile:` gestures an Appium user reaches for. On an
-// iOS simulator (VIRTUOSO_BENCH_PLATFORM=ios) the same steps through the XCUITest driver: test
+// iOS simulator (PRESTO_BENCH_PLATFORM=ios) the same steps through the XCUITest driver: test
 // ids as accessibility ids, text by predicate, its own `mobile:` gestures.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -196,7 +196,7 @@ export const SCENARIOS = {
   },
   async photo_picker(s) {
     // The receipt to pick, newest in the gallery (on iOS, the simulator's photo library).
-    const serial = process.env.VIRTUOSO_BENCH_DEVICE ?? (IOS ? 'booted' : 'emulator-5554');
+    const serial = process.env.PRESTO_BENCH_DEVICE ?? (IOS ? 'booted' : 'emulator-5554');
     const photo = fileURLToPath(new URL('../../tam-flows/media/receipt.png', import.meta.url));
     if (IOS) {
       execFileSync('xcrun', ['simctl', 'addmedia', serial, photo]);

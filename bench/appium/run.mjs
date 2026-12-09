@@ -1,12 +1,12 @@
 // The benchmark's Settings scenarios (bench/flows/*.yaml) as Appium tests, written the way an
 // Appium user writes them: a UiAutomator2 session, UiSelector lookups with an implicit wait,
 // and the W3C WebDriver calls a client library would make; on an iOS simulator
-// (VIRTUOSO_BENCH_PLATFORM=ios) iOS's Settings app's (bench/flows-ios/*.yaml) through the
+// (PRESTO_BENCH_PLATFORM=ios) iOS's Settings app's (bench/flows-ios/*.yaml) through the
 // XCUITest driver. The Appium server runs in this
 // process and starts and stops with each run, as the other tools' agents do, so one process
 // holds everything the run needs on the host.
 //
-//   node run.mjs <scenario>.yaml     the scenario, on VIRTUOSO_BENCH_DEVICE (emulator-5554); run
+//   node run.mjs <scenario>.yaml     the scenario, on PRESTO_BENCH_DEVICE (emulator-5554); run
 //                                    from app/, the Speedrun Bench app's (app/scenarios.mjs), from
 //                                    tam/, Tester Army's mobile benchmark's (tam/scenarios.mjs)
 //   node run.mjs --version
@@ -27,7 +27,7 @@ if (arg === '--version') {
   const version = (p) => JSON.parse(readFileSync(p, 'utf8')).version;
   const server = version(new URL('./node_modules/appium/package.json', import.meta.url));
   // The driver of the platform: XCUITest's on an iOS simulator, UiAutomator2's on Android.
-  const ios = process.env.VIRTUOSO_BENCH_PLATFORM === 'ios';
+  const ios = process.env.PRESTO_BENCH_PLATFORM === 'ios';
   const driver = version(join(home, 'node_modules', ios ? 'appium-xcuitest-driver' : 'appium-uiautomator2-driver', 'package.json'));
   console.log(`appium ${server} (${ios ? 'xcuitest' : 'uiautomator2'} ${driver})`);
   process.exit(0);
@@ -152,8 +152,8 @@ const IOS_SCENARIOS = {
   },
 };
 
-// On an iOS simulator (VIRTUOSO_BENCH_PLATFORM=ios): the XCUITest driver, by bundle id.
-const IOS = process.env.VIRTUOSO_BENCH_PLATFORM === 'ios';
+// On an iOS simulator (PRESTO_BENCH_PLATFORM=ios): the XCUITest driver, by bundle id.
+const IOS = process.env.PRESTO_BENCH_PLATFORM === 'ios';
 
 class Session {
   async start(serial, app) {
@@ -278,7 +278,7 @@ const server = await appium({ port: PORT, address: '127.0.0.1', loglevel: 'error
 const session = new Session();
 let code = 0;
 try {
-  await session.start(process.env.VIRTUOSO_BENCH_DEVICE ?? 'emulator-5554', suite.APP);
+  await session.start(process.env.PRESTO_BENCH_DEVICE ?? 'emulator-5554', suite.APP);
   await scenario(session);
   console.log(`${name}: passed`);
 } catch (e) {

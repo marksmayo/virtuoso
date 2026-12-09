@@ -1,4 +1,4 @@
-//! The iOS agent outlives a run (needs VIRTUOSO_IOS_DEVICE): starting one through xcodebuild
+//! The iOS agent outlives a run (needs PRESTO_IOS_DEVICE): starting one through xcodebuild
 //! takes most of half a minute, so the next run reconnects to the one already serving.
 
 use std::sync::Mutex;
@@ -11,7 +11,7 @@ static ONE: Mutex<()> = Mutex::new(());
 
 #[test]
 fn the_next_run_reconnects_to_the_running_agent() {
-    let Ok(udid) = std::env::var("VIRTUOSO_IOS_DEVICE") else { return };
+    let Ok(udid) = std::env::var("PRESTO_IOS_DEVICE") else { return };
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     {
         let mut first = IosDevice::connect(&udid).expect("the first run");
@@ -31,7 +31,7 @@ fn a_host_gone_mid_reply_leaves_the_agent_serving() {
     // start, most of half a minute).
     use std::net::{SocketAddr, TcpStream};
     use virtuoso::agent::{write_frame, AgentClient};
-    let Ok(udid) = std::env::var("VIRTUOSO_IOS_DEVICE") else { return };
+    let Ok(udid) = std::env::var("PRESTO_IOS_DEVICE") else { return };
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     // An agent serving, and no run on it.
     IosDevice::connect(&udid).expect("an agent").screen().expect("a screen read");

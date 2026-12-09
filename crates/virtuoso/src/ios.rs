@@ -2,7 +2,7 @@
 //! (agent/ios) on the simulator for what is on screen and the touches.
 //!
 //! The agent is a UI test bundle built for the simulator (`xcodebuild build-for-testing`):
-//! the binary carries its sources and builds it once, or VIRTUOSO_IOS_AGENT names a built
+//! the binary carries its sources and builds it once, or PRESTO_IOS_AGENT names a built
 //! one's `.xctestrun`. `xcodebuild test-without-building` starts it on
 //! the simulator, where it serves the same wire protocol as the Android agent (see
 //! [`crate::agent`]). The simulator shares the Mac's network, so the host connects to it on
@@ -157,7 +157,7 @@ fn simctl_command() -> Command {
     }
 }
 
-/// `simctl <args>`'s output, or its error; timed for VIRTUOSO_IOS_TRACE.
+/// `simctl <args>`'s output, or its error; timed for PRESTO_IOS_TRACE.
 fn run_simctl(args: &[&str]) -> Result<String> {
     let start = Instant::now();
     let out = simctl_command().args(args).output().context("running xcrun simctl")?;
@@ -637,11 +637,11 @@ pub fn built_agent() -> Result<PathBuf> {
     agent_xctestrun(None)
 }
 
-/// The agent's test run description: VIRTUOSO_IOS_AGENT's, else the agent this binary carries,
+/// The agent's test run description: PRESTO_IOS_AGENT's, else the agent this binary carries,
 /// built for the simulator once (in ~/Library/Caches/virtuoso, by its sources' hash) and kept;
 /// `saved` is the build the last run's agent was (`saved_xctestrun`).
 fn agent_xctestrun(saved: Option<&str>) -> Result<PathBuf> {
-    if let Ok(p) = std::env::var("VIRTUOSO_IOS_AGENT") {
+    if let Ok(p) = std::env::var("PRESTO_IOS_AGENT") {
         return Ok(PathBuf::from(p));
     }
     let hash = agent_sources_hash();
@@ -794,8 +794,8 @@ impl IosAgent {
         // Not waited for: it runs the agent after this run ends.
         let mut xcodebuild = Command::new("xcodebuild")
             .args(agent_test_args(build, udid))
-            .env("TEST_RUNNER_VIRTUOSO_PORT", port.to_string())
-            .env("TEST_RUNNER_VIRTUOSO_TOKEN", &token)
+            .env("TEST_RUNNER_PRESTO_PORT", port.to_string())
+            .env("TEST_RUNNER_PRESTO_TOKEN", &token)
             .stdin(Stdio::null())
             .stdout(out.try_clone()?)
             .stderr(out)
@@ -875,7 +875,7 @@ pub struct IosDevice {
     trimmed: bool,
     /// The last tap went in while the app was still animating (`ScreenReply::busy`).
     busy: bool,
-    /// With VIRTUOSO_IOS_TRACE, what each launch did with its default grant: printed at the end.
+    /// With PRESTO_IOS_TRACE, what each launch did with its default grant: printed at the end.
     grant_trace: Vec<String>,
     /// The agent said it cannot set the appearance (XCUIDevice.appearance is iOS 17's): simctl
     /// does, for the rest of the run.
@@ -891,7 +891,7 @@ pub struct IosDevice {
     agent_trace: String,
 }
 
-/// With VIRTUOSO_IOS_TRACE, one line at the end of the run: the simctl processes it started,
+/// With PRESTO_IOS_TRACE, one line at the end of the run: the simctl processes it started,
 /// what became of each launch's default grant, and its CPU time apart from its children's (the
 /// benchmark's wait4 counts both: every simctl and sqlite3 the run waited for is in it).
 impl Drop for IosDevice {
@@ -1031,7 +1031,7 @@ impl IosDevice {
     }
 
     /// The agent's account of the last read or settle (its trace: where the time went, and why
-    /// a read was not trimmed), for VIRTUOSO_IOS_TRACE and the tests.
+    /// a read was not trimmed), for PRESTO_IOS_TRACE and the tests.
     pub fn agent_trace(&self) -> &str {
         &self.agent_trace
     }
@@ -1080,7 +1080,7 @@ impl IosDevice {
         r
     }
 
-    /// A raw request (a screen, a settle), timed for VIRTUOSO_IOS_TRACE.
+    /// A raw request (a screen, a settle), timed for PRESTO_IOS_TRACE.
     fn call_raw(&mut self, req: &Value) -> Result<Vec<u8>> {
         // A read (a screen, a settle) goes in the same write as the launch's wait it pays: one
         // round trip. An action still waits for the app to be in front before it is sent.
@@ -1513,7 +1513,7 @@ impl Device for IosDevice {
 
     /// One screenshot and one Vision text request, in the agent; a read (the screen just read
     /// is kept). An agent that cannot (Vision failed) recognises nothing: `None`, not an error.
-    /// With VIRTUOSO_IOS_TRACE, its cost: the request, and the agent's screenshot and Vision.
+    /// With PRESTO_IOS_TRACE, its cost: the request, and the agent's screenshot and Vision.
     fn recognize_text(&mut self) -> Result<Option<Vec<crate::recognize::Line>>> {
         self.pay_due()?;
         let start = Instant::now();
@@ -1805,7 +1805,7 @@ fn apply_permissions(udid: &str, app: &str, perms: &[(String, String)]) -> Resul
     })
 }
 
-/// With VIRTUOSO_IOS_TRACE, how long an agent request or a simctl command took: printed among
+/// With PRESTO_IOS_TRACE, how long an agent request or a simctl command took: printed among
 /// the steps (stdout), to see where a step's time goes.
 /// SIGINT to a process this run started.
 #[cfg(unix)]
@@ -1821,10 +1821,10 @@ fn interrupt(child: &Child) {
     let _ = Command::new("kill").args(["-INT", &child.id().to_string()]).status();
 }
 
-/// VIRTUOSO_IOS_TRACE, read once.
+/// PRESTO_IOS_TRACE, read once.
 pub(crate) fn tracing() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VIRTUOSO_IOS_TRACE").is_some())
+    *ON.get_or_init(|| std::env::var_os("PRESTO_IOS_TRACE").is_some())
 }
 
 fn trace(what: &str, start: Instant) {
@@ -1833,7 +1833,7 @@ fn trace(what: &str, start: Instant) {
     }
 }
 
-/// What VIRTUOSO_IOS_TRACE (`on`) prints for an action's own account of its time
+/// What PRESTO_IOS_TRACE (`on`) prints for an action's own account of its time
 /// (hideKeyboard: its first look, each way tried with its time, and whether the keyboard went):
 /// a line, or nothing when tracing is off or the action gave none.
 pub fn action_trace(op: &str, reply: &Value, on: bool) -> String {
@@ -1855,7 +1855,7 @@ fn blank(s: &ScreenTree) -> bool {
     s.elements.iter().all(|e| e.label().is_empty() && e.id.is_empty())
 }
 
-/// Where the agent's time went on a read, for VIRTUOSO_IOS_TRACE.
+/// Where the agent's time went on a read, for PRESTO_IOS_TRACE.
 fn trace_agent(r: &ScreenReply) {
     if !r.trace.is_empty() && tracing() {
         println!("    [ios]   {}", r.trace);

@@ -93,7 +93,7 @@ pub enum Parsed {
     Error(String),
 }
 
-pub const VERSION: &str = concat!("virtuoso ", env!("CARGO_PKG_VERSION"), " (agent ", env!("VIRTUOSO_AGENT_HASH"), ")");
+pub const VERSION: &str = concat!("virtuoso ", env!("CARGO_PKG_VERSION"), " (agent ", env!("PRESTO_AGENT_HASH"), ")");
 const ABOUT: &str = "A fast, Maestro-compatible end-to-end test runner for mobile apps";
 
 /// An option: `value` names its value, or it is a flag; an empty `help` hides it.

@@ -24,16 +24,16 @@ pub fn firefox_candidates(os: &str, env: &dyn Fn(&str) -> Option<String>) -> Vec
     }
 }
 
-/// The first candidate that exists, or `VIRTUOSO_FIREFOX`.
+/// The first candidate that exists, or `PRESTO_FIREFOX`.
 pub fn find_firefox() -> Result<PathBuf> {
-    if let Ok(p) = std::env::var("VIRTUOSO_FIREFOX") {
+    if let Ok(p) = std::env::var("PRESTO_FIREFOX") {
         return Ok(PathBuf::from(p));
     }
     let env = |k: &str| std::env::var(k).ok();
     firefox_candidates(std::env::consts::OS, &env)
         .into_iter()
         .find(|p| p.is_file())
-        .ok_or_else(|| anyhow!("Firefox is not installed where virtuoso looks for it: set VIRTUOSO_FIREFOX to its path"))
+        .ok_or_else(|| anyhow!("Firefox is not installed where virtuoso looks for it: set PRESTO_FIREFOX to its path"))
 }
 
 /// The preferences a throwaway profile starts with: none of a first run's prompts, reports,
@@ -158,7 +158,7 @@ impl Firefox {
 /// WebSocket it listens on.
 pub fn start(path: &Path, headless: bool, phone: Option<&crate::web::Phone>) -> Result<(FirefoxProcess, String)> {
     static N: AtomicU32 = AtomicU32::new(0);
-    // Traced (VIRTUOSO_DEBUG), each step marked on the error output, timed from virtuoso's start.
+    // Traced (PRESTO_DEBUG), each step marked on the error output, timed from virtuoso's start.
     let steps = crate::phases::Steps::run();
     steps.mark("firefox launch began");
     // Where Chrome's go, and named as the sweep knows: on Linux in memory (/dev/shm, where it has

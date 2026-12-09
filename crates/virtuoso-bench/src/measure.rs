@@ -29,8 +29,8 @@ pub struct Measurement {
 
 /// Reads the timer's line: wall seconds, peak RSS KB, user and system seconds, exit status.
 pub fn parse_time_line(output: &str) -> Option<(f64, f64, f64, i32)> {
-    let line = output.lines().rev().find(|l| l.contains("VIRTUOSO_BENCH_TIME"))?;
-    let f: Vec<&str> = line.split("VIRTUOSO_BENCH_TIME").nth(1)?.split_whitespace().collect();
+    let line = output.lines().rev().find(|l| l.contains("PRESTO_BENCH_TIME"))?;
+    let f: Vec<&str> = line.split("PRESTO_BENCH_TIME").nth(1)?.split_whitespace().collect();
     let num = |i: usize| f.get(i).and_then(|v| v.parse::<f64>().ok());
     Some((num(0)? * 1000.0, num(1)?, (num(2)? + num(3)?) * 1000.0, num(4)? as i32))
 }
@@ -87,7 +87,7 @@ a.pop(0)
 # GNU time reports the peak RSS: it forks from a ~2 MB C program, where a fork of this
 # Python process would count Python's own memory.
 t = time.perf_counter()
-p = subprocess.Popen(["/usr/bin/time", "-f", "VIRTUOSO_RSS %M"] + a, cwd=cwd, env=env, stderr=subprocess.PIPE, start_new_session=True)
+p = subprocess.Popen(["/usr/bin/time", "-f", "PRESTO_RSS %M"] + a, cwd=cwd, env=env, stderr=subprocess.PIPE, start_new_session=True)
 try:
     _, err = p.communicate(timeout=limit)
     code = p.returncode
@@ -99,10 +99,10 @@ except subprocess.TimeoutExpired:
 wall = time.perf_counter() - t
 r = resource.getrusage(resource.RUSAGE_CHILDREN)
 err = err.decode("utf-8", "replace")
-m = re.findall(r"VIRTUOSO_RSS (\d+)", err)
+m = re.findall(r"PRESTO_RSS (\d+)", err)
 sys.stdout.flush()
-sys.stderr.write(re.sub(r"VIRTUOSO_RSS \d+\s*", "", err))
-print("VIRTUOSO_BENCH_TIME %.4f %s %.4f %.4f %d" % (wall, m[-1] if m else "0", r.ru_utime, r.ru_stime, code), file=sys.stderr)
+sys.stderr.write(re.sub(r"PRESTO_RSS \d+\s*", "", err))
+print("PRESTO_BENCH_TIME %.4f %s %.4f %.4f %d" % (wall, m[-1] if m else "0", r.ru_utime, r.ru_stime, code), file=sys.stderr)
 "#;
 
 /// WSL prints UTF-16 notices and systemd warnings; keep only the tool's text.
@@ -295,7 +295,7 @@ mod linux {
     /// How long killed processes may take to end before the harness stops waiting for them.
     const KILL_WAIT: Duration = Duration::from_secs(10);
     const POLL: Duration = Duration::from_millis(20);
-    const TAG: &str = "VIRTUOSO_BENCH_RUN";
+    const TAG: &str = "PRESTO_BENCH_RUN";
 
     /// What the processes a tool left behind used: CPU time (ms), the largest peak memory (KB).
     #[derive(Default)]

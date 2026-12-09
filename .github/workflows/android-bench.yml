@@ -35,7 +35,7 @@ jobs:
       groups: ${{ steps.groups.outputs.groups }}
     steps:
       - uses: actions/checkout@v7
-      # Its flows folder alone: all a job reads of speedrun's repository (VIRTUOSO_BENCH_APP_FLOWS).
+      # Its flows folder alone: all a job reads of speedrun's repository (PRESTO_BENCH_APP_FLOWS).
       - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
@@ -234,10 +234,10 @@ jobs:
       - name: Run
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          VIRTUOSO_BENCH_APP_FLOWS: ${{ github.workspace }}/speedrun/bench/app/flows
-          VIRTUOSO_BENCH_HOST: "GitHub ubuntu-latest runner (4 vCPU, 16 GB), Android emulator on KVM"
-          VIRTUOSO_BENCH_GPU: software GPU (SwiftShader)
-          VIRTUOSO_BENCH_AGENT_MEMINFO: ${{ inputs.meminfo }}
+          PRESTO_BENCH_APP_FLOWS: ${{ github.workspace }}/speedrun/bench/app/flows
+          PRESTO_BENCH_HOST: "GitHub ubuntu-latest runner (4 vCPU, 16 GB), Android emulator on KVM"
+          PRESTO_BENCH_GPU: software GPU (SwiftShader)
+          PRESTO_BENCH_AGENT_MEMINFO: ${{ inputs.meminfo }}
           ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
         with:
           api-level: 36
@@ -249,7 +249,7 @@ jobs:
           disable-animations: false
           # A/B: this ref's virtuoso and the base's (virtuoso-base) take turns run by run on this
           # emulator, the harness alternating who goes first by round.
-          script: if [ -n "${{ inputs.ab_base }}" ]; then export VIRTUOSO_AB_BASE_BIN="$PWD/target/release/virtuoso-base" VIRTUOSO_AB_BASE_OF=virtuoso; bash bench/ci/run-android.sh "${{ matrix.group }}" "${{ inputs.iterations }}" virtuoso,virtuoso-base; else bash bench/ci/run-android.sh "${{ matrix.group }}" "${{ inputs.iterations }}" "${{ inputs.tools }}"; fi
+          script: if [ -n "${{ inputs.ab_base }}" ]; then export PRESTO_AB_BASE_BIN="$PWD/target/release/virtuoso-base" PRESTO_AB_BASE_OF=virtuoso; bash bench/ci/run-android.sh "${{ matrix.group }}" "${{ inputs.iterations }}" virtuoso,virtuoso-base; else bash bench/ci/run-android.sh "${{ matrix.group }}" "${{ inputs.iterations }}" "${{ inputs.tools }}"; fi
       - name: Name the results
         if: always()
         run: |

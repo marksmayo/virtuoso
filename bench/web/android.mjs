@@ -1,22 +1,22 @@
-// Chrome on the Android device VIRTUOSO_BENCH_ANDROID names (a serial), set up as virtuoso's
+// Chrome on the Android device PRESTO_BENCH_ANDROID names (a serial), set up as virtuoso's
 // --device android sets it up: Chrome started fresh on a blank page with its first-run screens
 // off, its DevTools socket forwarded to a port of this machine, and the app's port reversed so
 // the device reaches http://127.0.0.1:4280 as the flows name it. Each tool then reaches that
 // Chrome its own way.
 //
-// The browser app is Chrome (com.android.chrome), or the package VIRTUOSO_ANDROID_BROWSER names
+// The browser app is Chrome (com.android.chrome), or the package PRESTO_ANDROID_BROWSER names
 // (a Chromium build installed by bench/ci/install-android-browser.sh: org.chromium.chrome), as
 // for virtuoso: every tool takes it from here.
 import { execFileSync } from 'node:child_process';
 
 export function androidSerial() {
-  return process.env.VIRTUOSO_BENCH_ANDROID || null;
+  return process.env.PRESTO_BENCH_ANDROID || null;
 }
 
-/** The browser's package: Chrome, or the one VIRTUOSO_ANDROID_BROWSER names. */
+/** The browser's package: Chrome, or the one PRESTO_ANDROID_BROWSER names. */
 export function browserPackage(env = process.env) {
-  const pkg = (env.VIRTUOSO_ANDROID_BROWSER || '').trim() || 'com.android.chrome';
-  if (!/^[A-Za-z0-9_.]+$/.test(pkg)) throw new Error(`VIRTUOSO_ANDROID_BROWSER names a package, not \`${pkg}\``);
+  const pkg = (env.PRESTO_ANDROID_BROWSER || '').trim() || 'com.android.chrome';
+  if (!/^[A-Za-z0-9_.]+$/.test(pkg)) throw new Error(`PRESTO_ANDROID_BROWSER names a package, not \`${pkg}\``);
   return pkg;
 }
 

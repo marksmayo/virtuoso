@@ -50,7 +50,7 @@ if (Wanted "argent") { Npm-Ci bench\argent }
 $speedrun = Named "speedrun"
 if ((Wanted "virtuoso") -or $speedrun) {
     $wslPath = { param($p) (wsl -d $env:WSL_DISTRO -u root -- wslpath -a ($p -replace '\\', '/')).Trim() }
-    $linux = & $wslPath $env:VIRTUOSO_LINUX_DIR
+    $linux = & $wslPath $env:PRESTO_LINUX_DIR
     # The downloads are made here, not in WSL (which then needs neither curl nor unzip).
     # platform-tools r37.0.1: what platform-tools-latest was for every batch so far, pinned so the
     # adb client virtuoso's Linux build talks through stays the same; from the workflow's cache.
@@ -94,5 +94,5 @@ adb version
         "SPEEDRUN_BIN=$sr" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
         Write-Output "speedrun in WSL: $sr"
     }
-    "VIRTUOSO_LINUX_BIN=/opt/bench/virtuoso" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+    "PRESTO_LINUX_BIN=/opt/bench/virtuoso" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 }

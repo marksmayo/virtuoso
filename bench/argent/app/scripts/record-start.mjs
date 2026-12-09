@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 
 const devices = execFileSync('adb', ['devices'], { encoding: 'utf8' });
-const serial = process.env.VIRTUOSO_BENCH_DEVICE || (devices.match(/^(emulator-\d+)\tdevice/m) ?? [])[1];
+const serial = process.env.PRESTO_BENCH_DEVICE || (devices.match(/^(emulator-\d+)\tdevice/m) ?? [])[1];
 const args = ['shell', 'screenrecord', '/sdcard/argent-bench.mp4'];
 spawn('adb', serial ? ['-s', serial, ...args] : args, { detached: true, stdio: 'ignore' }).unref();
 // Until it has started, a stop finds nothing to stop.

@@ -683,7 +683,7 @@ fn on_chrome_on_android_every_run_starts_with_no_flags_file_and_no_debug_app() {
     // run, whichever tool's, the reset takes both away and stops Chrome, so each tool starts the
     // Chrome it sets up itself.
     use virtuoso_bench::tools::Platform;
-    // Chrome, or the Chromium build a field installs instead (VIRTUOSO_ANDROID_BROWSER): the
+    // Chrome, or the Chromium build a field installs instead (PRESTO_ANDROID_BROWSER): the
     // package stopped is the field's, the one each tool made the debug app. Both read the same
     // flags file.
     for pkg in ["com.android.chrome", "org.chromium.chrome"] {
@@ -816,7 +816,7 @@ fn the_plan_runs_its_first_iteration_as_the_round_it_is_given() {
 
 #[test]
 fn the_agent_memory_breakdown_is_taken_at_each_new_peak_and_kept_per_run() {
-    // VIRTUOSO_BENCH_AGENT_MEMINFO: the sampler takes `dumpsys meminfo` of the agent at its
+    // PRESTO_BENCH_AGENT_MEMINFO: the sampler takes `dumpsys meminfo` of the agent at its
     // first sample and again each time it grows 1 MB past the last one taken, and the run's
     // last (its peak) is kept beside its outputs.
     use virtuoso_bench::orchestrate::{meminfo_file, worth_a_breakdown};

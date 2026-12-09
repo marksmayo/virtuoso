@@ -1,7 +1,7 @@
 //! `--device android` with Firefox for Android, end to end on this machine: adb is a stand-in that
 //! records what it is asked, and answers the start shell by starting a desktop Firefox with the
 //! remote agent on the port the GeckoView config names (as Firefox on the device would). Runs with
-//! VIRTUOSO_WEB=1 and VIRTUOSO_WEB_BROWSER=firefox (a Firefox here), on Unix; otherwise it passes
+//! PRESTO_WEB=1 and PRESTO_WEB_BROWSER=firefox (a Firefox here), on Unix; otherwise it passes
 //! without running. One test in its own binary: it sets ANDROID_HOME for the process.
 
 #[cfg(unix)]
@@ -11,10 +11,10 @@ fn firefox_on_android_is_started_by_its_config_forwarded_on_the_same_port_and_dr
     use std::os::unix::fs::PermissionsExt;
     use virtuoso::device::{Device, LaunchOptions};
 
-    if std::env::var("VIRTUOSO_WEB").is_err() || !std::env::var("VIRTUOSO_WEB_BROWSER").is_ok_and(|b| b.eq_ignore_ascii_case("firefox")) {
+    if std::env::var("PRESTO_WEB").is_err() || !std::env::var("PRESTO_WEB_BROWSER").is_ok_and(|b| b.eq_ignore_ascii_case("firefox")) {
         return;
     }
-    let firefox = virtuoso::firefox::find_firefox().expect("Firefox, for VIRTUOSO_WEB_BROWSER=firefox");
+    let firefox = virtuoso::firefox::find_firefox().expect("Firefox, for PRESTO_WEB_BROWSER=firefox");
     let d = tempfile::tempdir().unwrap();
     let tools = d.path().join("platform-tools");
     std::fs::create_dir(&tools).unwrap();
@@ -34,7 +34,7 @@ fn firefox_on_android_is_started_by_its_config_forwarded_on_the_same_port_and_dr
     std::fs::write(&adb, script).unwrap();
     std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::env::set_var("ANDROID_HOME", d.path());
-    std::env::set_var("VIRTUOSO_ANDROID_BROWSER", "org.mozilla.firefox");
+    std::env::set_var("PRESTO_ANDROID_BROWSER", "org.mozilla.firefox");
 
     let l = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let page_port = l.local_addr().unwrap().port();

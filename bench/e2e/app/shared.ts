@@ -124,6 +124,6 @@ export async function dismissOrderPopups(screen: Screen): Promise<void> {
 
 /** Runs adb on the benchmark's device, for what the engine has no call for. */
 export function adb(...args: string[]): string {
-  const serial = process.env.VIRTUOSO_BENCH_DEVICE;
+  const serial = process.env.PRESTO_BENCH_DEVICE;
   return execFileSync('adb', serial ? ['-s', serial, ...args] : args, { encoding: 'utf8' });
 }

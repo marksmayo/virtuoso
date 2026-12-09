@@ -30,7 +30,7 @@ on:
         type: boolean
         default: false
       trace:
-        description: "With device_filter: the agent's per-request trace (VIRTUOSO_IOS_TRACE) on the test's output"
+        description: "With device_filter: the agent's per-request trace (PRESTO_IOS_TRACE) on the test's output"
         type: boolean
         default: false
       settings_probe:
@@ -42,7 +42,7 @@ on:
         type: boolean
         default: false
       prototype:
-        description: "With device_filter: run the prototype device tests too (VIRTUOSO_PROTOTYPE), which measure and print"
+        description: "With device_filter: run the prototype device tests too (PRESTO_PROTOTYPE), which measure and print"
         type: boolean
         default: false
 
@@ -158,10 +158,10 @@ jobs:
 
       - name: iOS tests
         env:
-          VIRTUOSO_IOS_DEVICE: ${{ env.UDID }}
-          VIRTUOSO_SPEEDRUN_APP_FLOWS: ${{ github.workspace }}/speedrun/bench/app/flows
-          VIRTUOSO_SPEEDRUN_APP_ONLY: ${{ inputs.app_only }}
-          # No VIRTUOSO_IOS_AGENT: virtuoso builds the agent it carries, as on a user's Mac.
+          PRESTO_IOS_DEVICE: ${{ env.UDID }}
+          PRESTO_SPEEDRUN_APP_FLOWS: ${{ github.workspace }}/speedrun/bench/app/flows
+          PRESTO_SPEEDRUN_APP_ONLY: ${{ inputs.app_only }}
+          # No PRESTO_IOS_AGENT: virtuoso builds the agent it carries, as on a user's Mac.
           # The agent's log goes to the temp folder: one the artifact step can find.
           TMPDIR: ${{ runner.temp }}
           # The Android agent is not built into these tests' binary.
@@ -191,7 +191,7 @@ jobs:
             [ "$(cd /Applications/Xcode.app/Contents/Developer 2>/dev/null && pwd -P)" = "$(cd "$dev" && pwd -P)" ] || sudo ln -sfn "${dev%/Contents/Developer}" /Applications/Xcode.app
             export DEVELOPER_DIR="$dev"
             sleep 5
-            spike() { VIRTUOSO_SAFARI_IOS="$UDID" cargo test -p virtuoso --test device_safari -- --test-threads=1 --nocapture spike_safari_in_the_ios_simulator; }
+            spike() { PRESTO_SAFARI_IOS="$UDID" cargo test -p virtuoso --test device_safari -- --test-threads=1 --nocapture spike_safari_in_the_ios_simulator; }
             if ! spike; then
               # A device needs Settings > Safari > Advanced > Remote Automation on: guesses at the
               # simulator's preference for it, then once more.
@@ -223,7 +223,7 @@ jobs:
               echo
               plutil -p "$data/Library/Caches/locationd/clients.plist" | grep -E '^  "' || true
               plutil -p "$data/Library/Caches/locationd/clients.plist" | grep -i -A30 'com.apple.Preferences' | head -45 || true
-              VIRTUOSO_IOS_TRACE=1 /usr/bin/time -l "$bin" --platform ios --device "$UDID" test --no-ansi bench/flows-ios/launch.yaml 2>&1 | grep -E "exit:|simctl|launched|Passed|Failed|FAILED|real|user|sys|maximum resident" || status=1
+              PRESTO_IOS_TRACE=1 /usr/bin/time -l "$bin" --platform ios --device "$UDID" test --no-ansi bench/flows-ios/launch.yaml 2>&1 | grep -E "exit:|simctl|launched|Passed|Failed|FAILED|real|user|sys|maximum resident" || status=1
             done
             sleep 15
             echo "=== 15 s after the last run"
@@ -251,20 +251,20 @@ jobs:
             done
             clear
             printf 'appId: com.apple.Preferences\n---\n- launchApp\n- tapOn: General\n- assertVisible: About\n' > "$out/general.yaml"
-            VIRTUOSO_IOS_TRACE=1 v test --no-ansi --debug-output "$out/run" "$out/general.yaml" 2>&1 | tail -40 || true
+            PRESTO_IOS_TRACE=1 v test --no-ansi --debug-output "$out/run" "$out/general.yaml" 2>&1 | tail -40 || true
             v hierarchy --all > "$out/after.txt" 2>&1 || true
             v screenshot "$out/after.png" || true
             # Fails, so the outputs are uploaded with the agent's logs.
             exit 1
           fi
           if [ -n "${{ inputs.device_filter }}" ]; then
-            if [ "${{ inputs.trace }}" = "true" ]; then export VIRTUOSO_IOS_TRACE=1; fi
-            if [ "${{ inputs.prototype }}" = "true" ]; then export VIRTUOSO_PROTOTYPE=1; fi
+            if [ "${{ inputs.trace }}" = "true" ]; then export PRESTO_IOS_TRACE=1; fi
+            if [ "${{ inputs.prototype }}" = "true" ]; then export PRESTO_PROTOTYPE=1; fi
             cargo test -p virtuoso --test device_ios -- --test-threads=1 $capture "${{ inputs.device_filter }}" || status=1
             exit $status
           fi
           if [ "${{ inputs.timings }}" = "true" ]; then
-            VIRTUOSO_FLOW_TIMINGS=1 VIRTUOSO_IOS_TRACE=1 cargo test -p virtuoso --test ios_flows -- --test-threads=1 --nocapture the_ios_benchmark_flows the_speedrun_app_flows || status=1
+            PRESTO_FLOW_TIMINGS=1 PRESTO_IOS_TRACE=1 cargo test -p virtuoso --test ios_flows -- --test-threads=1 --nocapture the_ios_benchmark_flows the_speedrun_app_flows || status=1
             exit $status
           fi
           if [ "${{ inputs.app_flows_only }}" = "true" ]; then

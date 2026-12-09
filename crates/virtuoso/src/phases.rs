@@ -99,7 +99,7 @@ impl Phases {
     }
 }
 
-/// An Android device's start, step by step, on stderr when traced (VIRTUOSO_DEBUG). The agent
+/// An Android device's start, step by step, on stderr when traced (PRESTO_DEBUG). The agent
 /// starts beside the first launch over adb, so every step is timed from the connect: the
 /// offsets show how the two overlap and which one a launch waited on.
 #[derive(Debug, Clone, Copy)]
@@ -110,8 +110,8 @@ pub struct Steps {
     from_what: &'static str,
 }
 
-/// Whether a run is traced (VIRTUOSO_DEBUG).
-pub static TRACED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("VIRTUOSO_DEBUG").is_some());
+/// Whether a run is traced (PRESTO_DEBUG).
+pub static TRACED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("PRESTO_DEBUG").is_some());
 
 impl Steps {
     pub fn new(from: Instant, on: bool) -> Self {
@@ -124,7 +124,7 @@ impl Steps {
         Steps { from: process_start().unwrap_or_else(Instant::now), on, from_what: "run" }
     }
 
-    /// A run's steps, printed when the run is traced (VIRTUOSO_DEBUG).
+    /// A run's steps, printed when the run is traced (PRESTO_DEBUG).
     pub fn run() -> Self {
         Self::of_run(*TRACED)
     }

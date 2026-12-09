@@ -12,7 +12,7 @@ if (simulator) {
   execFileSync('xcrun', ['simctl', 'addmedia', 'booted', photo]);
 } else {
   const devices = execFileSync('adb', ['devices'], { encoding: 'utf8' });
-  const serial = process.env.VIRTUOSO_BENCH_DEVICE || (devices.match(/^(emulator-\d+)\tdevice/m) ?? [])[1];
+  const serial = process.env.PRESTO_BENCH_DEVICE || (devices.match(/^(emulator-\d+)\tdevice/m) ?? [])[1];
   const adb = (...args) => execFileSync('adb', serial ? ['-s', serial, ...args] : args);
   const name = `receipt-${Date.now()}.png`;
   adb('push', photo, `/sdcard/Pictures/${name}`);

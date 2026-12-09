@@ -556,7 +556,7 @@ pub fn readme_fields_summary(fields: &[crate::fields::Field], features: &Feature
             let _ = writeln!(m, "{device}.
 ");
         }
-        // A tool that cannot run on this platform and host, and why (VIRTUOSO_BENCH_NOT_MEASURED).
+        // A tool that cannot run on this platform and host, and why (PRESTO_BENCH_NOT_MEASURED).
         if let Some(why) = f.results.meta.get("Not measured") {
             let _ = writeln!(m, "Not measured: {why}.
 ");

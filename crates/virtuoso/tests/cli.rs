@@ -114,10 +114,10 @@ fn maestro_flags_that_change_nothing_locally_are_accepted() {
     assert!(o.status.success(), "{}", text(&o));
 }
 
-/// A whole run on a device, with a JUnit report (needs VIRTUOSO_DEVICE).
+/// A whole run on a device, with a JUnit report (needs PRESTO_DEVICE).
 #[test]
 fn test_runs_a_flow_on_a_device_and_writes_junit() {
-    let Ok(serial) = std::env::var("VIRTUOSO_DEVICE") else { return };
+    let Ok(serial) = std::env::var("PRESTO_DEVICE") else { return };
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("smoke.yaml");
     std::fs::write(&f, "appId: com.android.settings\n---\n- launchApp\n- assertVisible: Network & internet\n").unwrap();
@@ -131,7 +131,7 @@ fn test_runs_a_flow_on_a_device_and_writes_junit() {
 
 #[test]
 fn a_failing_flow_exits_one_on_a_device() {
-    let Ok(serial) = std::env::var("VIRTUOSO_DEVICE") else { return };
+    let Ok(serial) = std::env::var("PRESTO_DEVICE") else { return };
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("fail.yaml");
     std::fs::write(&f, "appId: com.android.settings\n---\n- assertVisible:\n    text: Definitely not here\n    optional: false\n").unwrap();
@@ -152,7 +152,7 @@ fn a_missing_env_file_is_a_usage_error_naming_it() {
 
 #[test]
 fn screenshot_saves_a_png_of_the_device_screen() {
-    let Ok(serial) = std::env::var("VIRTUOSO_DEVICE") else { return };
+    let Ok(serial) = std::env::var("PRESTO_DEVICE") else { return };
     let d = tempfile::tempdir().unwrap();
     let out = d.path().join("shot.png");
     let o = virtuoso(&["--device", &serial, "screenshot", out.to_str().unwrap()]);
@@ -162,7 +162,7 @@ fn screenshot_saves_a_png_of_the_device_screen() {
 
 #[test]
 fn retries_run_a_failing_flow_again_and_report_each_attempt() {
-    let Ok(serial) = std::env::var("VIRTUOSO_DEVICE") else { return };
+    let Ok(serial) = std::env::var("PRESTO_DEVICE") else { return };
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("flaky.yaml");
     std::fs::write(&f, "appId: com.android.settings\n---\n- assertVisible: Never shown\n").unwrap();
@@ -240,7 +240,7 @@ fn doctor_on_ios_builds_the_agent_instead_of_checking_adb() {
     let o = Command::new(env!("CARGO_BIN_EXE_virtuoso"))
         .args(["--platform", "ios", "doctor"])
         .env("HOME", home.path())
-        .env_remove("VIRTUOSO_IOS_AGENT")
+        .env_remove("PRESTO_IOS_AGENT")
         .output()
         .unwrap();
     let t = text(&o);
@@ -263,7 +263,7 @@ fn a_missing_app_file_is_a_usage_error_naming_it() {
 
 #[test]
 fn app_file_installs_the_app_before_the_run() {
-    let Ok(serial) = std::env::var("VIRTUOSO_DEVICE") else { return };
+    let Ok(serial) = std::env::var("PRESTO_DEVICE") else { return };
     let apk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../maestro-runner/drivers/android/devicelab-android-driver.apk");
     if !apk.exists() {
         return;
@@ -284,7 +284,7 @@ fn app_file_installs_the_app_before_the_run() {
 
 #[test]
 fn latency_measures_agent_round_trips_on_a_device() {
-    let Ok(serial) = std::env::var("VIRTUOSO_DEVICE") else { return };
+    let Ok(serial) = std::env::var("PRESTO_DEVICE") else { return };
     let o = virtuoso(&["--device", &serial, "latency", "--count", "5"]);
     let t = text(&o);
     assert!(o.status.success(), "{t}");
@@ -296,7 +296,7 @@ fn latency_measures_agent_round_trips_on_a_device() {
 #[test]
 fn continuous_runs_the_flows_again_when_one_changes() {
     use std::io::{BufRead, BufReader};
-    let Ok(serial) = std::env::var("VIRTUOSO_DEVICE") else { return };
+    let Ok(serial) = std::env::var("PRESTO_DEVICE") else { return };
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("watch.yaml");
     std::fs::write(&f, "appId: com.android.settings\n---\n- pressKey: Home\n").unwrap();
@@ -325,10 +325,10 @@ fn continuous_runs_the_flows_again_when_one_changes() {
 
 #[test]
 fn a_session_runs_commands_one_at_a_time_and_saves_them_as_a_flow() {
-    let Ok(serial) = std::env::var("VIRTUOSO_DEVICE") else { return };
+    let Ok(serial) = std::env::var("PRESTO_DEVICE") else { return };
     let d = tempfile::tempdir().unwrap();
     let state = d.path().join("session.json");
-    let s = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_virtuoso")).args(args).env("VIRTUOSO_SESSION_FILE", &state).output().unwrap();
+    let s = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_virtuoso")).args(args).env("PRESTO_SESSION_FILE", &state).output().unwrap();
     let o = s(&["--device", &serial, "session", "start", "--app", "com.android.settings"]);
     assert!(o.status.success(), "{}", text(&o));
     let o = s(&["do", "launchApp", "tapOn: Network & internet"]);
@@ -368,7 +368,7 @@ fn emulate_names_a_phone_and_an_unknown_one_is_refused_with_the_known_ones() {
     assert!(t.contains("no phone called `nokia-3310`") && t.contains("pixel-7"), "{t}");
 }
 
-/// `--device android` drives the browser package VIRTUOSO_ANDROID_BROWSER names (a Chromium
+/// `--device android` drives the browser package PRESTO_ANDROID_BROWSER names (a Chromium
 /// build) where it would start Chrome. adb here is a stand-in that records what it is asked and
 /// fails the wait for the browser's DevTools socket.
 #[cfg(unix)]
@@ -391,7 +391,7 @@ fn on_android_the_web_browser_is_the_package_virtuoso_android_browser_names() {
             .args(["--platform", "web", "--device", "android:emulator-5554", "test", "--no-ansi"])
             .arg(&flow)
             .env("ANDROID_HOME", d.path())
-            .env("VIRTUOSO_ANDROID_BROWSER", browser)
+            .env("PRESTO_ANDROID_BROWSER", browser)
             .output()
             .unwrap();
         assert!(!o.status.success(), "{}", text(&o));

@@ -1,4 +1,4 @@
-//! iOS behaviour on a booted simulator (needs VIRTUOSO_IOS_DEVICE, its UDID; virtuoso builds
+//! iOS behaviour on a booted simulator (needs PRESTO_IOS_DEVICE, its UDID; virtuoso builds
 //! its agent on first use). The fixture app (agent/ios/Fixture) must be installed.
 
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -14,7 +14,7 @@ const FIXTURE: &str = "dev.virtuoso.fixture";
 fn device() -> Option<MutexGuard<'static, IosDevice>> {
     static DEV: OnceLock<Option<Mutex<IosDevice>>> = OnceLock::new();
     DEV.get_or_init(|| {
-        let udid = std::env::var("VIRTUOSO_IOS_DEVICE").ok()?;
+        let udid = std::env::var("PRESTO_IOS_DEVICE").ok()?;
         Some(Mutex::new(IosDevice::connect(&udid).expect("connect to the simulator")))
     })
     .as_ref()
@@ -802,7 +802,7 @@ fn the_clipboard_is_set_in_the_simulator_quickly() {
     let start = std::time::Instant::now();
     d.set_clipboard(&text).unwrap();
     let took = start.elapsed().as_millis();
-    let udid = std::env::var("VIRTUOSO_IOS_DEVICE").unwrap();
+    let udid = std::env::var("PRESTO_IOS_DEVICE").unwrap();
     let out = std::process::Command::new("xcrun").args(["simctl", "pbpaste", &udid]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), text);
     assert!(took < 500, "setting the clipboard took {took} ms");
@@ -1253,14 +1253,14 @@ fn a_launchs_grant_stands_when_a_store_is_rewritten_with_the_apps_permissions_un
     d.set_permissions(FIXTURE, &all).unwrap();
 }
 
-/// Prototype (VIRTUOSO_PROTOTYPE=1, the workflow's `prototype` input): how long a long list takes
+/// Prototype (PRESTO_PROTOTYPE=1, the workflow's `prototype` input): how long a long list takes
 /// to bring a far row on screen, scrollUntilVisible's step drags against flinging the list while
 /// the row is not mounted and stopping it once it shows.
 #[test]
 fn prototype_fling_and_catch_a_long_list() {
     use virtuoso::flow::parse_flow;
     use virtuoso::runner::{FlowStatus, RunOptions, Runner};
-    if std::env::var_os("VIRTUOSO_PROTOTYPE").is_none() {
+    if std::env::var_os("PRESTO_PROTOTYPE").is_none() {
         return;
     }
     let Some(mut d) = device() else { return };
@@ -1312,7 +1312,7 @@ fn prototype_fling_and_catch_a_long_list() {
     println!("PROTOTYPE B fling-and-catch: {b:?}; {flings} flings, {reads} reads, row seen at {seen_at:?}, still visible after the stop: {visible}; rows now {}", labels(&after));
 }
 
-/// Prototype (VIRTUOSO_PROTOTYPE=1, with the benchmark's Tester Army app installed): its Huge
+/// Prototype (PRESTO_PROTOTYPE=1, with the benchmark's Tester Army app installed): its Huge
 /// Virtualized List (512 rows, React Native's FlatList, which mounts rows well ahead of the
 /// screen), scrollUntilVisible to row 512 against flinging while the row is not mounted, a still
 /// touch to stop the list once it is, and scrollUntilVisible for the last of the way.
@@ -1320,7 +1320,7 @@ fn prototype_fling_and_catch_a_long_list() {
 fn prototype_fling_and_catch_the_benchmark_huge_list() {
     use virtuoso::flow::parse_flow;
     use virtuoso::runner::{FlowStatus, RunOptions, Runner};
-    if std::env::var_os("VIRTUOSO_PROTOTYPE").is_none() {
+    if std::env::var_os("PRESTO_PROTOTYPE").is_none() {
         return;
     }
     let Some(mut d) = device() else { return };
@@ -1451,9 +1451,9 @@ fn text_recognition_turned_off_leaves_the_lookup_to_the_tree() {
     fresh(&mut d, FIXTURE);
     tap_on(&mut d, "Drawn");
     assert!(wait_for(&mut d, "Last drawn tap: none", 10).is_some(), "the Drawn screen; on screen: {}", seen(&mut d, "drawn"));
-    std::env::set_var("VIRTUOSO_TEXT_RECOGNITION", "0");
+    std::env::set_var("PRESTO_TEXT_RECOGNITION", "0");
     let off = run_steps(&mut d, "- assertVisible: Drawn only in pixels\n");
-    std::env::remove_var("VIRTUOSO_TEXT_RECOGNITION");
+    std::env::remove_var("PRESTO_TEXT_RECOGNITION");
     assert_eq!(off.status, FlowStatus::Failed, "found with recognition off");
     let on = run_steps(&mut d, "- assertVisible: Drawn only in pixels\n");
     assert_eq!(on.status, FlowStatus::Passed, "{:?}", on.error);

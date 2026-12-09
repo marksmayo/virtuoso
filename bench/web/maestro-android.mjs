@@ -1,6 +1,6 @@
 // Maestro on Chrome on an Android device. Its web mode drives a desktop Chrome only; on a device
 // a Maestro user tests a site through Chrome the app, which is what this runs: the flow with its
-// `url:` header made `appId: com.android.chrome` (or VIRTUOSO_ANDROID_BROWSER's package) and its launchApp followed by an openLink of the
+// `url:` header made `appId: com.android.chrome` (or PRESTO_ANDROID_BROWSER's package) and its launchApp followed by an openLink of the
 // url (Chrome's data cleared by launchApp's clearState; its first-run screens stay off, the
 // flags file being outside Chrome's data), then `maestro --device <serial> test` on it. Maestro
 // reads the page through Chrome's accessibility tree.
@@ -12,7 +12,7 @@
 // auto-disable candidate), but it is not the browser the other tools drive. From Chrome 145 a
 // field's label is in supplementalDescription, which Maestro does not read (its issue #3497).
 //
-//   node maestro-android.mjs <flow>.yaml    on the device VIRTUOSO_BENCH_ANDROID names
+//   node maestro-android.mjs <flow>.yaml    on the device PRESTO_BENCH_ANDROID names
 //   node maestro-android.mjs --version
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -48,7 +48,7 @@ if (process.argv[1]?.endsWith('maestro-android.mjs')) {
   }
   const serial = androidSerial();
   if (!serial) {
-    console.error('VIRTUOSO_BENCH_ANDROID names the device');
+    console.error('PRESTO_BENCH_ANDROID names the device');
     process.exit(2);
   }
   quietChrome(serial);

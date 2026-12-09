@@ -4,12 +4,12 @@ import { mobile } from '@e2e-dev/mobile';
 /**
  * The benchmark's scenarios as Tester Army e2e tests: the mobile engine (agent-device), locators
  * only, no model. One target per app; run.mjs picks it from the test's folder. The device is the
- * one the benchmark was given (VIRTUOSO_BENCH_DEVICE).
+ * one the benchmark was given (PRESTO_BENCH_DEVICE).
  */
-const android = mobile({ platform: 'android', device: process.env.VIRTUOSO_BENCH_DEVICE, session: 'virtuoso-bench' });
-// On iOS (VIRTUOSO_BENCH_PLATFORM=ios) the same suites on the booted simulator: run.mjs picks
+const android = mobile({ platform: 'android', device: process.env.PRESTO_BENCH_DEVICE, session: 'virtuoso-bench' });
+// On iOS (PRESTO_BENCH_PLATFORM=ios) the same suites on the booted simulator: run.mjs picks
 // the -ios target.
-const ios = mobile({ platform: 'ios', device: process.env.VIRTUOSO_BENCH_DEVICE, session: 'virtuoso-bench' });
+const ios = mobile({ platform: 'ios', device: process.env.PRESTO_BENCH_DEVICE, session: 'virtuoso-bench' });
 
 export default {
   projectId: 'dev.virtuoso.bench',

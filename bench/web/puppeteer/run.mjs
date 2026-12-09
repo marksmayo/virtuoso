@@ -24,13 +24,13 @@ if (!scenario) {
   console.error(`no Puppeteer test of ${name}`);
   process.exit(2);
 }
-const BASE = process.env.VIRTUOSO_BENCH_WEB_URL ?? 'http://127.0.0.1:4280';
-// On an Android device (VIRTUOSO_BENCH_ANDROID): its Chrome, connected to through adb.
+const BASE = process.env.PRESTO_BENCH_WEB_URL ?? 'http://127.0.0.1:4280';
+// On an Android device (PRESTO_BENCH_ANDROID): its Chrome, connected to through adb.
 const serial = androidSerial();
 const device = serial ? await androidChrome(serial) : null;
 const browser = device
   ? await puppeteer.connect({ browserURL: device.http, defaultViewport: null })
-  : // Chrome, or in a Firefox field (VIRTUOSO_BENCH_WEB_BROWSER) Firefox over WebDriver BiDi.
+  : // Chrome, or in a Firefox field (PRESTO_BENCH_WEB_BROWSER) Firefox over WebDriver BiDi.
     await puppeteer.launch(puppeteerLaunch());
 let failed = false;
 try {
@@ -41,7 +41,7 @@ try {
     const cdp = await page.createCDPSession();
     await cdp.send('Storage.clearDataForOrigin', { origin: new URL(BASE).origin, storageTypes: 'all' });
   }
-  // A phone (VIRTUOSO_BENCH_EMULATE): Puppeteer's page.emulate, with the shared values.
+  // A phone (PRESTO_BENCH_EMULATE): Puppeteer's page.emulate, with the shared values.
   const p = phone();
   if (p) await page.emulate({ viewport: { width: p.width, height: p.height, deviceScaleFactor: p.scale, isMobile: true, hasTouch: true }, userAgent: p.userAgent });
   page.setDefaultTimeout(17000);

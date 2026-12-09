@@ -12,8 +12,8 @@ set -uo pipefail
 IFS=, read -ra flows <<< "$1"
 rounds="${2:-1}"
 tools="${3:-}"
-export VIRTUOSO_WEB_BIN="$PWD/target/release/virtuoso"
-export VIRTUOSO_BENCH_WEB_DEVICE=android
+export PRESTO_WEB_BIN="$PWD/target/release/virtuoso"
+export PRESTO_BENCH_WEB_DEVICE=android
 emulator="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/emulator/emulator"
 mkdir -p outputs rounds
 log() { echo "$(date +%T) $*" | tee -a outputs/emulator.log; }
@@ -34,9 +34,9 @@ no_keyboard() {
   adb shell settings put global hide_error_dialogs 1 > /dev/null 2>&1
 }
 
-browser="${VIRTUOSO_ANDROID_BROWSER:-com.android.chrome}"
+browser="${PRESTO_ANDROID_BROWSER:-com.android.chrome}"
 # A Chromium build to drive instead of the image's Chrome (CHROMIUM_APK, from
-# bench/ci/install-android-browser.sh download; VIRTUOSO_ANDROID_BROWSER=org.chromium.chrome):
+# bench/ci/install-android-browser.sh download; PRESTO_ANDROID_BROWSER=org.chromium.chrome):
 # installed now, and again should a restarted emulator have lost it.
 chromium() {
   [ -n "${CHROMIUM_APK:-}" ] || return 0
@@ -120,7 +120,7 @@ for flow in "${flows[@]}"; do
       args=(run --platform web --device emulator-5554 --iterations 1 --scenarios "$flow" --out "rounds/$name.json" --outputs "outputs/$name")
       [ -n "$tools" ] && args+=(--tools "$tools")
       # An A/B (web-android-bench's ab_base): no version runs, and who goes first by round.
-      if [ -n "${VIRTUOSO_WEB_BASE_BIN:-}" ]; then
+      if [ -n "${PRESTO_WEB_BASE_BIN:-}" ]; then
         args+=(--version-runs 0 --first-round "$round")
       fi
       target/harness/virtuoso-bench "${args[@]}"

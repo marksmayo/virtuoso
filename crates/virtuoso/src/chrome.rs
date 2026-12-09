@@ -223,21 +223,21 @@ pub fn chrome_candidates(os: &str, env: &dyn Fn(&str) -> Option<String>) -> Vec<
     }
 }
 
-/// The first candidate that exists, or `VIRTUOSO_CHROME`.
+/// The first candidate that exists, or `PRESTO_CHROME`.
 pub fn find_chrome() -> Result<PathBuf> {
-    if let Ok(p) = std::env::var("VIRTUOSO_CHROME") {
+    if let Ok(p) = std::env::var("PRESTO_CHROME") {
         return Ok(PathBuf::from(p));
     }
     let env = |k: &str| std::env::var(k).ok();
     chrome_candidates(std::env::consts::OS, &env)
         .into_iter()
         .find(|p| p.is_file())
-        .ok_or_else(|| anyhow!("Chrome is not installed where virtuoso looks for it: set VIRTUOSO_CHROME to its path"))
+        .ok_or_else(|| anyhow!("Chrome is not installed where virtuoso looks for it: set PRESTO_CHROME to its path"))
 }
 
 /// The browser a launch of `chrome` runs. Headless, Chrome's headless shell when there is one of
 /// its own version (Chrome's old headless mode, a binary of its own: it starts sooner, in less
-/// memory, with no desktop browser's parts): the one `setting` (VIRTUOSO_CHROME_SHELL) names, or
+/// memory, with no desktop browser's parts): the one `setting` (PRESTO_CHROME_SHELL) names, or
 /// else the one installed beside it. `setting` "off" (or "0", "false") keeps Chrome; a window
 /// to watch (`--headed`) is always Chrome's.
 ///
@@ -443,7 +443,7 @@ impl Browser {
     /// A Chrome of its own (or, headless, its headless shell: see `browser_for`), in a window
     /// of the size given.
     pub fn launch_sized(path: &Path, headless: bool, window: (i32, i32)) -> Result<Browser> {
-        let binary = browser_for(path, headless, std::env::var("VIRTUOSO_CHROME_SHELL").ok().as_deref());
+        let binary = browser_for(path, headless, std::env::var("PRESTO_CHROME_SHELL").ok().as_deref());
         Browser::launch_binary(&binary, headless, window)
     }
 
@@ -667,7 +667,7 @@ pub(crate) fn subscribe_call() -> (&'static str, Value) {
 
 /// A WebDriver BiDi session at `ws_url`, under CDP's calls, with the events a web device follows
 /// subscribed to if `subscribe` (if not, the caller subscribes them). Dialogs are left open for
-/// the flow to answer (a session dismisses them by default). Traced (VIRTUOSO_DEBUG), each step
+/// the flow to answer (a session dismisses them by default). Traced (PRESTO_DEBUG), each step
 /// is marked: connected, the session made, its events subscribed.
 fn bidi_session(ws_url: &str, subscribe: bool) -> Result<Cdp<Link>> {
     let steps = crate::phases::Steps::run();

@@ -134,7 +134,7 @@ pub fn chrome_reset_script(pkg: &str) -> String {
     format!("rm -f /data/local/tmp/chrome-command-line; am clear-debug-app; am force-stop {pkg}")
 }
 
-/// The browser app of the web field on an Android device: the package VIRTUOSO_ANDROID_BROWSER
+/// The browser app of the web field on an Android device: the package PRESTO_ANDROID_BROWSER
 /// names (`var`; a Chromium build, `org.chromium.chrome`), else Chrome, as virtuoso and the other
 /// tools read it.
 pub fn android_browser_package(var: Option<&str>) -> String {
@@ -282,7 +282,7 @@ pub fn reset_script(tools: &[Tool]) -> String {
 }
 
 /// Samples the resident memory of the tool's device processes every half second while a run
-/// goes on, and keeps the highest total. With a breakdown asked for (VIRTUOSO_BENCH_AGENT_MEMINFO,
+/// goes on, and keeps the highest total. With a breakdown asked for (PRESTO_BENCH_AGENT_MEMINFO,
 /// a diagnostic: off in field runs), also `dumpsys meminfo` of the first process at each new peak.
 pub struct AgentSampler {
     stop: Arc<AtomicBool>,
@@ -291,7 +291,7 @@ pub struct AgentSampler {
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
-/// VIRTUOSO_BENCH_AGENT_MEMINFO's `value` set (not empty): the agents' memory broken down at
+/// PRESTO_BENCH_AGENT_MEMINFO's `value` set (not empty): the agents' memory broken down at
 /// their peaks.
 pub fn meminfo_wanted(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| !v.is_empty())
@@ -479,7 +479,7 @@ pub struct Plan<'a> {
     pub serial: &'a str,
     /// Android (reset over adb) or an iOS simulator (reset with simctl).
     pub platform: crate::tools::Platform,
-    /// On the web field on an Android device (VIRTUOSO_BENCH_WEB_DEVICE=android), the browser's
+    /// On the web field on an Android device (PRESTO_BENCH_WEB_DEVICE=android), the browser's
     /// package (android_browser_package); on any other field, none.
     pub web_android_browser: Option<&'a str>,
     pub tools: &'a [Tool],
@@ -621,7 +621,7 @@ pub fn execute(plan: &Plan) -> Result<Vec<RunRecord>> {
                         on_device = Some(a.clone());
                     }
                     plan.reset();
-                    let sampler = (scenario != "invalid" && samples_agent_memory(plan.platform, tool)).then(|| AgentSampler::start(plan.serial, tool.agent_processes.clone(), meminfo_wanted(std::env::var_os("VIRTUOSO_BENCH_AGENT_MEMINFO").as_deref())));
+                    let sampler = (scenario != "invalid" && samples_agent_memory(plan.platform, tool)).then(|| AgentSampler::start(plan.serial, tool.agent_processes.clone(), meminfo_wanted(std::env::var_os("PRESTO_BENCH_AGENT_MEMINFO").as_deref())));
                     let m = measured(run(&tool.runner, &argv, &tool.env, &dir));
                     let (agent, breakdown) = sampler.map_or((None, None), AgentSampler::finish_with_breakdown);
                     keep_breakdown(plan.outputs, scenario, &format!("{}-{i}", tool.name), breakdown);
@@ -711,7 +711,7 @@ pub fn agent_mismatch(versions: &[(String, String)]) -> Option<String> {
     let first = agents.first()?;
     agents.iter().any(|(_, a)| a != &first.1).then(|| {
         let list: Vec<String> = agents.iter().map(|(t, a)| format!("{t}: {a}")).collect();
-        format!("the virtuoso builds embed different agents ({}); build them with the same VIRTUOSO_AGENT_JAR", list.join(", "))
+        format!("the virtuoso builds embed different agents ({}); build them with the same PRESTO_AGENT_JAR", list.join(", "))
     })
 }
 

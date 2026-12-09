@@ -1,7 +1,7 @@
 // The Speedrun Bench app's flows (github.com/hubastard/speedrun, bench/app/flows) as Appium
 // tests, step for step with the flow files: UiAutomator2 lookups, the W3C calls and the
 // driver's `mobile:` commands an Appium user reaches for. On an iOS simulator
-// (VIRTUOSO_BENCH_PLATFORM=ios) the same steps through the XCUITest driver. What Maestro does in
+// (PRESTO_BENCH_PLATFORM=ios) the same steps through the XCUITest driver. What Maestro does in
 // one command (launchApp clearState, dark mode, launch arguments, permissions, media) is the
 // driver's own command for it.
 import { execFileSync } from 'node:child_process';
@@ -13,9 +13,9 @@ import { IOS, predicate, quoted, id, text, textMatches, hideKeyboard, mobile } f
 const APP_ID = 'dev.speedrun.bench';
 export const APP = { appPackage: APP_ID, appActivity: '.MainActivity', bundleId: APP_ID };
 const KEYCODE = { HOME: 3, PASTE: 279 };
-// The flows' photo: from VIRTUOSO_BENCH_APP_FLOWS (the flows folder the harness runs), else the
+// The flows' photo: from PRESTO_BENCH_APP_FLOWS (the flows folder the harness runs), else the
 // speedrun checkout next to this repository.
-const FLOWS = process.env.VIRTUOSO_BENCH_APP_FLOWS ?? fileURLToPath(new URL('../../../../speedrun/bench/app/flows', import.meta.url));
+const FLOWS = process.env.PRESTO_BENCH_APP_FLOWS ?? fileURLToPath(new URL('../../../../speedrun/bench/app/flows', import.meta.url));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (s, name, args = {}) => s.call('POST', '/execute/sync', { script: `mobile: ${name}`, args: [args] });
@@ -183,7 +183,7 @@ async function key(s, name, times = 1) {
 // (after the driver's clearKeychains, CI's sessions lost WebDriverAgent and could not launch the
 // app).
 function clearKeychain() {
-  execFileSync('xcrun', ['simctl', 'keychain', process.env.VIRTUOSO_BENCH_DEVICE ?? 'booted', 'reset']);
+  execFileSync('xcrun', ['simctl', 'keychain', process.env.PRESTO_BENCH_DEVICE ?? 'booted', 'reset']);
 }
 
 // launchApp clearState (and clearKeychain): the app's data gone, then opened. Maestro's launch

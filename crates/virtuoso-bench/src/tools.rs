@@ -26,7 +26,7 @@ pub fn where_tools_ran(host: &Host, platform: Platform) -> String {
     }
 }
 
-/// The browser a web field drives: Chrome, unless VIRTUOSO_BENCH_WEB_BROWSER names Firefox.
+/// The browser a web field drives: Chrome, unless PRESTO_BENCH_WEB_BROWSER names Firefox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Browser {
     Chrome,
@@ -48,9 +48,9 @@ impl Browser {
         setting.and_then(Browser::named).unwrap_or(Browser::Chrome)
     }
 
-    /// This run's: VIRTUOSO_BENCH_WEB_BROWSER.
+    /// This run's: PRESTO_BENCH_WEB_BROWSER.
     pub fn from_env() -> Browser {
-        Browser::parse(std::env::var("VIRTUOSO_BENCH_WEB_BROWSER").ok().as_deref())
+        Browser::parse(std::env::var("PRESTO_BENCH_WEB_BROWSER").ok().as_deref())
     }
 
     /// As a field's name has it: "Chrome", "Firefox".
@@ -87,11 +87,11 @@ pub fn native_windows_placement(old: &str) -> String {
 }
 
 impl Host {
-    /// This machine: Windows with VIRTUOSO_BENCH_WSL's distribution (default VirtuosoUbuntu),
+    /// This machine: Windows with PRESTO_BENCH_WSL's distribution (default VirtuosoUbuntu),
     /// else Unix.
     pub fn here() -> Host {
         if cfg!(windows) {
-            Host::WindowsWsl { distro: env_or("VIRTUOSO_BENCH_WSL", "VirtuosoUbuntu") }
+            Host::WindowsWsl { distro: env_or("PRESTO_BENCH_WSL", "VirtuosoUbuntu") }
         } else {
             Host::Unix
         }
@@ -129,7 +129,7 @@ pub fn tools(repo: &Path, host: &Host) -> Vec<Tool> {
     let unc = |linux: &str| if unix { linux.to_string() } else { format!(r"\\wsl.localhost\{distro}{}", linux.replace('/', r"\")) };
     // The newest build, whichever target dir it went to: a stale one measures old code.
     let virtuoso = env_or(
-        "VIRTUOSO_WINDOWS_BIN",
+        "PRESTO_WINDOWS_BIN",
         &newest_build(repo, "virtuoso.exe").unwrap_or_else(|| repo.join("target").join("release").join("virtuoso.exe")).display().to_string(),
     );
     let exe = if unix { "" } else { ".exe" };
@@ -137,9 +137,9 @@ pub fn tools(repo: &Path, host: &Host) -> Vec<Tool> {
     let mr_home = env_or("MAESTRO_RUNNER_HOME", &repo.parent().unwrap().join("maestro-runner").display().to_string());
     let mr_out = std::env::temp_dir().join("virtuoso-bench-maestro-runner").display().to_string();
     let speedrun = env_or("SPEEDRUN_BIN", "/opt/bench/speedrun/speedrun-v0.2.11-linux-x86_64/speedrun");
-    // On a Unix host, the newest build in this checkout, else VIRTUOSO_LINUX_BIN.
+    // On a Unix host, the newest build in this checkout, else PRESTO_LINUX_BIN.
     let local = || newest_build(repo, "virtuoso").unwrap_or_else(|| repo.join("target").join("release").join("virtuoso")).display().to_string();
-    let virtuoso_linux = env_or("VIRTUOSO_LINUX_BIN", &if unix { local() } else { "/opt/bench/virtuoso".into() });
+    let virtuoso_linux = env_or("PRESTO_LINUX_BIN", &if unix { local() } else { "/opt/bench/virtuoso".into() });
     let app_flows = app_flows(repo);
     let tam_flows = repo.join("bench").join("tam-flows");
     // The app suites' flows folders by scenario prefix, as a native tool and as a WSL one sees them.
@@ -252,7 +252,7 @@ pub fn tools(repo: &Path, host: &Host) -> Vec<Tool> {
             runner: Runner::Native,
             test_argv: vec!["node".into(), appium_run.clone()],
             version_argv: vec!["node".into(), appium_run, "--version".into()],
-            env: vec![("APPIUM_HOME".into(), appium_home.display().to_string()), ("VIRTUOSO_BENCH_DEVICE".into(), DEVICE.into())],
+            env: vec![("APPIUM_HOME".into(), appium_home.display().to_string()), ("PRESTO_BENCH_DEVICE".into(), DEVICE.into())],
             flows_dir: flows_s,
             // Its tests are code, not flow files: the Speedrun Bench app's flows and Tester Army's
             // mobile benchmark have Appium versions (app/scenarios.mjs and tam/scenarios.mjs, run
@@ -270,7 +270,7 @@ pub fn tools(repo: &Path, host: &Host) -> Vec<Tool> {
             runner: Runner::Native,
             test_argv: vec!["node".into(), e2e_run.clone()],
             version_argv: vec!["node".into(), e2e_run, "--version".into()],
-            env: vec![("VIRTUOSO_BENCH_DEVICE".into(), DEVICE.into())],
+            env: vec![("PRESTO_BENCH_DEVICE".into(), DEVICE.into())],
             flows_dir: e2e_dir.join("settings").display().to_string(),
             suite_dirs: own_suites(&e2e_dir),
             flow_ext: "e2e.ts".into(),
@@ -309,7 +309,7 @@ pub fn tools(repo: &Path, host: &Host) -> Vec<Tool> {
 /// that checkout next to this repository, with its prebuilt APK installed.
 pub fn app_flows(repo: &Path) -> PathBuf {
     PathBuf::from(env_or(
-        "VIRTUOSO_BENCH_APP_FLOWS",
+        "PRESTO_BENCH_APP_FLOWS",
         &repo.parent().unwrap().join("speedrun").join("bench").join("app").join("flows").display().to_string(),
     ))
 }
@@ -343,21 +343,21 @@ pub enum Platform {
 /// The web field's tools: each drives a headless Chrome of its own, natively on every host (no
 /// device, no WSL), on Tester Army's web benchmark (bench/web-flows; the tools whose tests are
 /// code, their own ports of those flows). Its scenarios are `web/<flow>`. A phone field emulates
-/// the phone VIRTUOSO_BENCH_EMULATE names (bench/web/phones.json).
-/// An A/B job adds the base build's virtuoso, VIRTUOSO_WEB_BASE_BIN (`with_ab_base`).
+/// the phone PRESTO_BENCH_EMULATE names (bench/web/phones.json).
+/// An A/B job adds the base build's virtuoso, PRESTO_WEB_BASE_BIN (`with_ab_base`).
 pub fn web_tools(repo: &Path) -> Vec<Tool> {
-    let base = std::env::var("VIRTUOSO_WEB_BASE_BIN").ok().filter(|s| !s.is_empty());
+    let base = std::env::var("PRESTO_WEB_BASE_BIN").ok().filter(|s| !s.is_empty());
     let all = if web_on_android() {
         web_android_tools(repo)
     } else {
-        let phone = std::env::var("VIRTUOSO_BENCH_EMULATE").ok().filter(|s| !s.is_empty());
+        let phone = std::env::var("PRESTO_BENCH_EMULATE").ok().filter(|s| !s.is_empty());
         web_tools_in(repo, phone.as_deref(), Browser::from_env())
     };
     with_ab_base(all, base.as_deref())
 }
 
 /// `web_tools_for` in the browser given. In Firefox: virtuoso `--device firefox`, the code tools
-/// told so (VIRTUOSO_BENCH_WEB_BROWSER), and no Maestro (its web mode drives Chrome only, through
+/// told so (PRESTO_BENCH_WEB_BROWSER), and no Maestro (its web mode drives Chrome only, through
 /// chromedriver and CDP).
 pub fn web_tools_in(repo: &Path, phone: Option<&str>, browser: Browser) -> Vec<Tool> {
     let mut all = web_tools_for(repo, phone);
@@ -366,27 +366,27 @@ pub fn web_tools_in(repo: &Path, phone: Option<&str>, browser: Browser) -> Vec<T
         for t in &mut all {
             match t.name.as_str() {
                 "virtuoso" => t.test_argv.splice(3..3, ["--device".to_string(), "firefox".to_string()]).for_each(drop),
-                _ => t.env.push(("VIRTUOSO_BENCH_WEB_BROWSER".into(), browser.id().into())),
+                _ => t.env.push(("PRESTO_BENCH_WEB_BROWSER".into(), browser.id().into())),
             }
         }
     }
     all
 }
 
-/// Whether the web field is on Chrome on an Android device (VIRTUOSO_BENCH_WEB_DEVICE=android).
+/// Whether the web field is on Chrome on an Android device (PRESTO_BENCH_WEB_DEVICE=android).
 pub fn web_on_android() -> bool {
-    std::env::var("VIRTUOSO_BENCH_WEB_DEVICE").is_ok_and(|d| d == "android")
+    std::env::var("PRESTO_BENCH_WEB_DEVICE").is_ok_and(|d| d == "android")
 }
 
-/// The web field on Chrome on an Android device (VIRTUOSO_BENCH_WEB_DEVICE=android; the device
+/// The web field on Chrome on an Android device (PRESTO_BENCH_WEB_DEVICE=android; the device
 /// the run's --device names): virtuoso `--device android:<serial>`, Maestro through Chrome the
 /// app (bench/web/maestro-android.mjs: its web mode drives a desktop Chrome only), the code
-/// tools told the serial (VIRTUOSO_BENCH_ANDROID), and Appium, whose tests are the Selenium
+/// tools told the serial (PRESTO_BENCH_ANDROID), and Appium, whose tests are the Selenium
 /// port's (bench/web/appium). Cypress cannot drive a device, nor e2e Chrome there: not in it. The flows' phone copies
 /// are the Pixel 7's, whose screen the device's is.
 pub fn web_android_tools(repo: &Path) -> Vec<Tool> {
     let web = repo.join("bench").join("web");
-    let on_device = ("VIRTUOSO_BENCH_ANDROID".to_string(), DEVICE.to_string());
+    let on_device = ("PRESTO_BENCH_ANDROID".to_string(), DEVICE.to_string());
     let maestro_home = PathBuf::from(env_or("MAESTRO_HOME", &repo.join("bench").join("tools").join(format!("maestro-{MAESTRO_VERSION}")).join("maestro").display().to_string()));
     let maestro_bin = maestro_home.join("bin").join(if cfg!(windows) { "maestro.bat" } else { "maestro" });
     // Cypress drives no device; e2e's web engine needs a fresh browser context per attempt, which
@@ -437,7 +437,7 @@ pub fn with_ab_base(tools: Vec<Tool>, base: Option<&str>) -> Vec<Tool> {
 }
 
 /// Which of the field's virtuoso builds an Android A/B's base copies (android-bench's `ab_base`):
-/// VIRTUOSO_AB_BASE_OF, else `virtuoso`. The Windows runner's field scores the native build,
+/// PRESTO_AB_BASE_OF, else `virtuoso`. The Windows runner's field scores the native build,
 /// `virtuoso-windows` (#87).
 pub fn ab_base_of(of: Option<String>) -> String {
     of.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "virtuoso".into())
@@ -475,36 +475,36 @@ pub fn without_unreadable(all: Vec<Tool>, dumpsys: &str) -> (Vec<Tool>, Option<S
 }
 
 /// A run's tools (tools_for) and why any are left out: in the web field on a device
-/// (VIRTUOSO_BENCH_WEB_DEVICE=android), those that cannot read its browser (the package
-/// VIRTUOSO_ANDROID_BROWSER names, else Chrome), whose `dumpsys package` text `dumpsys` gives.
+/// (PRESTO_BENCH_WEB_DEVICE=android), those that cannot read its browser (the package
+/// PRESTO_ANDROID_BROWSER names, else Chrome), whose `dumpsys package` text `dumpsys` gives.
 pub fn field_tools(repo: &Path, host: &Host, platform: Platform, env: &dyn Fn(&str) -> Option<String>, dumpsys: &dyn Fn(&str) -> String) -> (Vec<Tool>, Option<String>) {
     let all = tools_for(repo, host, platform);
-    if platform != Platform::Web || env("VIRTUOSO_BENCH_WEB_DEVICE").as_deref() != Some("android") {
+    if platform != Platform::Web || env("PRESTO_BENCH_WEB_DEVICE").as_deref() != Some("android") {
         return (all, None);
     }
-    let pkg = env("VIRTUOSO_ANDROID_BROWSER").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).unwrap_or_else(|| "com.android.chrome".into());
+    let pkg = env("PRESTO_ANDROID_BROWSER").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).unwrap_or_else(|| "com.android.chrome".into());
     without_unreadable(all, &dumpsys(&pkg))
 }
 
 /// The browser a web field's tools drive, as its report names it: the label CI gives
-/// (VIRTUOSO_BENCH_BROWSER), on a device (VIRTUOSO_BENCH_WEB_DEVICE=android) with its browser's
+/// (PRESTO_BENCH_BROWSER), on a device (PRESTO_BENCH_WEB_DEVICE=android) with its browser's
 /// version (android_field_browser), else headless Chrome.
 pub fn web_browser_label(env: &dyn Fn(&str) -> Option<String>, dumpsys: &dyn Fn(&str) -> String) -> String {
-    let label = env("VIRTUOSO_BENCH_BROWSER");
-    if env("VIRTUOSO_BENCH_WEB_DEVICE").as_deref() == Some("android") {
-        return android_field_browser(label.as_deref(), env("VIRTUOSO_ANDROID_BROWSER").as_deref(), dumpsys);
+    let label = env("PRESTO_BENCH_BROWSER");
+    if env("PRESTO_BENCH_WEB_DEVICE").as_deref() == Some("android") {
+        return android_field_browser(label.as_deref(), env("PRESTO_ANDROID_BROWSER").as_deref(), dumpsys);
     }
     label.unwrap_or_else(|| "headless Chrome, 1280 x 800 window".into())
 }
 
-/// A field's "Not measured" note: the one it was given (VIRTUOSO_BENCH_NOT_MEASURED) and the one
+/// A field's "Not measured" note: the one it was given (PRESTO_BENCH_NOT_MEASURED) and the one
 /// found on the device, either or both.
 pub fn not_measured(given: Option<String>, found: Option<String>) -> Option<String> {
     let parts: Vec<String> = [given, found].into_iter().flatten().filter(|s| !s.trim().is_empty()).collect();
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
-/// The Android field's browser label (VIRTUOSO_BENCH_BROWSER) with the browser it ran: the
+/// The Android field's browser label (PRESTO_BENCH_BROWSER) with the browser it ran: the
 /// package's version (the first versionName in its `dumpsys package` text) and the package,
 /// Chromium for a Chromium build (org.chromium.chrome). The label alone when there is none.
 pub fn android_browser_named(label: &str, pkg: &str, dumpsys: &str) -> String {
@@ -518,8 +518,8 @@ pub fn android_browser_named(label: &str, pkg: &str, dumpsys: &str) -> String {
     }
 }
 
-/// The Android field's browser as its report names it: the label (VIRTUOSO_BENCH_BROWSER) with
-/// the browser package's version, the package VIRTUOSO_ANDROID_BROWSER names (else Chrome's);
+/// The Android field's browser as its report names it: the label (PRESTO_BENCH_BROWSER) with
+/// the browser package's version, the package PRESTO_ANDROID_BROWSER names (else Chrome's);
 /// `dumpsys` is the device's `dumpsys package <pkg>` text.
 pub fn android_field_browser(label: Option<&str>, pkg: Option<&str>, dumpsys: impl Fn(&str) -> String) -> String {
     let pkg = pkg.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("com.android.chrome");
@@ -541,13 +541,13 @@ fn phone_size(name: &str) -> (u32, u32) {
 }
 
 /// `web_tools` for a desktop field (`None`) or the phone named: every tool told it its own way
-/// (virtuoso `--emulate`, the code tools VIRTUOSO_BENCH_EMULATE, Maestro the one setting its web
+/// (virtuoso `--emulate`, the code tools PRESTO_BENCH_EMULATE, Maestro the one setting its web
 /// mode has, the window size).
 pub fn web_tools_for(repo: &Path, phone: Option<&str>) -> Vec<Tool> {
     let flows = repo.join("bench").join("web-flows");
     let web = |dir: &Path| -> BTreeMap<String, String> { [("web".to_string(), dir.display().to_string())].into_iter().collect() };
     let virtuoso = env_or(
-        "VIRTUOSO_WEB_BIN",
+        "PRESTO_WEB_BIN",
         &newest_build(repo, if cfg!(windows) { "virtuoso.exe" } else { "virtuoso" })
             .unwrap_or_else(|| repo.join("target").join("release").join(if cfg!(windows) { "virtuoso.exe" } else { "virtuoso" }))
             .display()
@@ -569,7 +569,7 @@ pub fn web_tools_for(repo: &Path, phone: Option<&str>) -> Vec<Tool> {
             runner: Runner::Native,
             test_argv: vec![virtuoso.clone(), "--platform".into(), "web".into(), "test".into(), "--no-ansi".into()],
             version_argv: vec![virtuoso.clone(), "--version".into()],
-            env: phone.map(|p| vec![("VIRTUOSO_EMULATE".to_string(), p.to_string())]).unwrap_or_default(),
+            env: phone.map(|p| vec![("PRESTO_EMULATE".to_string(), p.to_string())]).unwrap_or_default(),
             flows_dir: flows.display().to_string(),
             suite_dirs: web(&flows),
             flow_ext: "yaml".into(),
@@ -610,7 +610,7 @@ pub fn web_tools_for(repo: &Path, phone: Option<&str>) -> Vec<Tool> {
             runner: Runner::Native,
             test_argv: vec!["node".into(), run.clone()],
             version_argv: vec!["node".into(), run, "--version".into()],
-            env: phone.map(|p| vec![("VIRTUOSO_BENCH_EMULATE".to_string(), p.to_string())]).unwrap_or_default(),
+            env: phone.map(|p| vec![("PRESTO_BENCH_EMULATE".to_string(), p.to_string())]).unwrap_or_default(),
             flows_dir: flows.display().to_string(),
             suite_dirs: web(&flows),
             flow_ext: "yaml".into(),
@@ -626,7 +626,7 @@ pub fn web_tools_for(repo: &Path, phone: Option<&str>) -> Vec<Tool> {
 }
 
 /// The tools for a platform: on iOS, each told so its own way (a flag, or for the tools whose
-/// tests are code, VIRTUOSO_BENCH_PLATFORM). Agent memory is sampled through adb, so on iOS no
+/// tests are code, PRESTO_BENCH_PLATFORM). Agent memory is sampled through adb, so on iOS no
 /// tool has device processes to sample; the native Windows build has no part (iOS is a Mac's).
 pub fn tools_for(repo: &Path, host: &Host, platform: Platform) -> Vec<Tool> {
     if platform == Platform::Web {
@@ -635,8 +635,8 @@ pub fn tools_for(repo: &Path, host: &Host, platform: Platform) -> Vec<Tool> {
     let mut all = tools(repo, host);
     if platform == Platform::Android {
         // An A/B job (android-bench's ab_base): the base ref's build of the field's virtuoso.
-        let base = std::env::var("VIRTUOSO_AB_BASE_BIN").ok().filter(|s| !s.is_empty());
-        return with_ab_base_of(all, base.as_deref(), &ab_base_of(std::env::var("VIRTUOSO_AB_BASE_OF").ok()));
+        let base = std::env::var("PRESTO_AB_BASE_BIN").ok().filter(|s| !s.is_empty());
+        return with_ab_base_of(all, base.as_deref(), &ab_base_of(std::env::var("PRESTO_AB_BASE_OF").ok()));
     }
     if platform == Platform::Ios {
         all.retain(|t| t.name != "virtuoso-windows");
@@ -664,7 +664,7 @@ pub fn tools_for(repo: &Path, host: &Host, platform: Platform) -> Vec<Tool> {
                         t.test_argv[i] = "ios".into();
                     }
                 }
-                _ => t.env.push(("VIRTUOSO_BENCH_PLATFORM".into(), "ios".into())),
+                _ => t.env.push(("PRESTO_BENCH_PLATFORM".into(), "ios".into())),
             }
             // Every tool has its own tests of iOS's Settings app (Appium's in run.mjs).
             // Argent's tests of five Speedrun app flows run adb scripts (dark mode, rotation, launch

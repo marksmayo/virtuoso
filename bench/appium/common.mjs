@@ -1,8 +1,8 @@
 // What the Appium tests share: lookups and gestures on Android (UiAutomator2) and, on an iOS
-// simulator (VIRTUOSO_BENCH_PLATFORM=ios), through the XCUITest driver: test ids as
+// simulator (PRESTO_BENCH_PLATFORM=ios), through the XCUITest driver: test ids as
 // accessibility ids, text by predicate, its own `mobile:` gestures.
 
-export const IOS = process.env.VIRTUOSO_BENCH_PLATFORM === 'ios';
+export const IOS = process.env.PRESTO_BENCH_PLATFORM === 'ios';
 export const predicate = (p) => ({ using: '-ios predicate string', value: p });
 export const quoted = (t) => JSON.stringify(t);
 export const id = (v) => (IOS ? { using: 'accessibility id', value: v } : `new UiSelector().resourceId(${JSON.stringify(v)})`);

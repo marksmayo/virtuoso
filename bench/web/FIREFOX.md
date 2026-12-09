@@ -9,9 +9,9 @@ Pixel 7"), on the same GitHub runners (Linux, Windows, macOS), in Firefox. `web-
 **Firefox 161.0**, the latest release (`FIREFOX_VERSION` in `web-bench.yml`; Mozilla's
 `LATEST_FIREFOX_VERSION` when it was pinned). Every runner installs it the same way:
 `browser-actions/setup-firefox@v1` with that version, from Mozilla's release archive, its path
-handed to the tools as `VIRTUOSO_FIREFOX` (as Chrome's is `VIRTUOSO_CHROME`). Selenium's
+handed to the tools as `PRESTO_FIREFOX` (as Chrome's is `PRESTO_CHROME`). Selenium's
 geckodriver is pinned too (**0.37.1**, `GECKODRIVER_VERSION`), downloaded from its release by
-`bench/ci/setup-web.sh` (its path in `VIRTUOSO_GECKODRIVER`).
+`bench/ci/setup-web.sh` (its path in `PRESTO_GECKODRIVER`).
 
 Every tool that drives stock Firefox drives that one binary: virtuoso, Puppeteer, Selenium and
 Cypress. Playwright and e2e drive Playwright's own Firefox build (below).
@@ -20,15 +20,15 @@ Cypress. Playwright and e2e drive Playwright's own Firefox build (below).
 
 | Tool | In Firefox? | How | As a Pixel 7 |
 |---|---|---|---|
-| virtuoso | yes (#68, #78) | `--device firefox`: Firefox over WebDriver BiDi, `VIRTUOSO_FIREFOX` | its own `--emulate pixel-7` (`VIRTUOSO_EMULATE`): screen, scale, user agent, and touch through Firefox's profile prefs (Firefox 161 has no BiDi touch override) |
-| Playwright | yes, **its own Firefox build** | `firefox.launch()` on the build `playwright install firefox` fetches (Juggler); the pinned stock Firefox over WebDriver BiDi with `VIRTUOSO_BENCH_PLAYWRIGHT_FIREFOX=stock` | viewport, scale, user agent and touch (its build has a touch override) |
+| virtuoso | yes (#68, #78) | `--device firefox`: Firefox over WebDriver BiDi, `PRESTO_FIREFOX` | its own `--emulate pixel-7` (`PRESTO_EMULATE`): screen, scale, user agent, and touch through Firefox's profile prefs (Firefox 161 has no BiDi touch override) |
+| Playwright | yes, **its own Firefox build** | `firefox.launch()` on the build `playwright install firefox` fetches (Juggler); the pinned stock Firefox over WebDriver BiDi with `PRESTO_BENCH_PLAYWRIGHT_FIREFOX=stock` | viewport, scale, user agent and touch (its build has a touch override) |
 | Puppeteer | yes | `puppeteer.launch({ browser: 'firefox', executablePath })`: stock Firefox over WebDriver BiDi | `page.emulate`: viewport, scale and user agent; its touch override is BiDi's `emulation.setTouchOverride`, which Firefox 161 does not have yet (Puppeteer skips it); `isMobile` has no BiDi counterpart |
 | Selenium | yes | geckodriver, stock Firefox; BiDi on to size the page | geckodriver has no mobile emulation: the viewport and scale over BiDi (`browsingContext.setViewport`), the user agent by Firefox's `general.useragent.override` preference; touch as Puppeteer's (none in 161) |
-| Cypress | yes | `cypress run --browser <VIRTUOSO_FIREFOX>` (Cypress drives Firefox over BiDi) | viewport and user agent, as in Chrome (Cypress emulates no touch or scale in either) |
+| Cypress | yes | `cypress run --browser <PRESTO_FIREFOX>` (Cypress drives Firefox over BiDi) | viewport and user agent, as in Chrome (Cypress emulates no touch or scale in either) |
 | e2e | yes, **Playwright's Firefox** | its web engine with `browser: 'firefox'`: it launches Playwright's Firefox itself (in Chrome it attaches over CDP to the pinned Chrome; Firefox has no CDP) | viewport and user agent, as in Chrome (no touch or scale setting) |
 | Maestro | **no**: sits the Firefox fields out | its web mode is chromedriver and CDP only (`CdpWebDriver`, `ChromeDriverService` in maestro-client 2.11.0) | |
 
-The README notes Maestro's absence under each Firefox field (`VIRTUOSO_BENCH_NOT_MEASURED`).
+The README notes Maestro's absence under each Firefox field (`PRESTO_BENCH_NOT_MEASURED`).
 
 **Firefox as a Pixel 7.** Firefox has no device emulation of Chrome's kind (one switch for screen,
 scale, touch, mobile viewport and user agent). What each tool sets is in the table: every tool
@@ -51,7 +51,7 @@ Firefox build)").
 
 The option: Playwright 1.65 has an experimental, undocumented channel that drives stock Firefox
 over WebDriver BiDi (`firefox.launch({ channel: 'moz-firefox', executablePath })`).
-`VIRTUOSO_BENCH_PLAYWRIGHT_FIREFOX=stock` runs Playwright that way, on the pinned 161.0 (checked
+`PRESTO_BENCH_PLAYWRIGHT_FIREFOX=stock` runs Playwright that way, on the pinned 161.0 (checked
 here: it launches, sizes and scales the page and sets the user agent; no touch, as for the other
 BiDi tools). It is not how Playwright users run Firefox and Playwright does not support it yet,
 so it is off by default; e2e has no such option (its engine launches Playwright's Firefox with
@@ -98,7 +98,7 @@ dismissed them at once).
 
 ## Locally
 
-`VIRTUOSO_BENCH_WEB_BROWSER=firefox` with `VIRTUOSO_FIREFOX` (and `VIRTUOSO_GECKODRIVER`, or
+`PRESTO_BENCH_WEB_BROWSER=firefox` with `PRESTO_FIREFOX` (and `PRESTO_GECKODRIVER`, or
 Selenium Manager finds one) runs any tool's `run.mjs` in Firefox; `node --test
 bench/web/browser.test.mjs` checks each tool's launch without a browser.
 

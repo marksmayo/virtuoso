@@ -29,7 +29,7 @@ pub struct RunOptions {
     pub fast_animations: bool,
     /// A text selector the tree has not shown by the end of its wait is looked for in the
     /// text drawn on the screen (`Device::recognize_text`). An absence check (assertNotVisible,
-    /// a `notVisible` wait or condition) reads the tree only. On unless VIRTUOSO_TEXT_RECOGNITION
+    /// a `notVisible` wait or condition) reads the tree only. On unless PRESTO_TEXT_RECOGNITION
     /// is `0`, `off`, `false` or `no`.
     pub text_recognition: bool,
 }
@@ -45,7 +45,7 @@ impl Default for RunOptions {
             output_dir: None,
             video: false,
             fast_animations: false,
-            text_recognition: crate::recognize::enabled(std::env::var("VIRTUOSO_TEXT_RECOGNITION").ok().as_deref()),
+            text_recognition: crate::recognize::enabled(std::env::var("PRESTO_TEXT_RECOGNITION").ok().as_deref()),
         }
     }
 }
@@ -1616,7 +1616,7 @@ fn on_screen(screen: &ScreenTree) -> String {
 /// Maestro caps retry's maxRetries at 3.
 const MAX_RETRIES: u32 = 3;
 
-/// For VIRTUOSO_IOS_TRACE: a swipe in a direction, from the element's frame if it starts on one,
+/// For PRESTO_IOS_TRACE: a swipe in a direction, from the element's frame if it starts on one,
 /// its start and end points, the screen and its length; and whether it ends on an edge of the
 /// screen, where the system's own gestures start.
 pub fn swipe_trace(dir: &str, frame: Option<&Rect>, screen: &Rect, from: (i32, i32), to: (i32, i32), ms: u64) -> String {

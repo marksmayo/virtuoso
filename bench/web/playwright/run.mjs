@@ -25,8 +25,8 @@ if (!scenario) {
   console.error(`no Playwright test of ${name}`);
   process.exit(2);
 }
-const BASE = process.env.VIRTUOSO_BENCH_WEB_URL ?? 'http://127.0.0.1:4280';
-// On an Android device (VIRTUOSO_BENCH_ANDROID): Playwright's Android support, which starts the
+const BASE = process.env.PRESTO_BENCH_WEB_URL ?? 'http://127.0.0.1:4280';
+// On an Android device (PRESTO_BENCH_ANDROID): Playwright's Android support, which starts the
 // device's Chrome itself; the app's port reversed so the device reaches it.
 const serial = androidSerial();
 const device = serial ? (await _android.devices()).find((d) => d.serial() === serial) : null;
@@ -36,13 +36,13 @@ if (device) {
   reverseApp(serial);
   await device.shell(`am force-stop ${browserPackage()}`);
 }
-// Chrome, or in a Firefox field (VIRTUOSO_BENCH_WEB_BROWSER) Playwright's own Firefox (browser.mjs).
+// Chrome, or in a Firefox field (PRESTO_BENCH_WEB_BROWSER) Playwright's own Firefox (browser.mjs).
 const launch = playwrightLaunch();
 const browser = device ? null : await (launch.type === 'firefox' ? firefox : chromium).launch(launch.options);
 let failed = false;
 try {
   // A fresh context is clearState: no cookies or storage from a run before.
-  // A phone (VIRTUOSO_BENCH_EMULATE): Playwright's device emulation, with the shared values.
+  // A phone (PRESTO_BENCH_EMULATE): Playwright's device emulation, with the shared values.
   const p = phone();
   const context = device
     ? await device.launchBrowser({ pkg: browserPackage() })

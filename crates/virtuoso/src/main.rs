@@ -35,11 +35,11 @@ fn main() -> ExitCode {
     }
     if cli.headed {
         // Read where the browser is launched (web::connect).
-        std::env::set_var("VIRTUOSO_HEADED", "1");
+        std::env::set_var("PRESTO_HEADED", "1");
     }
     if let Some(phone) = &cli.emulate {
         // Read where the browser is launched (web::connect), as --headed is.
-        std::env::set_var("VIRTUOSO_EMULATE", phone);
+        std::env::set_var("PRESTO_EMULATE", phone);
     }
     let result = match &cli.command {
         Command::Test(a) if a.continuous => continuous(&cli, a),
@@ -80,7 +80,7 @@ fn main() -> ExitCode {
 // the reply's text; the reply's `code` is their exit status.
 
 fn session_file() -> PathBuf {
-    std::env::var_os("VIRTUOSO_SESSION_FILE").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("virtuoso-session.json"))
+    std::env::var_os("PRESTO_SESSION_FILE").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("virtuoso-session.json"))
 }
 
 fn json_op(op: &str) -> serde_json::Value {
@@ -842,9 +842,9 @@ fn run_on_device(
     continue_on_failure: bool,
     retries: u32,
 ) -> Result<Vec<FlowReport>> {
-    // VIRTUOSO_TIMINGS: how long the device took to connect and to close, on stderr (a flow's
+    // PRESTO_TIMINGS: how long the device took to connect and to close, on stderr (a flow's
     // own time leaves both out).
-    let timings = std::env::var_os("VIRTUOSO_TIMINGS").is_some();
+    let timings = std::env::var_os("PRESTO_TIMINGS").is_some();
     let started = std::time::Instant::now();
     let mut dev = connect(platform, serial, !keep_animations)?;
     let ready = std::time::Instant::now();
@@ -854,7 +854,7 @@ fn run_on_device(
     let mut reports = Vec::new();
     // A subflow every flow runs (a login) is parsed once on this device, not once a flow.
     let subflows = virtuoso::runner::Subflows::default();
-    // VIRTUOSO_DEBUG: each flow's start and end and the close, timed from virtuoso's start, on
+    // PRESTO_DEBUG: each flow's start and end and the close, timed from virtuoso's start, on
     // stderr (with a launched Firefox's own steps, the run's time outside its flows, step by step).
     let steps = virtuoso::phases::Steps::run();
     loop {

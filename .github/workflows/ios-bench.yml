@@ -16,7 +16,7 @@ on:
         description: "Tools to run (comma-separated); empty for the default set"
         default: ""
       trace:
-        description: "Each tool prints where its time goes (speedrun's SPEEDRUN_DEBUG, virtuoso's VIRTUOSO_IOS_TRACE): for comparing, not for the results"
+        description: "Each tool prints where its time goes (speedrun's SPEEDRUN_DEBUG, virtuoso's PRESTO_IOS_TRACE): for comparing, not for the results"
         type: boolean
         default: false
       ab_base:
@@ -42,7 +42,7 @@ jobs:
       tools: ${{ steps.groups.outputs.tools }}
     steps:
       - uses: actions/checkout@v7
-      # Its flows folder alone: all a job reads of speedrun's repository (VIRTUOSO_BENCH_APP_FLOWS).
+      # Its flows folder alone: all a job reads of speedrun's repository (PRESTO_BENCH_APP_FLOWS).
       - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
@@ -236,8 +236,8 @@ jobs:
       matrix:
         group: ${{ fromJson(needs.plan.outputs.groups) }}
     env:
-      VIRTUOSO_BENCH_APP_FLOWS: ${{ github.workspace }}/speedrun/bench/app/flows
-      VIRTUOSO_BENCH_HOST: "GitHub macos-26 runner (Apple Silicon, 3 vCPU, 7 GB)"
+      PRESTO_BENCH_APP_FLOWS: ${{ github.workspace }}/speedrun/bench/app/flows
+      PRESTO_BENCH_HOST: "GitHub macos-26 runner (Apple Silicon, 3 vCPU, 7 GB)"
       BENCH_TOOLS: ${{ needs.plan.outputs.tools }}
     steps:
       # Booting takes a minute or more: started first, waited for once the rest is set up.
@@ -338,7 +338,7 @@ jobs:
         run: |
           version_runs=0
           case "${{ matrix.group }}" in *launch*) version_runs=10 ;; esac
-          if [ "${{ inputs.trace }}" = "true" ]; then export SPEEDRUN_DEBUG=1 VIRTUOSO_IOS_TRACE=1; fi
+          if [ "${{ inputs.trace }}" = "true" ]; then export SPEEDRUN_DEBUG=1 PRESTO_IOS_TRACE=1; fi
           if [ -n "${{ inputs.ab_base }}" ]; then
             # A/B: this ref's virtuoso and the base's, a run each in turn on this simulator (who
             # goes first alternates by round), each run its own results file by side.

@@ -116,11 +116,11 @@ cargo build --release          # target/release/virtuoso, agent included
 ```
 
 Without a JDK or SDK the binary builds with no agent and refuses Android devices.
-`VIRTUOSO_AGENT_JAR=<path>` embeds an agent built elsewhere (cross builds).
+`PRESTO_AGENT_JAR=<path>` embeds an agent built elsewhere (cross builds).
 
 For iOS, nothing more at build time: on a Mac with Xcode, the first `--platform ios` run
 builds the iOS agent for the simulator (about a minute) into `~/Library/Caches/virtuoso` and
-keeps it until the agent changes. `VIRTUOSO_IOS_AGENT=<path>` uses one built elsewhere (its
+keeps it until the agent changes. `PRESTO_IOS_AGENT=<path>` uses one built elsewhere (its
 `.xctestrun`). The agent's Xcode project is generated from `agent/ios/project.yml` with
 XcodeGen and committed; CI checks the two match.
 
@@ -129,20 +129,20 @@ XcodeGen and committed; CI checks the two match.
 Every feature was built test first (red, then green). Most tests need no device: the runner
 runs against a scripted `FakeDevice` (`crates/virtuoso/src/testing.rs`), the parser and
 selectors against literals. Tests that need a real device or emulator pass trivially unless
-`VIRTUOSO_DEVICE` names one:
+`PRESTO_DEVICE` names one:
 
 ```sh
 cargo test --workspace                                            # no device needed
-VIRTUOSO_DEVICE=emulator-5554 cargo test -p virtuoso -- --test-threads=1   # also on a device
+PRESTO_DEVICE=emulator-5554 cargo test -p virtuoso -- --test-threads=1   # also on a device
 ```
 
 The iOS tests need a booted simulator with the fixture app (`agent/ios/Fixture`) installed:
-`VIRTUOSO_IOS_DEVICE=<udid> cargo test -p virtuoso --test device_ios --test ios_flows --
+`PRESTO_IOS_DEVICE=<udid> cargo test -p virtuoso --test device_ios --test ios_flows --
 --test-threads=1`. GitHub Actions runs them on a macOS runner for every push
 (`.github/workflows/ios.yml`): it boots a simulator, builds the fixture app, and lets virtuoso
 build its agent as it would on any Mac.
 
-`VIRTUOSO_DEBUG=1` traces every agent call with its time.
+`PRESTO_DEBUG=1` traces every agent call with its time.
 
 The host-side hot paths (flow parsing, screen replies, selectors, `${...}` expansion, PNG
 decode/compare) have micro-benchmarks in `crates/virtuoso-benches/benches/core.rs`, tracked on every

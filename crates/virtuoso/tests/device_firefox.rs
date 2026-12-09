@@ -1,4 +1,4 @@
-//! Tests against a real Firefox: run with VIRTUOSO_WEB=1 (and VIRTUOSO_FIREFOX=<path> where
+//! Tests against a real Firefox: run with PRESTO_WEB=1 (and PRESTO_FIREFOX=<path> where
 //! Firefox is not installed in the usual place). Without it they pass without running.
 
 use serde_json::json;
@@ -7,10 +7,10 @@ use std::net::TcpListener;
 use virtuoso::firefox::{find_firefox, Firefox};
 
 fn firefox() -> Option<std::path::PathBuf> {
-    if std::env::var("VIRTUOSO_WEB").is_err() {
+    if std::env::var("PRESTO_WEB").is_err() {
         return None;
     }
-    Some(find_firefox().expect("Firefox, for VIRTUOSO_WEB"))
+    Some(find_firefox().expect("Firefox, for PRESTO_WEB"))
 }
 
 /// A server on a free port that answers every request with `page`: its base URL.
@@ -53,7 +53,7 @@ fn a_page_opened_in_firefox_is_read_as_a_screen_and_tapped() {
 
 #[test]
 fn the_device_firefox_is_a_firefox() {
-    // `--device firefox` on the web: the Firefox found where virtuoso looks (or VIRTUOSO_FIREFOX).
+    // `--device firefox` on the web: the Firefox found where virtuoso looks (or PRESTO_FIREFOX).
     use virtuoso::device::Device;
     if firefox().is_none() {
         return;
@@ -219,7 +219,7 @@ fn a_firefox_running_elsewhere_is_driven_over_bidi_from_its_url() {
 
 #[test]
 fn a_traced_firefox_run_marks_each_phase_of_its_start_and_stop_in_order() {
-    // Firefox prints no phases line (a Chrome run does): with VIRTUOSO_DEBUG its start and stop
+    // Firefox prints no phases line (a Chrome run does): with PRESTO_DEBUG its start and stop
     // are marked step by step on the error output, each timed from virtuoso's own start, so a
     // run's time outside its flow is accounted for. Untraced, not one line of it.
     let Some(path) = firefox() else { return };
@@ -229,9 +229,9 @@ fn a_traced_firefox_run_marks_each_phase_of_its_start_and_stop_in_order() {
     std::fs::write(&flow, format!("url: {url}\n---\n- launchApp\n- assertVisible: hello\n")).unwrap();
     let run = |traced: bool| {
         let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_virtuoso"));
-        c.args(["--platform", "web", "--device", "firefox", "test", "--no-ansi"]).arg(&flow).env("VIRTUOSO_FIREFOX", &path).env_remove("VIRTUOSO_DEBUG");
+        c.args(["--platform", "web", "--device", "firefox", "test", "--no-ansi"]).arg(&flow).env("PRESTO_FIREFOX", &path).env_remove("PRESTO_DEBUG");
         if traced {
-            c.env("VIRTUOSO_DEBUG", "1");
+            c.env("PRESTO_DEBUG", "1");
         }
         let out = c.output().unwrap();
         assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));

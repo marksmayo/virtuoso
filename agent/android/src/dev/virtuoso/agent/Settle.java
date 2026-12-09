@@ -59,7 +59,7 @@ final class Settle implements UiAutomation.OnAccessibilityEventListener {
     private final Map<String, Integer> sources = new ConcurrentHashMap<>();
     /**
      * Counting sources and replying with them and the settle's other workings, on from the
-     * first settle that asks (VIRTUOSO_DEBUG): the host reads only `status` and `changed`.
+     * first settle that asks (PRESTO_DEBUG): the host reads only `status` and `changed`.
      */
     volatile boolean trace;
 

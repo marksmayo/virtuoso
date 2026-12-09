@@ -1,6 +1,6 @@
 name: firefox-android
 
-# `--device android` with Firefox for Android (VIRTUOSO_ANDROID_BROWSER=org.mozilla.firefox) on a
+# `--device android` with Firefox for Android (PRESTO_ANDROID_BROWSER=org.mozilla.firefox) on a
 # Pixel 7 emulator: tests/device_firefox_android.rs against the release APK, pinned and checked.
 on:
   pull_request:
@@ -54,7 +54,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
-          VIRTUOSO_ANDROID_BROWSER: org.mozilla.firefox
+          PRESTO_ANDROID_BROWSER: org.mozilla.firefox
         with:
           api-level: 36
           target: google_apis
@@ -64,4 +64,4 @@ jobs:
           disable-animations: false
           script: |
             adb install -r "$FENIX_APK"
-            VIRTUOSO_DEVICE=emulator-5554 cargo test -p virtuoso --test device_firefox_android -- --test-threads=1
+            PRESTO_DEVICE=emulator-5554 cargo test -p virtuoso --test device_firefox_android -- --test-threads=1

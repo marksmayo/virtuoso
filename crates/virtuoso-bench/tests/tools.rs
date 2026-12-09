@@ -44,8 +44,8 @@ fn on_ios_every_tool_is_told_the_platform_and_none_samples_android_agents() {
     assert!(argv("maestro-runner").contains("--platform ios"), "{}", argv("maestro-runner"));
     assert!(argv("argent").contains("--platform ios"), "{}", argv("argent"));
     let env = |name: &str| all.iter().find(|t| t.name == name).unwrap().env.clone();
-    assert!(env("appium").iter().any(|(k, v)| k == "VIRTUOSO_BENCH_PLATFORM" && v == "ios"));
-    assert!(env("e2e").iter().any(|(k, v)| k == "VIRTUOSO_BENCH_PLATFORM" && v == "ios"));
+    assert!(env("appium").iter().any(|(k, v)| k == "PRESTO_BENCH_PLATFORM" && v == "ios"));
+    assert!(env("e2e").iter().any(|(k, v)| k == "PRESTO_BENCH_PLATFORM" && v == "ios"));
     // The Settings scenarios as iOS's Settings app has them.
     let flows = |name: &str| all.iter().find(|t| t.name == name).unwrap().flows_dir.replace('\\', "/");
     for t in ["virtuoso", "speedrun", "maestro-runner", "maestro"] {
@@ -162,15 +162,15 @@ fn maestro_gets_the_desktop_window_every_tool_has_and_a_phone_field_tells_each_t
     let desk = web_tools_for(repo, None);
     let maestro = desk.iter().find(|t| t.name == "maestro").unwrap();
     assert!(maestro.test_argv.join(" ").contains("--screen-size 1280x800"), "{:?}", maestro.test_argv);
-    assert!(desk.iter().all(|t| !t.env.iter().any(|(k, _)| k == "VIRTUOSO_EMULATE" || k == "VIRTUOSO_BENCH_EMULATE")));
+    assert!(desk.iter().all(|t| !t.env.iter().any(|(k, _)| k == "PRESTO_EMULATE" || k == "PRESTO_BENCH_EMULATE")));
 
     let phone = web_tools_for(repo, Some("pixel-7"));
     let maestro = phone.iter().find(|t| t.name == "maestro").unwrap();
     assert!(maestro.test_argv.join(" ").contains("--screen-size 412x839"), "Maestro's web mode has only a window size: {:?}", maestro.test_argv);
     let virtuoso = phone.iter().find(|t| t.name == "virtuoso").unwrap();
-    assert!(virtuoso.env.contains(&("VIRTUOSO_EMULATE".to_string(), "pixel-7".to_string())), "{:?}", virtuoso.env);
+    assert!(virtuoso.env.contains(&("PRESTO_EMULATE".to_string(), "pixel-7".to_string())), "{:?}", virtuoso.env);
     for t in phone.iter().filter(|t| !["virtuoso", "maestro"].contains(&t.name.as_str())) {
-        assert!(t.env.contains(&("VIRTUOSO_BENCH_EMULATE".to_string(), "pixel-7".to_string())), "{}: {:?}", t.name, t.env);
+        assert!(t.env.contains(&("PRESTO_BENCH_EMULATE".to_string(), "pixel-7".to_string())), "{}: {:?}", t.name, t.env);
     }
 }
 
@@ -217,7 +217,7 @@ fn an_android_ab_bases_the_fields_own_virtuoso_build() {
     assert_eq!(base.test_argv[1..], native.test_argv[1..]);
     assert!(matches!(base.runner, Runner::Native) && matches!(native.runner, Runner::Native), "run natively, as the PR's native build is");
     assert_eq!(base.install_files, [r"C:\base\virtuoso.exe"]);
-    // Which build the base copies: VIRTUOSO_AB_BASE_OF, else `virtuoso`.
+    // Which build the base copies: PRESTO_AB_BASE_OF, else `virtuoso`.
     assert_eq!(ab_base_of(None), "virtuoso");
     assert_eq!(ab_base_of(Some("virtuoso-windows".into())), "virtuoso-windows");
     assert_eq!(ab_base_of(Some(" ".into())), "virtuoso");
@@ -236,8 +236,8 @@ fn the_android_workflows_run_an_ab_of_two_builds_only_when_asked_and_a_plain_run
         assert!(wf[step..build].contains("if: inputs.ab_base != ''"), "{file}: the base's build runs only for an A/B");
         // The run: the field's virtuoso and the base's take turns in one job (the harness
         // alternates who goes first by round), named for the analysis.
-        assert!(wf.contains("VIRTUOSO_AB_BASE_BIN"), "{file}: the base's binary handed to the harness");
-        assert!(wf.contains(&format!("VIRTUOSO_AB_BASE_OF={of}")), "{file}: the base copies {of}");
+        assert!(wf.contains("PRESTO_AB_BASE_BIN"), "{file}: the base's binary handed to the harness");
+        assert!(wf.contains(&format!("PRESTO_AB_BASE_OF={of}")), "{file}: the base copies {of}");
         assert!(wf.contains(&format!("{of},virtuoso-base")), "{file}: the A/B's two tools");
         // The reading in the report job, and only for an A/B.
         assert!(wf.contains("virtuoso-bench ab android") && wf.contains(&format!("--pr {of}")), "{file}: the A/B table");
@@ -256,7 +256,7 @@ fn the_emulator_field_runs_an_ab_of_two_builds_only_when_asked_and_a_plain_run_i
     let step = wf[..build].rfind("- name:").unwrap();
     assert!(wf[step..build].contains("if: inputs.ab_base != ''"), "the base's build runs only for an A/B");
     // The base's binary handed to the harness, and virtuoso alone on both sides, only for an A/B.
-    assert!(wf.contains("VIRTUOSO_WEB_BASE_BIN: ${{ inputs.ab_base != '' && "), "the base's binary, only for an A/B");
+    assert!(wf.contains("PRESTO_WEB_BASE_BIN: ${{ inputs.ab_base != '' && "), "the base's binary, only for an A/B");
     assert!(wf.contains("inputs.ab_base != '' && 'virtuoso,virtuoso-base' || inputs.tools"), "the A/B's two tools, else the tools asked for");
     // The reading in the report job, and only for an A/B.
     let ab = wf.find("virtuoso-bench ab web-android.json").expect("the A/B table");
@@ -266,7 +266,7 @@ fn the_emulator_field_runs_an_ab_of_two_builds_only_when_asked_and_a_plain_run_i
     // The script: in an A/B, no version runs and each round says which it is (who goes first
     // alternates by round); a plain run's arguments as before.
     let script = std::fs::read_to_string(root.join("bench/ci/run-web-android.sh")).unwrap();
-    let ab = script.find("if [ -n \"${VIRTUOSO_WEB_BASE_BIN:-}\" ]").expect("the script's A/B arguments, only with a base");
+    let ab = script.find("if [ -n \"${PRESTO_WEB_BASE_BIN:-}\" ]").expect("the script's A/B arguments, only with a base");
     let ab_args = &script[ab..ab + script[ab..].find("\n      fi").unwrap()];
     assert!(ab_args.contains("--version-runs 0") && ab_args.contains("--first-round \"$round\""), "{ab_args}");
     assert!(script.contains("args=(run --platform web --device emulator-5554 --iterations 1 --scenarios \"$flow\" --out \"rounds/$name.json\" --outputs \"outputs/$name\")"), "a round's run as before");
@@ -305,7 +305,7 @@ fn the_android_field_drives_the_devices_chrome_with_every_tool_that_can() {
     let m = &all[1];
     assert!(m.test_argv.iter().any(|a| a.replace('\\', "/").ends_with("bench/web/maestro-android.mjs")), "Maestro as a Chrome app flow: {:?}", m.test_argv);
     for t in &all[1..] {
-        assert!(t.env.contains(&("VIRTUOSO_BENCH_ANDROID".to_string(), DEVICE.to_string())), "{}: {:?}", t.name, t.env);
+        assert!(t.env.contains(&("PRESTO_BENCH_ANDROID".to_string(), DEVICE.to_string())), "{}: {:?}", t.name, t.env);
     }
     for t in &all {
         // Its own copies: the phone's screen points (as the Pixel 7 field's), and what Chrome on
@@ -313,9 +313,9 @@ fn the_android_field_drives_the_devices_chrome_with_every_tool_that_can() {
         assert_eq!(t.flow_variant.as_deref(), Some("android"), "{}: the Android field's flow copies", t.name);
         assert!(t.suite_dirs["web"].replace('\\', "/").ends_with("bench/web-flows"));
     }
-    // The field is picked by VIRTUOSO_BENCH_WEB_DEVICE=android; the serial is the run's --device.
+    // The field is picked by PRESTO_BENCH_WEB_DEVICE=android; the serial is the run's --device.
     let tool = all.iter().find(|t| t.name == "puppeteer").unwrap().on_device("emulator-5554");
-    assert!(tool.env.contains(&("VIRTUOSO_BENCH_ANDROID".to_string(), "emulator-5554".to_string())));
+    assert!(tool.env.contains(&("PRESTO_BENCH_ANDROID".to_string(), "emulator-5554".to_string())));
 }
 
 #[test]
@@ -342,7 +342,7 @@ fn the_chrome_field_is_the_web_field_as_it_was() {
         let shape = |ts: &[virtuoso_bench::orchestrate::Tool]| ts.iter().map(|t| (t.name.clone(), t.test_argv.clone(), t.env.clone(), t.flow_variant.clone())).collect::<Vec<_>>();
         assert_eq!(shape(&old), shape(&new));
         assert!(new.iter().any(|t| t.name == "maestro"));
-        assert!(new.iter().all(|t| !t.env.iter().any(|(k, _)| k == "VIRTUOSO_BENCH_WEB_BROWSER")), "Chrome's tools as they were");
+        assert!(new.iter().all(|t| !t.env.iter().any(|(k, _)| k == "PRESTO_BENCH_WEB_BROWSER")), "Chrome's tools as they were");
     }
 }
 
@@ -356,14 +356,14 @@ fn the_firefox_field_drives_firefox_with_every_tool_that_can() {
     let argv = all[0].test_argv.join(" ");
     assert!(argv.contains("--platform web --device firefox test"), "{argv}");
     for t in &all[1..] {
-        assert!(t.env.contains(&("VIRTUOSO_BENCH_WEB_BROWSER".to_string(), "firefox".to_string())), "{}: {:?}", t.name, t.env);
+        assert!(t.env.contains(&("PRESTO_BENCH_WEB_BROWSER".to_string(), "firefox".to_string())), "{}: {:?}", t.name, t.env);
     }
     // A phone field: each tool told the phone as in Chrome's, and the browser.
     let phone = web_tools_in(repo, Some("pixel-7"), Browser::Firefox);
-    assert!(phone[0].env.contains(&("VIRTUOSO_EMULATE".to_string(), "pixel-7".to_string())), "{:?}", phone[0].env);
+    assert!(phone[0].env.contains(&("PRESTO_EMULATE".to_string(), "pixel-7".to_string())), "{:?}", phone[0].env);
     for t in &phone[1..] {
-        assert!(t.env.contains(&("VIRTUOSO_BENCH_EMULATE".to_string(), "pixel-7".to_string())), "{}: {:?}", t.name, t.env);
-        assert!(t.env.contains(&("VIRTUOSO_BENCH_WEB_BROWSER".to_string(), "firefox".to_string())), "{}: {:?}", t.name, t.env);
+        assert!(t.env.contains(&("PRESTO_BENCH_EMULATE".to_string(), "pixel-7".to_string())), "{}: {:?}", t.name, t.env);
+        assert!(t.env.contains(&("PRESTO_BENCH_WEB_BROWSER".to_string(), "firefox".to_string())), "{}: {:?}", t.name, t.env);
         assert_eq!(t.flow_variant.as_deref(), Some("pixel-7"));
     }
 }
@@ -375,7 +375,7 @@ fn where_the_web_tools_ran_names_the_browser() {
         where_web_tools_ran(Browser::Chrome),
         "Every tool natively on the host, each run driving a headless Chrome of its own (the same Chrome, in a 1280 x 800 window), against the same local server of the app."
     );
-    // A run's, by VIRTUOSO_BENCH_WEB_BROWSER (unset here): Chrome's.
+    // A run's, by PRESTO_BENCH_WEB_BROWSER (unset here): Chrome's.
     use virtuoso_bench::tools::{where_tools_ran, Host, Platform};
     assert_eq!(where_tools_ran(&Host::Unix, Platform::Web), where_web_tools_ran(Browser::Chrome));
     let ff = where_web_tools_ran(Browser::Firefox);
@@ -513,8 +513,8 @@ fn a_run_asks_the_devices_browser_for_its_version_only_in_the_android_web_field(
         "    versionName=159.0.8154.0\n".to_string()
     };
     let android_web = |k: &str| match k {
-        "VIRTUOSO_BENCH_WEB_DEVICE" => Some("android".to_string()),
-        "VIRTUOSO_ANDROID_BROWSER" => Some(" org.chromium.chrome ".to_string()),
+        "PRESTO_BENCH_WEB_DEVICE" => Some("android".to_string()),
+        "PRESTO_ANDROID_BROWSER" => Some(" org.chromium.chrome ".to_string()),
         _ => None,
     };
     let (tools, why) = field_tools(repo, &Host::Unix, Platform::Web, &android_web, &dumpsys);
@@ -522,7 +522,7 @@ fn a_run_asks_the_devices_browser_for_its_version_only_in_the_android_web_field(
     assert!(why.is_some_and(|w| w.starts_with("maestro")));
     assert_eq!(*asked.borrow(), ["org.chromium.chrome"]);
     // The image's Chrome when no package is named.
-    let chrome = |k: &str| (k == "VIRTUOSO_BENCH_WEB_DEVICE").then(|| "android".to_string());
+    let chrome = |k: &str| (k == "PRESTO_BENCH_WEB_DEVICE").then(|| "android".to_string());
     field_tools(repo, &Host::Unix, Platform::Web, &chrome, &dumpsys);
     assert_eq!(asked.borrow().last().unwrap(), "com.android.chrome");
     // Elsewhere no device browser is asked about, and every tool runs.
@@ -540,15 +540,15 @@ fn the_web_fields_browser_is_the_labels_with_a_devices_version() {
     use virtuoso_bench::tools::web_browser_label;
     let dumpsys = |_: &str| "    versionName=159.0.8154.0\n".to_string();
     let android = |k: &str| match k {
-        "VIRTUOSO_BENCH_WEB_DEVICE" => Some("android".to_string()),
-        "VIRTUOSO_BENCH_BROWSER" => Some("Chromium on a Pixel 7 emulator".to_string()),
-        "VIRTUOSO_ANDROID_BROWSER" => Some("org.chromium.chrome".to_string()),
+        "PRESTO_BENCH_WEB_DEVICE" => Some("android".to_string()),
+        "PRESTO_BENCH_BROWSER" => Some("Chromium on a Pixel 7 emulator".to_string()),
+        "PRESTO_ANDROID_BROWSER" => Some("org.chromium.chrome".to_string()),
         _ => None,
     };
     assert_eq!(web_browser_label(&android, &dumpsys), "Chromium on a Pixel 7 emulator: Chromium 159.0.8154.0 (org.chromium.chrome)");
     // A desktop field: the label CI gives, else headless Chrome; no device is asked.
     let never = |_: &str| -> String { panic!("no device to ask") };
-    let ci = |k: &str| (k == "VIRTUOSO_BENCH_BROWSER").then(|| "Chrome for Testing 158".to_string());
+    let ci = |k: &str| (k == "PRESTO_BENCH_BROWSER").then(|| "Chrome for Testing 158".to_string());
     assert_eq!(web_browser_label(&ci, &never), "Chrome for Testing 158");
     assert_eq!(web_browser_label(&|_| None, &never), "headless Chrome, 1280 x 800 window");
 }
@@ -563,10 +563,10 @@ fn a_web_run_on_a_device_records_its_browser_and_what_was_not_measured() {
         .current_dir(d.path())
         .args(["run", "--platform", "web", "--device", "no-such-device", "--tools", "none", "--scenarios", "web/login_form", "--iterations", "1", "--version-runs", "1", "--out"])
         .arg(&out)
-        .env("VIRTUOSO_BENCH_WEB_DEVICE", "android")
-        .env("VIRTUOSO_ANDROID_BROWSER", "org.chromium.chrome")
-        .env("VIRTUOSO_BENCH_BROWSER", "Chromium on a phone")
-        .env("VIRTUOSO_BENCH_NOT_MEASURED", "speedrun: no WSL 2")
+        .env("PRESTO_BENCH_WEB_DEVICE", "android")
+        .env("PRESTO_ANDROID_BROWSER", "org.chromium.chrome")
+        .env("PRESTO_BENCH_BROWSER", "Chromium on a phone")
+        .env("PRESTO_BENCH_NOT_MEASURED", "speedrun: no WSL 2")
         .output()
         .unwrap();
     assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
@@ -674,10 +674,10 @@ fn a_device_adb_cannot_reach_names_no_browser_version() {
 
 #[test]
 fn the_linux_android_field_can_break_the_agents_memory_down_when_asked() {
-    // A diagnostic: the `meminfo` input sets VIRTUOSO_BENCH_AGENT_MEMINFO for the runs (empty by
+    // A diagnostic: the `meminfo` input sets PRESTO_BENCH_AGENT_MEMINFO for the runs (empty by
     // default, so a field run samples RSS alone as before).
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let wf = std::fs::read_to_string(root.join(".github/workflows/android-bench.yml")).unwrap();
     assert!(wf.lines().any(|l| l.trim_end() == "      meminfo:"), "the input");
-    assert!(wf.contains("VIRTUOSO_BENCH_AGENT_MEMINFO: ${{ inputs.meminfo }}"), "passed to the runs");
+    assert!(wf.contains("PRESTO_BENCH_AGENT_MEMINFO: ${{ inputs.meminfo }}"), "passed to the runs");
 }

@@ -2,7 +2,7 @@
 //! results (and bench/features.json) into the HTML medal report.
 //!
 //! The tool set is the host's (see `tools`): on Windows, virtuoso (Linux build) and speedrun
-//! (POSIX only) in the WSL distribution VIRTUOSO_BENCH_WSL, maestro-runner natively, and
+//! (POSIX only) in the WSL distribution PRESTO_BENCH_WSL, maestro-runner natively, and
 //! virtuoso-windows (the native build); on Linux and macOS, every tool natively. The README
 //! (`readme`) scores a Windows field's virtuoso-windows as its virtuoso, like every other tool
 //! there natively, and keeps the Linux build's runs as the unscored virtuoso-wsl.
@@ -82,10 +82,10 @@ fn main() -> Result<()> {
                     Platform::Android => device_description(&serial),
                 },
             );
-            meta.insert("Host".into(), env_or("VIRTUOSO_BENCH_HOST", "Windows 11, 20 logical CPUs"));
+            meta.insert("Host".into(), env_or("PRESTO_BENCH_HOST", "Windows 11, 20 logical CPUs"));
             meta.insert("Iterations".into(), format!("{iterations} recorded runs per tool and scenario, after one warm-up"));
             meta.insert("Started (Unix time)".into(), started.to_string());
-            if let Some(why) = virtuoso_bench::tools::not_measured(std::env::var("VIRTUOSO_BENCH_NOT_MEASURED").ok(), unreadable) {
+            if let Some(why) = virtuoso_bench::tools::not_measured(std::env::var("PRESTO_BENCH_NOT_MEASURED").ok(), unreadable) {
                 meta.insert("Not measured".into(), why);
             }
             meta.insert("Where each tool ran".into(), virtuoso_bench::tools::where_tools_ran(&Host::here(), platform));
@@ -102,7 +102,7 @@ fn main() -> Result<()> {
             // --outputs <dir>: every run's whole output, for where the time went or why it failed.
             let outputs = arg(&args, "--outputs").map(std::path::PathBuf::from);
             // The web field on an Android device: its browser, reset before every run.
-            let browser = virtuoso_bench::orchestrate::android_browser_package(std::env::var("VIRTUOSO_ANDROID_BROWSER").ok().as_deref());
+            let browser = virtuoso_bench::orchestrate::android_browser_package(std::env::var("PRESTO_ANDROID_BROWSER").ok().as_deref());
             let web_android_browser = (platform == Platform::Web && virtuoso_bench::tools::web_on_android()).then_some(browser.as_str());
             let plan = Plan { serial: &serial, platform, web_android_browser, tools: &chosen, known: &all, scenarios: &scenarios, iterations, version_runs, first_round, progress: &progress, checkpoint: &save, outputs: outputs.as_deref() };
             let mut runs = execute(&plan)?;
@@ -246,7 +246,7 @@ fn device_description(serial: &str) -> String {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .unwrap_or_default()
     };
-    // How the emulator draws: its host's GPU here, software on a CI runner (VIRTUOSO_BENCH_GPU).
-    let gpu = std::env::var("VIRTUOSO_BENCH_GPU").unwrap_or_else(|_| "host GPU".into());
+    // How the emulator draws: its host's GPU here, software on a CI runner (PRESTO_BENCH_GPU).
+    let gpu = std::env::var("PRESTO_BENCH_GPU").unwrap_or_else(|_| "host GPU".into());
     format!("{serial}: {} Android {} (API {}), x86_64 emulator, {gpu}", prop("ro.product.model"), prop("ro.build.version.release"), prop("ro.build.version.sdk"))
 }

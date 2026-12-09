@@ -5,7 +5,7 @@ import { defineConfig } from 'cypress';
 // state before each test: clearState.
 export default defineConfig({
   e2e: {
-    baseUrl: process.env.VIRTUOSO_BENCH_WEB_URL ?? 'http://127.0.0.1:4280',
+    baseUrl: process.env.PRESTO_BENCH_WEB_URL ?? 'http://127.0.0.1:4280',
     supportFile: false,
     specPattern: 'cypress/e2e/**/*.cy.js',
     testIsolation: true,

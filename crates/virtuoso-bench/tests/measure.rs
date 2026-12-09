@@ -5,7 +5,7 @@ use virtuoso_bench::measure::{parse_time_line, run, run_for, Runner};
 
 #[test]
 fn gnu_time_output_is_read_from_among_other_lines() {
-    let out = "Flow passed\nsome noise\nVIRTUOSO_BENCH_TIME 12.34 45678 0.50 0.25 1\n";
+    let out = "Flow passed\nsome noise\nPRESTO_BENCH_TIME 12.34 45678 0.50 0.25 1\n";
     assert_eq!(parse_time_line(out), Some((12340.0, 45678.0, 750.0, 1)));
     assert_eq!(parse_time_line("no timing here"), None);
 }
@@ -99,7 +99,7 @@ fn a_linux_run_counts_an_orphan_caught_mid_exec_after_leaving_its_session() {
     // It takes the tag back in that same exec: a step between with an environment but no tag
     // (`env TAG=... awk`, whose env sees only the PWD dash exports) would be, rightly, taken for
     // someone else's process.
-    let script = r#"P='BEGIN{for(i=0;i<20000000;i++)s+=i}'; (setsid env -i sh -c 'sleep 0.5; export VIRTUOSO_BENCH_RUN="$0"; exec awk "$1"' "$VIRTUOSO_BENCH_RUN" "$P" &); sleep 0.2; exit 0"#;
+    let script = r#"P='BEGIN{for(i=0;i<20000000;i++)s+=i}'; (setsid env -i sh -c 'sleep 0.5; export PRESTO_BENCH_RUN="$0"; exec awk "$1"' "$PRESTO_BENCH_RUN" "$P" &); sleep 0.2; exit 0"#;
     let m = run(&Runner::Native, &sh(script), &[], ".").unwrap();
     assert!(m.cpu_ms.unwrap() > 100.0, "cpu {:?} ms, wall {} ms", m.cpu_ms, m.wall_ms);
 }
@@ -142,8 +142,8 @@ fn a_run_that_hangs_is_stopped_at_its_limit_with_what_it_started() {
 
 #[test]
 fn a_wsl_run_that_hangs_is_stopped_at_its_limit() {
-    // Only where a WSL distribution is named (VIRTUOSO_BENCH_WSL).
-    let Ok(distro) = std::env::var("VIRTUOSO_BENCH_WSL") else { return };
+    // Only where a WSL distribution is named (PRESTO_BENCH_WSL).
+    let Ok(distro) = std::env::var("PRESTO_BENCH_WSL") else { return };
     let argv: Vec<String> = vec!["sh".into(), "-c".into(), "sleep 30; echo done".into()];
     let start = Instant::now();
     let m = run_for(&Runner::Wsl { distro }, &argv, &[], "/tmp", Duration::from_secs(2)).unwrap();

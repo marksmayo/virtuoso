@@ -6,7 +6,7 @@
 // server (the mobile benchmark's install, bench/appium) runs in this process and starts and stops
 // with each run, as there.
 //
-//   node run.mjs <flow>.yaml    on the device VIRTUOSO_BENCH_ANDROID names
+//   node run.mjs <flow>.yaml    on the device PRESTO_BENCH_ANDROID names
 //   node run.mjs --version
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -37,10 +37,10 @@ if (!scenario) {
 }
 const serial = androidSerial();
 if (!serial) {
-  console.error('Appium drives Chrome on an Android device: VIRTUOSO_BENCH_ANDROID names it');
+  console.error('Appium drives Chrome on an Android device: PRESTO_BENCH_ANDROID names it');
   process.exit(2);
 }
-const BASE = process.env.VIRTUOSO_BENCH_WEB_URL ?? 'http://127.0.0.1:4280';
+const BASE = process.env.PRESTO_BENCH_WEB_URL ?? 'http://127.0.0.1:4280';
 if (!APPIUM_BROWSER[browserPackage()]) {
   console.error(`Appium knows no browserName for ${browserPackage()}`);
   process.exit(2);

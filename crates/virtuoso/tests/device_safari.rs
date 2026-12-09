@@ -1,7 +1,7 @@
 //! Tests against a real Safari, through safaridriver (macOS only; `sudo safaridriver --enable`
 //! once):
-//! - with VIRTUOSO_WEB=1, Safari on the Mac;
-//! - with VIRTUOSO_SAFARI_IOS=<a booted simulator's UDID>, the spike: can safaridriver drive
+//! - with PRESTO_WEB=1, Safari on the Mac;
+//! - with PRESTO_SAFARI_IOS=<a booted simulator's UDID>, the spike: can safaridriver drive
 //!   Safari in the iOS Simulator? It prints what happened (`SPIKE …`; run with --nocapture).
 //!
 //! Elsewhere, or without them, they pass without running.
@@ -38,7 +38,7 @@ fn serve(page: &'static str) -> String {
 
 #[test]
 fn a_launched_safari_answers_and_opens_a_page() {
-    if !cfg!(target_os = "macos") || std::env::var("VIRTUOSO_WEB").is_err() {
+    if !cfg!(target_os = "macos") || std::env::var("PRESTO_WEB").is_err() {
         return;
     }
     let url = serve(PAGE);
@@ -52,7 +52,7 @@ fn a_launched_safari_answers_and_opens_a_page() {
 
 #[test]
 fn spike_safari_in_the_ios_simulator() {
-    let Ok(udid) = std::env::var("VIRTUOSO_SAFARI_IOS") else { return };
+    let Ok(udid) = std::env::var("PRESTO_SAFARI_IOS") else { return };
     if !cfg!(target_os = "macos") {
         return;
     }

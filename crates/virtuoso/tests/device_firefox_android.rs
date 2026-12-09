@@ -1,5 +1,5 @@
-//! Tests against Firefox for Android on a device: run with VIRTUOSO_DEVICE=<serial> and
-//! VIRTUOSO_ANDROID_BROWSER=org.mozilla.firefox (Firefox installed there). Without them they pass
+//! Tests against Firefox for Android on a device: run with PRESTO_DEVICE=<serial> and
+//! PRESTO_ANDROID_BROWSER=org.mozilla.firefox (Firefox installed there). Without them they pass
 //! without running.
 
 use std::io::{BufRead, BufReader, Write};
@@ -8,8 +8,8 @@ use virtuoso::device::{Device, LaunchOptions};
 
 /// The device to drive Firefox on, when both are named.
 fn device() -> Option<String> {
-    let serial = std::env::var("VIRTUOSO_DEVICE").ok()?;
-    std::env::var("VIRTUOSO_ANDROID_BROWSER").ok().filter(|p| p.starts_with("org.mozilla."))?;
+    let serial = std::env::var("PRESTO_DEVICE").ok()?;
+    std::env::var("PRESTO_ANDROID_BROWSER").ok().filter(|p| p.starts_with("org.mozilla."))?;
     Some(serial)
 }
 

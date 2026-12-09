@@ -1465,9 +1465,9 @@ fn tap_skips_quiet(tapped: bool, next_reads: bool, on_device: bool, webdriver: b
 /// What `--device` names on the web.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// The Chrome installed where virtuoso looks (or VIRTUOSO_CHROME).
+    /// The Chrome installed where virtuoso looks (or PRESTO_CHROME).
     Chrome,
-    /// The Firefox installed where virtuoso looks (or VIRTUOSO_FIREFOX), over WebDriver BiDi.
+    /// The Firefox installed where virtuoso looks (or PRESTO_FIREFOX), over WebDriver BiDi.
     Firefox,
     /// Safari on the Mac, through safaridriver, over WebDriver classic.
     Safari,
@@ -1556,12 +1556,12 @@ impl Drop for AndroidLink {
 }
 
 /// The browser app on an Android device: Chrome (`com.android.chrome`), or the package
-/// VIRTUOSO_ANDROID_BROWSER names (a Chromium build, `org.chromium.chrome`, or another Chrome
+/// PRESTO_ANDROID_BROWSER names (a Chromium build, `org.chromium.chrome`, or another Chrome
 /// channel): each has Chrome's main activity and its DevTools socket.
 fn android_browser(var: Option<&str>) -> Result<String> {
     let pkg = var.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("com.android.chrome");
     if !pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_') {
-        bail!("VIRTUOSO_ANDROID_BROWSER names a package, not `{pkg}`");
+        bail!("PRESTO_ANDROID_BROWSER names a package, not `{pkg}`");
     }
     Ok(pkg.to_string())
 }
@@ -1613,11 +1613,11 @@ fn device_serial(serial: Option<&str>, devices: impl FnOnce() -> Result<Vec<Stri
     }
 }
 
-/// Chrome (or VIRTUOSO_ANDROID_BROWSER's browser) on the device `serial` (else the first adb
+/// Chrome (or PRESTO_ANDROID_BROWSER's browser) on the device `serial` (else the first adb
 /// lists): started fresh on a blank page (start_chrome), its DevTools socket forwarded to a port
 /// of this machine, and attached to.
 fn android_chrome(serial: Option<&str>) -> Result<WebDevice> {
-    let pkg = android_browser(std::env::var("VIRTUOSO_ANDROID_BROWSER").ok().as_deref())?;
+    let pkg = android_browser(std::env::var("PRESTO_ANDROID_BROWSER").ok().as_deref())?;
     let serial = device_serial(serial, crate::android::devices)?;
     let adb = crate::android::Adb::new(&serial);
     let wire = crate::adb_wire::AdbWire::local();
@@ -1762,11 +1762,11 @@ pub fn emulation(name: &str) -> Result<Phone> {
     })
 }
 
-/// The browser `--device` names, headless unless VIRTUOSO_HEADED is set (`--headed`), emulating
-/// the phone VIRTUOSO_EMULATE names (`--emulate`).
+/// The browser `--device` names, headless unless PRESTO_HEADED is set (`--headed`), emulating
+/// the phone PRESTO_EMULATE names (`--emulate`).
 pub fn connect(device: &str) -> Result<WebDevice> {
-    let headless = std::env::var_os("VIRTUOSO_HEADED").is_none();
-    let phone = std::env::var("VIRTUOSO_EMULATE").ok().filter(|s| !s.is_empty()).map(|n| emulation(&n)).transpose()?;
+    let headless = std::env::var_os("PRESTO_HEADED").is_none();
+    let phone = std::env::var("PRESTO_EMULATE").ok().filter(|s| !s.is_empty()).map(|n| emulation(&n)).transpose()?;
     connect_as(device, headless, phone)
 }
 
@@ -1779,7 +1779,7 @@ pub fn connect_as(device: &str, headless: bool, phone: Option<Phone>) -> Result<
         Target::Safari => WebDevice::launch_safari()?,
         Target::Attach(url) => WebDevice::attach(&url)?,
         Target::Android(serial) => {
-            let pkg = android_browser(std::env::var("VIRTUOSO_ANDROID_BROWSER").ok().as_deref())?;
+            let pkg = android_browser(std::env::var("PRESTO_ANDROID_BROWSER").ok().as_deref())?;
             if firefox_on_android(&pkg) {
                 android_firefox(&pkg, serial.as_deref())?
             } else {
@@ -1801,7 +1801,7 @@ impl Device for WebDevice {
     fn close(&mut self) -> Option<crate::phases::Phases> {
         self.tell_launch();
         // A Firefox virtuoso launched has no phases line: stopped here, as its drop would a
-        // moment later, so its stop is marked when traced (VIRTUOSO_DEBUG).
+        // moment later, so its stop is marked when traced (PRESTO_DEBUG).
         if self.firefox.is_some() {
             self.browser.end_firefox();
             crate::phases::Steps::run().mark("firefox stopped");
@@ -3290,7 +3290,7 @@ mod tests {
         assert_eq!(android_browser(Some("com.chrome.beta")).unwrap(), "com.chrome.beta");
         // A package name and nothing else: it goes into a device shell command.
         let e = android_browser(Some("x; reboot")).unwrap_err().to_string();
-        assert!(e.contains("VIRTUOSO_ANDROID_BROWSER"), "{e}");
+        assert!(e.contains("PRESTO_ANDROID_BROWSER"), "{e}");
     }
 
     #[test]

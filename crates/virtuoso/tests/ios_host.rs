@@ -86,7 +86,7 @@ fn device(name: &str, delay: Duration, reply: impl Fn(&Value) -> String + Send +
         }
     });
     let build = format!("{}/host-{}.xctestrun", std::env::temp_dir().display(), std::process::id());
-    std::env::set_var("VIRTUOSO_IOS_AGENT", &build);
+    std::env::set_var("PRESTO_IOS_AGENT", &build);
     let state = std::env::temp_dir().join(format!("virtuoso-ios-agent-{udid}.json"));
     std::fs::write(&state, serde_json::json!({"port": port, "token": "t", "build": build}).to_string()).unwrap();
     let d = IosDevice::connect(&udid);
@@ -472,7 +472,7 @@ fn another_builds_agent_is_stopped_on_the_connection_that_found_it() {
         }
     });
     let build = format!("{}/host-{}.xctestrun", std::env::temp_dir().display(), std::process::id());
-    std::env::set_var("VIRTUOSO_IOS_AGENT", &build);
+    std::env::set_var("PRESTO_IOS_AGENT", &build);
     let state = std::env::temp_dir().join(format!("virtuoso-ios-agent-{udid}.json"));
     std::fs::write(&state, serde_json::json!({"port": port, "token": "t", "build": "/old/agent.xctestrun"}).to_string()).unwrap();
     assert!(virtuoso::ios::agent_answers(&udid));
@@ -572,7 +572,7 @@ fn a_hide_keyboard_the_agent_saw_through_settles_with_100_ms_quiet() {
 #[test]
 fn hide_keyboard_takes_the_agents_account_of_its_time() {
     // R7-M-01: the agent answers hideKeyboard with where its time went; the host takes the
-    // answer whether it says anything or not (it is printed only with VIRTUOSO_IOS_TRACE), on
+    // answer whether it says anything or not (it is printed only with PRESTO_IOS_TRACE), on
     // its own and with the settle in the same write.
     let _one = serial();
     let (mut d, log) = device("hidetrace", Duration::ZERO, |req| match req["op"].as_str() {
@@ -971,7 +971,7 @@ fn a_wait_on_a_screen_with_content_still_polls_quickly() {
 #[test]
 fn the_agents_trace_of_the_last_read_is_kept() {
     // What the agent says of a read or a settle (where its time went, a system alert looked
-    // for) is kept until the next one, for the tests and VIRTUOSO_IOS_TRACE.
+    // for) is kept until the next one, for the tests and PRESTO_IOS_TRACE.
     use virtuoso::device::Act;
     let _one = serial();
     let (mut d, _) = device("keeptrace", Duration::ZERO, |req| match req["op"].as_str() {

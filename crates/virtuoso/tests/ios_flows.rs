@@ -1,12 +1,12 @@
 //! Maestro flows on an iOS simulator, through the `virtuoso` command (needs
-//! VIRTUOSO_IOS_DEVICE; the fixture app installed). Each flow in
+//! PRESTO_IOS_DEVICE; the fixture app installed). Each flow in
 //! tests/ios_flows covers a group of commands.
 
 use std::process::Command;
 
 #[test]
 fn the_ios_flows_pass_on_a_simulator() {
-    let Ok(udid) = std::env::var("VIRTUOSO_IOS_DEVICE") else { return };
+    let Ok(udid) = std::env::var("PRESTO_IOS_DEVICE") else { return };
     let flows = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ios_flows");
     // Kept after the run (CI uploads it): a failed flow's screenshot and hierarchy.
     let out = std::env::temp_dir().join("ios-flows-output");
@@ -20,10 +20,10 @@ fn the_ios_flows_pass_on_a_simulator() {
     assert!(text.contains("6/6 Flows Passed"), "{text}");
 }
 
-/// With VIRTUOSO_FLOW_TIMINGS, a flow's steps and their times, passed or not (run with
+/// With PRESTO_FLOW_TIMINGS, a flow's steps and their times, passed or not (run with
 /// --nocapture): where an iOS flow spends its time.
 fn print_timings(flow: &str, stdout: &[u8]) {
-    if std::env::var_os("VIRTUOSO_FLOW_TIMINGS").is_some() {
+    if std::env::var_os("PRESTO_FLOW_TIMINGS").is_some() {
         println!("=== {flow}\n{}", String::from_utf8_lossy(stdout).lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n"));
     }
 }
@@ -32,7 +32,7 @@ fn print_timings(flow: &str, stdout: &[u8]) {
 /// as the benchmark's reset leaves it: they must, before they time anyone.
 #[test]
 fn the_ios_benchmark_flows_pass_on_a_simulator() {
-    let Ok(udid) = std::env::var("VIRTUOSO_IOS_DEVICE") else { return };
+    let Ok(udid) = std::env::var("PRESTO_IOS_DEVICE") else { return };
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/flows-ios");
     let mut failed = Vec::new();
     for flow in ["launch", "navigate", "scroll", "input", "assertions", "taps", "trivial"] {
@@ -55,16 +55,16 @@ fn the_ios_benchmark_flows_pass_on_a_simulator() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
-/// The Speedrun Bench app's flows (speedrun's bench/app/flows, in VIRTUOSO_SPEEDRUN_APP_FLOWS;
+/// The Speedrun Bench app's flows (speedrun's bench/app/flows, in PRESTO_SPEEDRUN_APP_FLOWS;
 /// the app installed) pass on iOS, each from the benchmark's reset, as speedrun passes them.
 /// Not the two that fail for every tool on a simulator (appearance, inputs), nor device: on CI
 /// the simulator's media import (`simctl addmedia`, every tool's way in) now and then never
 /// answers, in some runs every try.
 #[test]
 fn the_speedrun_app_flows_pass_on_a_simulator() {
-    let (Ok(udid), Ok(dir)) = (std::env::var("VIRTUOSO_IOS_DEVICE"), std::env::var("VIRTUOSO_SPEEDRUN_APP_FLOWS")) else { return };
+    let (Ok(udid), Ok(dir)) = (std::env::var("PRESTO_IOS_DEVICE"), std::env::var("PRESTO_SPEEDRUN_APP_FLOWS")) else { return };
     // A comma-separated subset, for a quicker try.
-    let only = std::env::var("VIRTUOSO_SPEEDRUN_APP_ONLY").unwrap_or_default();
+    let only = std::env::var("PRESTO_SPEEDRUN_APP_ONLY").unwrap_or_default();
     let mut failed = Vec::new();
     for flow in [
         "animations", "cart", "chat", "deep_links", "drag", "feed", "gestures", "native", "onboarding", "popups", "profile", "remember_me",

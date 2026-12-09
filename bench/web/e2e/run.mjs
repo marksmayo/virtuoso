@@ -22,24 +22,24 @@ if (!existsSync(join(root, test))) {
   console.error(`no e2e test of ${name}`);
   process.exit(2);
 }
-// On an Android device (VIRTUOSO_BENCH_ANDROID): its Chrome, attached to over adb as here to a
+// On an Android device (PRESTO_BENCH_ANDROID): its Chrome, attached to over adb as here to a
 // local one.
 const serial = androidSerial();
 if (serial) {
   const device = await androidChrome(serial);
   const cli = join(root, 'node_modules', 'e2e', 'dist', 'cli', 'bin.js');
-  const r = spawnSync(process.execPath, [cli, 'run', test, '--target', 'web'], { cwd: root, stdio: 'inherit', env: { ...process.env, VIRTUOSO_BENCH_CDP: device.ws } });
+  const r = spawnSync(process.execPath, [cli, 'run', test, '--target', 'web'], { cwd: root, stdio: 'inherit', env: { ...process.env, PRESTO_BENCH_CDP: device.ws } });
   device.close();
   process.exit(r.status ?? 1);
 }
-// In a Firefox field (VIRTUOSO_BENCH_WEB_BROWSER) the engine launches Playwright's Firefox itself
+// In a Firefox field (PRESTO_BENCH_WEB_BROWSER) the engine launches Playwright's Firefox itself
 // (e2e.config.ts): Firefox has no CDP to attach to.
 if (!e2eAttaches()) {
   const cli = join(root, 'node_modules', 'e2e', 'dist', 'cli', 'bin.js');
   const r = spawnSync(process.execPath, [cli, 'run', test, '--target', 'web'], { cwd: root, stdio: 'inherit' });
   process.exit(r.status ?? 1);
 }
-const chrome = process.env.VIRTUOSO_CHROME || [
+const chrome = process.env.PRESTO_CHROME || [
   String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/usr/bin/google-chrome',
@@ -57,7 +57,7 @@ for (let i = 0; i < 300 && !ws; i++) {
 }
 const cli = join(root, 'node_modules', 'e2e', 'dist', 'cli', 'bin.js');
 const r = ws
-  ? spawnSync(process.execPath, [cli, 'run', test, '--target', 'web'], { cwd: root, stdio: 'inherit', env: { ...process.env, VIRTUOSO_BENCH_CDP: ws } })
+  ? spawnSync(process.execPath, [cli, 'run', test, '--target', 'web'], { cwd: root, stdio: 'inherit', env: { ...process.env, PRESTO_BENCH_CDP: ws } })
   : { status: 1 };
 if (!ws) console.error('Chrome did not start');
 // Chrome stopped, unless it already has (one that died at launch has exited before now).

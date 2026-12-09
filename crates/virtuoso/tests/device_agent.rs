@@ -1,5 +1,5 @@
-//! Tests against a real Android device or emulator. They run when VIRTUOSO_DEVICE names one
-//! (`VIRTUOSO_DEVICE=emulator-5554 cargo test --test device_agent -- --test-threads=1`) and pass
+//! Tests against a real Android device or emulator. They run when PRESTO_DEVICE names one
+//! (`PRESTO_DEVICE=emulator-5554 cargo test --test device_agent -- --test-threads=1`) and pass
 //! trivially otherwise.
 
 use virtuoso::android::{Adb, AndroidAgent};
@@ -10,7 +10,7 @@ mod location;
 use location::gps_fix;
 
 fn device() -> Option<Adb> {
-    let serial = std::env::var("VIRTUOSO_DEVICE").ok()?;
+    let serial = std::env::var("PRESTO_DEVICE").ok()?;
     Some(Adb::new(&serial))
 }
 
@@ -135,7 +135,7 @@ fn dropping_the_agent_returns_at_once_and_the_agent_goes() {
 fn a_settle_says_which_packages_sent_the_events_it_waited_for() {
     let Some(adb) = device() else { return };
     let mut agent = AndroidAgent::start(&adb).unwrap();
-    // Diagnostics are kept from the first settle that asks for them (VIRTUOSO_DEBUG) on.
+    // Diagnostics are kept from the first settle that asks for them (PRESTO_DEBUG) on.
     agent.client().call(json!({"op": "settle", "quiet": 0, "nochange": 0, "timeout": 0, "trace": true})).unwrap();
     agent.client().call(json!({"op": "key", "code": 3})).unwrap();
     let r = agent.client().call(json!({"op": "settle", "quiet": 80, "nochange": 300, "timeout": 5000, "trace": true})).unwrap();
@@ -178,7 +178,7 @@ fn an_action_can_carry_the_settle_that_follows_it() {
 #[test]
 fn a_settle_answers_what_the_host_reads_and_diagnostics_only_when_asked() {
     // The host reads `status` and `changed`; counting each event's package and writing the
-    // rest is for VIRTUOSO_DEBUG.
+    // rest is for PRESTO_DEBUG.
     let Some(adb) = device() else { return };
     let mut agent = AndroidAgent::start(&adb).unwrap();
     let settle = json!({"op": "settle", "quiet": 80, "nochange": 100, "timeout": 2000});
@@ -246,7 +246,7 @@ fn the_agent_hears_only_the_events_that_change_what_it_reads() {
 }
 
 /// The agent's own memory through a busy session, for comparing builds:
-/// `VIRTUOSO_DEVICE=emulator-5554 cargo test --test device_agent agent_memory -- --ignored --nocapture`
+/// `PRESTO_DEVICE=emulator-5554 cargo test --test device_agent agent_memory -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn agent_memory() {

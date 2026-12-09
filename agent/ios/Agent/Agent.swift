@@ -8,7 +8,7 @@ import ObjectiveC
 // JSON. The host's first frame is {"token": ...}; a connection with another token is dropped.
 // Every reply carries `ok`, and `error` when it is false; a reply with `blob: n` is followed by
 // a frame of n raw bytes. The simulator shares the Mac's network, so the host connects to
-// 127.0.0.1:VIRTUOSO_PORT (xcodebuild passes TEST_RUNNER_VIRTUOSO_PORT in as VIRTUOSO_PORT).
+// 127.0.0.1:PRESTO_PORT (xcodebuild passes TEST_RUNNER_PRESTO_PORT in as PRESTO_PORT).
 final class VirtuosoAgent: XCTestCase {
     /// What XCTest reported during the current request: an action that cannot happen (typing
     /// with nothing focused) is a test failure in XCTest, an error reply here.
@@ -26,8 +26,8 @@ final class VirtuosoAgent: XCTestCase {
 
     func testServe() throws {
         let env = ProcessInfo.processInfo.environment
-        let port = UInt16(env["VIRTUOSO_PORT"] ?? "") ?? 22087
-        let token = env["VIRTUOSO_TOKEN"] ?? ""
+        let port = UInt16(env["PRESTO_PORT"] ?? "") ?? 22087
+        let token = env["PRESTO_TOKEN"] ?? ""
         Quiescence.off()
         let listener = try Listener(port: port)
         let handler = Handler()

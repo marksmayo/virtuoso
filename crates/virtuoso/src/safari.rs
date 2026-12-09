@@ -13,12 +13,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// safaridriver, or `VIRTUOSO_SAFARIDRIVER`.
+/// safaridriver, or `PRESTO_SAFARIDRIVER`.
 pub fn find_safaridriver() -> PathBuf {
-    safaridriver_at(std::env::var("VIRTUOSO_SAFARIDRIVER").ok())
+    safaridriver_at(std::env::var("PRESTO_SAFARIDRIVER").ok())
 }
 
-/// safaridriver at the path `VIRTUOSO_SAFARIDRIVER` names, or the system's.
+/// safaridriver at the path `PRESTO_SAFARIDRIVER` names, or the system's.
 pub fn safaridriver_at(named: Option<String>) -> PathBuf {
     PathBuf::from(named.unwrap_or_else(|| "/usr/bin/safaridriver".into()))
 }
@@ -461,7 +461,7 @@ mod tests {
     fn safaridriver_is_the_systems_unless_named() {
         // The variable is read at the call: neither set nor cleared here (tests run in parallel).
         let found = find_safaridriver();
-        match std::env::var("VIRTUOSO_SAFARIDRIVER") {
+        match std::env::var("PRESTO_SAFARIDRIVER") {
             Ok(p) => assert_eq!(found, PathBuf::from(p)),
             Err(_) => assert_eq!(found, PathBuf::from("/usr/bin/safaridriver")),
         }
@@ -889,7 +889,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn safari_is_not_launched_where_there_is_no_safaridriver() {
-        if std::env::var("VIRTUOSO_SAFARIDRIVER").is_err() {
+        if std::env::var("PRESTO_SAFARIDRIVER").is_err() {
             assert!(Safari::launch().is_err());
         }
     }

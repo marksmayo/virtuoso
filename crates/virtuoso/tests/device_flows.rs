@@ -1,7 +1,7 @@
 //! Whole flows on a real Android device or emulator (Settings, which every image has). They
-//! run when VIRTUOSO_DEVICE names the device and pass trivially otherwise:
+//! run when PRESTO_DEVICE names the device and pass trivially otherwise:
 //!
-//!   VIRTUOSO_DEVICE=emulator-5554 cargo test --test device_flows -- --test-threads=1
+//!   PRESTO_DEVICE=emulator-5554 cargo test --test device_flows -- --test-threads=1
 
 use virtuoso::android::AndroidDevice;
 use virtuoso::flow::parse_flow;
@@ -13,7 +13,7 @@ mod location;
 use location::gps_fix;
 
 fn device() -> Option<AndroidDevice> {
-    let serial = std::env::var("VIRTUOSO_DEVICE").ok()?;
+    let serial = std::env::var("PRESTO_DEVICE").ok()?;
     let mut d = AndroidDevice::connect(&serial).expect("connect");
     d.disable_animations().unwrap();
     Some(d)
@@ -146,7 +146,7 @@ fn open_notifications_pulls_down_the_shade_and_drag_and_drop_runs() {
 #[test]
 fn a_crashed_agent_is_restarted_and_the_command_goes_through() {
     let Some(mut d) = device() else { return };
-    let serial = std::env::var("VIRTUOSO_DEVICE").unwrap();
+    let serial = std::env::var("PRESTO_DEVICE").unwrap();
     let killed = std::process::Command::new("adb").args(["-s", &serial, "shell", "kill -9 $(pidof virtuoso-agent)"]).output().unwrap();
     assert!(killed.status.success(), "{}", String::from_utf8_lossy(&killed.stderr));
     std::thread::sleep(Duration::from_millis(300));
@@ -493,7 +493,7 @@ fn animations_are_off_before_a_connected_device_does_anything() {
     // The agent starts in the background (connecting returns at once): its start turns them
     // off before the first request is answered, and a launch while it starts turns them off
     // itself before the app starts.
-    let Some(serial) = std::env::var("VIRTUOSO_DEVICE").ok() else { return };
+    let Some(serial) = std::env::var("PRESTO_DEVICE").ok() else { return };
     let adb = virtuoso::android::Adb::new(&serial);
     const KEYS: &str = "window_animation_scale transition_animation_scale animator_duration_scale";
     let off = |adb: &virtuoso::android::Adb| adb.shell(&format!("for k in {KEYS}; do settings get global $k; done")).unwrap();
@@ -620,7 +620,7 @@ fn set_location_keeps_the_location_current_for_an_app_that_watches_late() {
     let Some(mut d) = device() else { return };
     virtuoso::device::Device::set_location(&mut d, 45.5017, -73.5673).unwrap();
     std::thread::sleep(Duration::from_secs(5));
-    let (fix, age) = gps_fix(&virtuoso::android::Adb::new(&std::env::var("VIRTUOSO_DEVICE").unwrap()));
+    let (fix, age) = gps_fix(&virtuoso::android::Adb::new(&std::env::var("PRESTO_DEVICE").unwrap()));
     assert_eq!(fix, "45.501700,-73.567300");
     assert!(age < 3.0, "the fix is {age:.1} s old");
 }
@@ -739,7 +739,7 @@ fn a_react_native_field_erased_and_typed_into_on_a_slow_device_keeps_every_chara
 - tapOn:
     id: edit-profile
 "));
-    let serial = std::env::var("VIRTUOSO_DEVICE").unwrap();
+    let serial = std::env::var("PRESTO_DEVICE").unwrap();
     let _load = Load::start(&serial, 16);
     let round = format!("appId: {BENCH_APP}
 ---

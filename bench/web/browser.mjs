@@ -1,19 +1,19 @@
 // The browser a web field drives, and how each code tool launches it: Chrome (the default) or
-// Firefox, by VIRTUOSO_BENCH_WEB_BROWSER (the harness sets it for a Firefox field). Chrome's
+// Firefox, by PRESTO_BENCH_WEB_BROWSER (the harness sets it for a Firefox field). Chrome's
 // launches are the ones each run.mjs had before Firefox; FIREFOX.md says why Firefox's are these.
 // Each function takes the environment, so browser.test.mjs checks them without a browser.
 //
-//   VIRTUOSO_CHROME     the Chrome every tool drives (Chrome for Testing, pinned in CI)
-//   VIRTUOSO_FIREFOX    the Firefox every tool that can drives (a pinned release in CI)
-//   VIRTUOSO_GECKODRIVER  Selenium's geckodriver (pinned in CI; else Selenium Manager finds one)
-//   VIRTUOSO_BENCH_PLAYWRIGHT_FIREFOX=stock  Playwright on VIRTUOSO_FIREFOX over WebDriver BiDi (its
+//   PRESTO_CHROME     the Chrome every tool drives (Chrome for Testing, pinned in CI)
+//   PRESTO_FIREFOX    the Firefox every tool that can drives (a pinned release in CI)
+//   PRESTO_GECKODRIVER  Selenium's geckodriver (pinned in CI; else Selenium Manager finds one)
+//   PRESTO_BENCH_PLAYWRIGHT_FIREFOX=stock  Playwright on PRESTO_FIREFOX over WebDriver BiDi (its
 //     moz-firefox channel) in place of its own Firefox build
 
 const SIZE = { width: 1280, height: 800 };
 
 export function browserName(env = process.env) {
-  const b = (env.VIRTUOSO_BENCH_WEB_BROWSER || 'chrome').toLowerCase();
-  if (b !== 'chrome' && b !== 'firefox') throw new Error(`VIRTUOSO_BENCH_WEB_BROWSER is ${b}: chrome or firefox`);
+  const b = (env.PRESTO_BENCH_WEB_BROWSER || 'chrome').toLowerCase();
+  if (b !== 'chrome' && b !== 'firefox') throw new Error(`PRESTO_BENCH_WEB_BROWSER is ${b}: chrome or firefox`);
   return b;
 }
 
@@ -25,10 +25,10 @@ export const isFirefox = (env = process.env) => browserName(env) === 'firefox';
 // when asked for.
 export function playwrightLaunch(env = process.env) {
   if (!isFirefox(env)) {
-    return { type: 'chromium', options: { channel: env.VIRTUOSO_CHROME ? undefined : 'chrome', executablePath: env.VIRTUOSO_CHROME || undefined, headless: true } };
+    return { type: 'chromium', options: { channel: env.PRESTO_CHROME ? undefined : 'chrome', executablePath: env.PRESTO_CHROME || undefined, headless: true } };
   }
-  if (env.VIRTUOSO_BENCH_PLAYWRIGHT_FIREFOX === 'stock') {
-    return { type: 'firefox', options: { channel: 'moz-firefox', executablePath: env.VIRTUOSO_FIREFOX || undefined, headless: true } };
+  if (env.PRESTO_BENCH_PLAYWRIGHT_FIREFOX === 'stock') {
+    return { type: 'firefox', options: { channel: 'moz-firefox', executablePath: env.PRESTO_FIREFOX || undefined, headless: true } };
   }
   return { type: 'firefox', options: { headless: true } };
 }
@@ -37,7 +37,7 @@ export function playwrightLaunch(env = process.env) {
 export function puppeteerLaunch(env = process.env) {
   if (!isFirefox(env)) {
     return {
-      ...(env.VIRTUOSO_CHROME ? { executablePath: env.VIRTUOSO_CHROME } : { channel: 'chrome' }),
+      ...(env.PRESTO_CHROME ? { executablePath: env.PRESTO_CHROME } : { channel: 'chrome' }),
       headless: true,
       defaultViewport: SIZE,
       args: [`--window-size=${SIZE.width},${SIZE.height}`],
@@ -45,7 +45,7 @@ export function puppeteerLaunch(env = process.env) {
   }
   return {
     browser: 'firefox',
-    ...(env.VIRTUOSO_FIREFOX ? { executablePath: env.VIRTUOSO_FIREFOX } : {}),
+    ...(env.PRESTO_FIREFOX ? { executablePath: env.PRESTO_FIREFOX } : {}),
     headless: true,
     defaultViewport: SIZE,
     args: [`--width=${SIZE.width}`, `--height=${SIZE.height}`],
@@ -61,15 +61,15 @@ export function seleniumFirefox(phone, env = process.env) {
   return {
     args: ['-headless', `--width=${SIZE.width}`, `--height=${SIZE.height}`],
     prefs: phone ? { 'general.useragent.override': phone.userAgent } : {},
-    binary: env.VIRTUOSO_FIREFOX || null,
-    geckodriver: env.VIRTUOSO_GECKODRIVER || null,
+    binary: env.PRESTO_FIREFOX || null,
+    geckodriver: env.PRESTO_GECKODRIVER || null,
     viewport: phone ? { width: phone.width, height: phone.height, devicePixelRatio: phone.scale } : { ...SIZE, devicePixelRatio: undefined },
   };
 }
 
 // Cypress: its --browser (a name, or the path of the binary to drive).
 export function cypressBrowser(env = process.env) {
-  return isFirefox(env) ? env.VIRTUOSO_FIREFOX || 'firefox' : env.VIRTUOSO_CHROME || 'chrome';
+  return isFirefox(env) ? env.PRESTO_FIREFOX || 'firefox' : env.PRESTO_CHROME || 'chrome';
 }
 
 // e2e's web engine: in Chrome it attaches over CDP to the Chrome run.mjs starts; in Firefox

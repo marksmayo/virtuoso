@@ -14,7 +14,7 @@ use std::time::Duration;
 /// The agent, built by build.rs from agent/android.
 pub static AGENT_JAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/virtuoso-agent.jar"));
 /// The agent jar's FNV-1a hash, in its file name on the device and in `--version`.
-pub const AGENT_HASH: &str = env!("VIRTUOSO_AGENT_HASH");
+pub const AGENT_HASH: &str = env!("PRESTO_AGENT_HASH");
 
 const AGENT_PORT: u16 = 7999;
 /// How long the agent may take to say it is listening: on a slow emulator the system can take

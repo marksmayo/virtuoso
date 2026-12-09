@@ -27,7 +27,7 @@ pub struct Line {
 /// The kind a recognised line has in the screen a lookup gets back.
 pub const CLASS: &str = "RecognizedText";
 
-/// Whether text recognition is on, by VIRTUOSO_TEXT_RECOGNITION's value: on unless it is `0`,
+/// Whether text recognition is on, by PRESTO_TEXT_RECOGNITION's value: on unless it is `0`,
 /// `off`, `false` or `no` (any case).
 pub fn enabled(var: Option<&str>) -> bool {
     !var.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))

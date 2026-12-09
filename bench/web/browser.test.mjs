@@ -3,14 +3,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { browserName, cypressBrowser, e2eAttaches, playwrightLaunch, puppeteerLaunch, seleniumFirefox } from './browser.mjs';
 
-const chrome = { VIRTUOSO_CHROME: '/cft/chrome' };
-const firefox = { VIRTUOSO_BENCH_WEB_BROWSER: 'firefox', VIRTUOSO_FIREFOX: '/ff/firefox', VIRTUOSO_GECKODRIVER: '/gd/geckodriver' };
+const chrome = { PRESTO_CHROME: '/cft/chrome' };
+const firefox = { PRESTO_BENCH_WEB_BROWSER: 'firefox', PRESTO_FIREFOX: '/ff/firefox', PRESTO_GECKODRIVER: '/gd/geckodriver' };
 const pixel7 = { width: 412, height: 839, scale: 2.625, userAgent: 'UA' };
 
 test('Chrome unless Firefox is named, and nothing else', () => {
   assert.equal(browserName({}), 'chrome');
-  assert.equal(browserName({ VIRTUOSO_BENCH_WEB_BROWSER: 'Firefox' }), 'firefox');
-  assert.throws(() => browserName({ VIRTUOSO_BENCH_WEB_BROWSER: 'safari' }), /chrome or firefox/);
+  assert.equal(browserName({ PRESTO_BENCH_WEB_BROWSER: 'Firefox' }), 'firefox');
+  assert.throws(() => browserName({ PRESTO_BENCH_WEB_BROWSER: 'safari' }), /chrome or firefox/);
 });
 
 test("Chrome's launches are the ones there were", () => {
@@ -27,7 +27,7 @@ test("Firefox's: the pinned release for every tool that can drive it; Playwright
   // Playwright on its own Firefox build (`playwright install firefox`), the way its users run
   // Firefox; the pinned release over WebDriver BiDi (its moz-firefox channel) only when asked for.
   assert.deepEqual(playwrightLaunch(firefox), { type: 'firefox', options: { headless: true } });
-  assert.deepEqual(playwrightLaunch({ ...firefox, VIRTUOSO_BENCH_PLAYWRIGHT_FIREFOX: 'stock' }), {
+  assert.deepEqual(playwrightLaunch({ ...firefox, PRESTO_BENCH_PLAYWRIGHT_FIREFOX: 'stock' }), {
     type: 'firefox',
     options: { channel: 'moz-firefox', executablePath: '/ff/firefox', headless: true },
   });
@@ -39,7 +39,7 @@ test("Firefox's: the pinned release for every tool that can drive it; Playwright
     args: ['--width=1280', '--height=800'],
   });
   assert.equal(cypressBrowser(firefox), '/ff/firefox');
-  assert.equal(cypressBrowser({ VIRTUOSO_BENCH_WEB_BROWSER: 'firefox' }), 'firefox');
+  assert.equal(cypressBrowser({ PRESTO_BENCH_WEB_BROWSER: 'firefox' }), 'firefox');
   assert.equal(e2eAttaches(firefox), false);
 });
 
@@ -51,7 +51,7 @@ test("Selenium's Firefox: a desktop window, or a phone's viewport, scale and use
     geckodriver: '/gd/geckodriver',
     viewport: { width: 1280, height: 800, devicePixelRatio: undefined },
   });
-  const p = seleniumFirefox(pixel7, { VIRTUOSO_BENCH_WEB_BROWSER: 'firefox' });
+  const p = seleniumFirefox(pixel7, { PRESTO_BENCH_WEB_BROWSER: 'firefox' });
   assert.deepEqual(p.prefs, { 'general.useragent.override': 'UA' });
   assert.deepEqual(p.viewport, { width: 412, height: 839, devicePixelRatio: 2.625 });
   assert.equal(p.binary, null);
