@@ -1,6 +1,6 @@
 # The benchmark
 
-`virtuoso-bench` compares virtuoso, maestro-runner, speedrun, Maestro, Appium, Tester Army's
+`presto-bench` compares Presto, maestro-runner, speedrun, Maestro, Appium, Tester Army's
 e2e and Software Mansion's Argent on the same scenarios and the same device, and awards medals: gold, silver and bronze per metric, Olympic style. Results within
 2% of each other tie (both get the higher medal; the next rank is skipped). A tool with no
 value for a metric — it does not support it, or failed more than half its runs — gets no
@@ -89,7 +89,7 @@ behind the failures that remain.
   stopped, whichever tools the run covers (an agent left by an earlier run, such as Argent's,
   holds the UiAutomation connection and blocks the others), adb forwards removed, Settings' data cleared
   (Android otherwise reopens Settings on the last screen visited), animations back to their
-  defaults (virtuoso and speedrun turn them off; maestro-runner does not by default), portrait,
+  defaults (Presto and speedrun turn them off; maestro-runner does not by default), portrait,
   light mode, home screen.
 - Each tool runs each scenario once unrecorded first (agent install, file caches), then the
   recorded runs. On Android the tools take turns within each iteration so drift spreads across
@@ -102,8 +102,8 @@ behind the failures that remain.
 - Results accumulate across benchmark runs (`--merge-into`). speedrun and maestro-runner keep
   (and every other competitor) keep every batch recorded at their current version and are
   scored on their best: per scenario,
-  the batch with the fastest median, and the lowest memory and CPU medians of any batch. virtuoso
-  is scored on its latest batch only, so a virtuoso regression shows straight away. A new version
+  the batch with the fastest median, and the lowest memory and CPU medians of any batch. Presto
+  is scored on its latest batch only, so a Presto regression shows straight away. A new version
   of a competitor discards its earlier batches.
 
 ## On GitHub Actions, per platform
@@ -114,25 +114,25 @@ anyone can rerun them on the same machines:
 | Workflow | Field | Device | Tools |
 |---|---|---|---|
 | `android-bench.yml` | Android (Linux runner) | Android 16 emulator on KVM, `ubuntu-latest` | all seven, natively |
-| `android-bench-windows.yml` | Android (Windows runner) | Android 16 emulator on WHPX, `windows-latest` | all but speedrun, natively; virtuoso is its native Windows build (its Linux build also runs, in WSL 1, a supplement the README does not score) |
+| `android-bench-windows.yml` | Android (Windows runner) | Android 16 emulator on WHPX, `windows-latest` | all but speedrun, natively; Presto is its native Windows build (its Linux build also runs, in WSL 1, a supplement the README does not score) |
 | `ios-bench.yml` | iOS (macOS runner) | iPhone simulator (newest iOS on the image), `macos-15` | all seven, each in a block of its own |
 
 Each workflow runs one job per group of scenarios (the Settings scenarios together, then each
 app flow alone, or two or three short ones together), every job on its own freshly booted device
 with every tool taking turns on it, so a comparison never spans two machines. The longest jobs
 start first, by each group's minutes in the last full run (`bench/ci/minutes-*.txt`), and a
-failed virtuoso run's debug folder is kept with the job's outputs, for a week. On iOS, a failed
+failed Presto run's debug folder is kept with the job's outputs, for a week. On iOS, a failed
 run is followed by a reboot of the simulator and an unrecorded warm-up of the tool, so nothing
 it left (a system prompt) reaches the next run, whichever tool's it is. A final job merges the
-jobs' results (`virtuoso-bench merge`) and renders the report. `virtuoso-bench readme --field
+jobs' results (`presto-bench merge`) and renders the report. `presto-bench readme --field
 "<name>=<results.json>"...` then writes the README's medal tables and a chart per field into
 `docs/bench/`.
 
 **Each field scores separately.** A performance metric is a medal event of its own in each
 field (Android on a Linux runner, Android on a Windows runner, iOS on a Mac), so a tool that
 wins on one platform and not another shows it. The 56 feature events count once. The charts
-show each tool's time against virtuoso's: the geometric mean, over the scenarios both passed,
-of the tool's time over virtuoso's.
+show each tool's time against Presto's: the geometric mean, over the scenarios both passed,
+of the tool's time over Presto's.
 
 What a field leaves out, and why (the README says so under each field, from the run's
 `PRESTO_BENCH_NOT_MEASURED`):
@@ -155,9 +155,9 @@ What a field leaves out, and why (the README says so under each field, from the 
   edge, which every tool can make. The simulator has no VoiceOver, so Accessibility is checked
   by what it does show.
 - **Agents between runs.** The Android reset stops every tool's on-device agent before each run.
-  On iOS a tool's agent is an XCTest runner, kept up between runs (speedrun's and virtuoso's
+  On iOS a tool's agent is an XCTest runner, kept up between runs (speedrun's and Presto's
   are; starting one through xcodebuild takes most of half a minute), and an idle runner slows
-  whichever tool runs next (virtuoso's navigation took 27.6 s with speedrun's runner up beside
+  whichever tool runs next (Presto's navigation took 27.6 s with speedrun's runner up beside
   it, 21.1 s without). So on iOS each tool runs as a block: every `xcodebuild
   test-without-building` host is stopped first (a host relaunches a stopped runner), then every
   runner on the simulator, then the tool's warm-up starts its own agent and its recorded runs
@@ -170,20 +170,20 @@ rankings much less.
 
 ## Where each tool runs on the reference machine (Windows 11)
 
-speedrun is macOS/Linux only, so it runs in WSL 2. virtuoso's Linux build runs there too, so
+speedrun is macOS/Linux only, so it runs in WSL 2. Presto's Linux build runs there too, so
 the two compare like for like (same OS, same measurement: GNU time inside Linux, which leaves
 out wsl.exe's start-up). maestro-runner runs natively on Windows: its Linux build tests a
 local port before `adb forward` binds it on the Windows side, and WSL's proxy holds every
 port so tested. Native runs are measured through the Windows process handle (peak working set)
-and a job object (CPU time of the whole process tree). The report adds virtuoso's native Windows
+and a job object (CPU time of the whole process tree). The report adds Presto's native Windows
 build against maestro-runner as a supplement, outside the medal tables.
 
 ## Running it
 
 Prerequisites on the reference machine:
 - an emulator (`emulator-5554`);
-- a WSL distribution (`VirtuosoUbuntu`) with GNU time, a Linux adb of the same version as
-  Windows' (talking to the Windows server), and speedrun (v0.2.11) and a Linux virtuoso build
+- a WSL distribution (`PrestoUbuntu`) with GNU time, a Linux adb of the same version as
+  Windows' (talking to the Windows server), and speedrun (v0.2.11) and a Linux Presto build
   under `/opt/bench`;
 - maestro-runner built into `bench/tools/maestro-runner.exe`, with its checkout next to this
   repository (for its `drivers/`);
@@ -195,22 +195,22 @@ Prerequisites on the reference machine:
 - e2e and Argent: `npm install` in `bench/e2e` (e2e 0.22.0, @e2e-dev/mobile 0.12.5) and in
   `bench/argent` (@swmansion/argent 0.31.1).
 
-Build the two virtuoso binaries first, with `sh bench/build.sh`:
+Build the two Presto binaries first, with `sh bench/build.sh`:
 - It builds the native Windows release, which builds the agent.
-- It copies that agent jar to `bench/tools/virtuoso-agent.jar`.
-- It builds the Linux release in WSL with the same jar into `/opt/bench/virtuoso`. That build is
+- It copies that agent jar to `bench/tools/presto-agent.jar`.
+- It builds the Linux release in WSL with the same jar into `/opt/bench/presto`. That build is
   statically linked against musl, non-PIE, and stripped of unwind tables and notes. It needs
   `musl-tools` and `lld` in the distribution (see `docs/install-size-backlog.md`).
-- It checks the Linux binary against its size budget (`crates/virtuoso/tests/size.rs`).
+- It checks the Linux binary against its size budget (`crates/presto/tests/size.rs`).
 - Set `PRESTO_BENCH_WSL` when the distribution has another name.
 
 ```sh
 sh bench/build.sh
-target/release/virtuoso-bench run --iterations 5 --out bench/results/results.json
-target/release/virtuoso-bench report bench/results/results.json --out report/index.html
+target/release/presto-bench run --iterations 5 --out bench/results/results.json
+target/release/presto-bench report bench/results/results.json --out report/index.html
 ```
 
-`--tools virtuoso,speedrun` and `--scenarios navigate,scroll` narrow a run. `--version` is
+`--tools presto,speedrun` and `--scenarios navigate,scroll` narrow a run. `--version` is
 measured on its own, so it is not a scenario.
 
 `report` also rewrites the results section of `README.md`, between the
@@ -219,10 +219,10 @@ medal tables and every performance metric, with the winner in bold. `--readme <p
 a different file, and `--no-readme` leaves the README alone.
 
 Guards against measuring the wrong build:
-- **Newest build:** `virtuoso-windows` runs the most recently built `target/*/release/virtuoso.exe`,
+- **Newest build:** `presto-windows` runs the most recently built `target/*/release/presto.exe`,
   or `PRESTO_WINDOWS_BIN` when that is set.
-- **Same agent:** the run is refused when the virtuoso builds name different agents in
+- **Same agent:** the run is refused when the Presto builds name different agents in
   `--version`. Builds with different agents delete each other's agent jar on the device and
   push their own on every run.
-- **No child processes:** each native run records how many processes it started. A virtuoso
+- **No child processes:** each native run records how many processes it started. A Presto
   run that started more than itself is flagged in the progress output.

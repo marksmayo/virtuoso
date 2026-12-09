@@ -3,11 +3,11 @@
 Sorted by expected gain. Scope: host CPU, host peak memory, and the on-device agent's memory
 and CPU, as the benchmark measures them.
 
-## Where virtuoso stands
+## Where Presto stands
 
 Benchmark medians (all batches in `bench/results/results.json`):
 
-| | virtuoso (Linux, WSL) | virtuoso (Windows) | speedrun | maestro-runner |
+| | Presto (Linux, WSL) | Presto (Windows) | speedrun | maestro-runner |
 |---|---|---|---|---|
 | Host CPU per flow | 8–30 ms | 141–297 ms | 400–1200 ms | ~2000 ms |
 | Host peak RSS, device flow | 6.4–7.1 MB | 7.2–8.1 MB | **5.9 MB** | 22–25 MB |
@@ -16,12 +16,12 @@ Benchmark medians (all batches in `bench/results/results.json`):
 | Install size | 4.9 MB | 4.2 MB | **3.6 MB** | 49 MB |
 
 What the survey found (measured on this machine, 2026-11-02):
-- **The Windows figure is mostly a stale binary.** The bench runs `target/release/virtuoso.exe`
+- **The Windows figure is mostly a stale binary.** The bench runs `target/release/presto.exe`
   (built 2026-11-01 23:55), which predates `adb_wire` and spawns `adb.exe` for every adb
   operation (50–60 ms of job CPU each). The current code against a fake device uses 11–47 ms
   of job CPU per flow and spawns no child process.
 - **Two agent jars.** `target/release` embeds a different agent jar from `target/dev3` and
-  `bench/tools/virtuoso-agent.jar` (which the Linux build uses). The agent start deletes every
+  `bench/tools/presto-agent.jar` (which the Linux build uses). The agent start deletes every
   other build's jar, so the Windows and Linux builds can delete each other's jar and push on
   every iteration (+26 to +45 ms job CPU and extra wall time per run, measured on a fake).
 - **Start-up memory is the dynamic loader and relocations.** A static, non-PIE Linux build
@@ -39,7 +39,7 @@ What the survey found (measured on this machine, 2026-11-02):
 How to measure:
 - Host: `/usr/bin/time -f %M` in WSL; peak working set and job CPU (with `TotalProcesses`) on
   Windows.
-- Device: `cat /proc/$(pidof virtuoso-agent)/status` (`RssAnon`, `Threads`) and `smaps_rollup`
+- Device: `cat /proc/$(pidof presto-agent)/status` (`RssAnon`, `Threads`) and `smaps_rollup`
   for memory; `/proc/<pid>/stat` utime+stime over a fixed flow for CPU, for the agent and for
   the app under test.
 
@@ -50,28 +50,28 @@ that help every flow.
 
 ## Status (2026-11-02)
 
-Items 1–19 are done, each test first. All virtuoso suites pass, including every device test
+Items 1–19 are done, each test first. All Presto suites pass, including every device test
 (run twice), and clippy is clean.
 
 | # | How it was proven | Result |
 |---|---|---|
 | 1 | Bench test: picks the newest `target/*/release` build | the bench no longer runs a stale binary |
 | 2 | `/usr/bin/time` on the Linux build (red: 3972–4132 KB, dynamically linked) | `--version` 2936 KB, invalid flow 3896 KB; binary 5.9 MB, up from 4.9 MB |
-| 3 | Bench test: a run is refused when the virtuoso builds name different agents; `bench/build.sh` builds both with one jar | both builds report the same agent |
+| 3 | Bench test: a run is refused when the Presto builds name different agents; `bench/build.sh` builds both with one jar | both builds report the same agent |
 | 4 | Device test: another build's agent stays, a stale one goes | |
 | 5–7 | Device tests: a 1 s wait for a missing element sent 66 requests (red), now ≤ 20; hiding the keyboard sent 6, now ≤ 4 | the device flow suite went from 101–138 s to 41 s |
 | 8 | Fake-server test of the sync protocol; device tests: a push from memory lands, and a missing agent is pushed and starts | |
-| 9 | CLI test: `--version` names the agent (`virtuoso 0.1.0 (agent …)`) | |
+| 9 | CLI test: `--version` names the agent (`presto 0.1.0 (agent …)`) | |
 | 10 | Measure test: native runs count the processes they started | |
 | 11 | JS test: no engine until a flow uses JavaScript | |
 | 12 | Golden test: a typed parse gives the same elements as the `Value` path | |
 | 13 | Select test: plain text compiles no regex | |
 | 14 | Device test: the subscribed event types are the cache-critical ones | |
-| 15 | CLI test: `virtuoso.exe` does not import winmm.dll (red: it did) | |
+| 15 | CLI test: `presto.exe` does not import winmm.dll (red: it did) | |
 | 16–19 | Device tests: screenshot PNG, text outside the BMP; `agent_memory` measurement (ignored test) | after a screenshot, agent RSS 148–149 MB (was 162), RssAnon 47–48 MB (was 60) |
 
-Check run of both virtuoso builds afterwards (3 iterations, medians, against the earlier
-benchmark's virtuoso medians):
+Check run of both Presto builds afterwards (3 iterations, medians, against the earlier
+benchmark's Presto medians):
 
 | | Before | After |
 |---|---|---|
@@ -85,13 +85,13 @@ Text input took longer in the check run: 5.6–9.8 s against 4.2 s before. speed
 by a similar share on the same emulator at the same time (6.3–7.8 s against its best of
 5.4 s). The slow part, the first `type` waiting for input focus, is just as slow with the
 event filter (14) removed. Nothing else changed in typing. So the emulator had slowed and
-virtuoso had not regressed; a full benchmark rerun on a freshly booted emulator will confirm.
+Presto had not regressed; a full benchmark rerun on a freshly booted emulator will confirm.
 
 ## The list
 
 | # | Improvement | Where | Expected gain | Risk | Red/green |
 |---|---|---|---|---|---|
-| 1 | Benchmark the current build: point `virtuoso-windows` at the freshly built binary (or rebuild `target/release`) before every run | `virtuoso-bench/src/main.rs:33`, `docs/benchmark.md` | W CPU 141–297 → 11–47 ms *(m)* | Zero | Bench test: the tool path is the newest build; `strings` finds `host:transport:` |
+| 1 | Benchmark the current build: point `presto-windows` at the freshly built binary (or rebuild `target/release`) before every run | `presto-bench/src/main.rs:33`, `docs/benchmark.md` | W CPU 141–297 → 11–47 ms *(m)* | Zero | Bench test: the tool path is the newest build; `strings` finds `host:transport:` |
 | 2 | Static glibc + non-PIE + fat LTO for the Linux release (`--target x86_64-unknown-linux-gnu`, `+crt-static`, `relocation-model=static`) | `.cargo/config.toml`, `Cargo.toml:12` | L RSS −1.0 to −1.3 MB at start-up and in every flow *(m)*; binary +1.0 MB | Low (no ASLR for the exe; std uses no NSS here) | `/usr/bin/time` `--version` ≤ 2900 KB; `file` says statically linked |
 | 3 | Build Linux and Windows with the same agent jar (`PRESTO_AGENT_JAR`) for the bench | `docs/benchmark.md`, bench build steps | W 26–45 ms CPU per run *(m)*, plus a push's wall time; L similar *(g)* | Zero | Both `--version` builds report the same jar hash (see 9) |
 | 4 | Stop deleting other builds' agent jars on every start (keep them, or delete only old ones) | `android.rs:244` | Same as 3 whenever two builds share a device | Low (15 KB per jar on device) | Device test: start A, B, A; the third start does not push |
@@ -100,7 +100,7 @@ virtuoso had not regressed; a full benchmark rerun on a freshly booted emulator 
 | 7 | Event-gated `windows` waits: `wait_for_app` and `hide_keyboard` wait on the agent for the condition instead of polling every 10 ms | `android_device.rs:238-254,424-437`, `Screen.java:67` | ~90% of those calls *(g)*; host W 3–6 ms on input *(g)* | Low (old op kept) | Device test: keyboard hides; round trips in a `PRESTO_DEBUG` trace |
 | 8 | Push the agent jar over adb wire `sync:` from memory (no temp file, no `adb.exe`) | `adb_wire.rs`, `android.rs:250-254` | W ~50 ms CPU per push *(m: spawn cost)* | Low (falls back to `adb push`) | Fake-server test; job `TotalProcesses` = 1 on a fresh device |
 | 9 | Put the agent jar hash and git hash in `--version`; the bench checks the binary matches the tree | `main.rs:22`, `build.rs` | Enabler: catches 1 and 3 | Zero | CLI test: `--version` contains the jar hash |
-| 10 | Record the job's `TotalProcesses` per run and flag virtuoso runs that spawned children | `virtuoso-bench/src/measure.rs:175` | Enabler: catches spawn regressions | Zero | Unit test on the record field |
+| 10 | Record the job's `TotalProcesses` per run and flag Presto runs that spawned children | `presto-bench/src/measure.rs:175` | Enabler: catches spawn regressions | Zero | Unit test on the record field |
 | 11 | Create QuickJS on first use (`OnceCell`); queue `set_var` until then | `js.rs:28-50`, `runner.rs:102,142-156` | RSS −350 to −650 KB per device flow *(m 147 KB heap + g code pages)*; CPU ~1 ms *(m)* | Low | Test: a flow with no `${}` never builds the engine |
 | 12 | Parse screen replies into typed `Deserialize` structs instead of a `Value` tree | `agent.rs:26-36`, `android_device.rs:222`, `screen.rs:107-140` | RSS −190 to −260 KB per read of 250 nodes *(m)*; CPU 169 → 51 µs per 16 KB dump *(m)* | Low (defaults must match) | Golden test: same `ScreenTree` from the same JSON |
 | 13 | Literal fast path in `Pattern`: no regex compile when the pattern has no metacharacters | `select.rs:24-27` | RSS −340 KB transient per new plain selector *(m)*; CPU ~0.2 ms each *(m)* | Low (rare Unicode case folding) | Select tests incl. a Unicode case; probe shows ~0 bytes |

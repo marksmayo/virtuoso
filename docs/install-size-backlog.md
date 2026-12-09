@@ -1,12 +1,12 @@
 # Install size backlog
 
 Sorted by expected gain. Install size is what the benchmark counts: the size on disk of the
-`virtuoso` binary, with the agent jar embedded in it. speedrun is 3,636,152 B (3.47 MiB), a
+`presto` binary, with the agent jar embedded in it. speedrun is 3,636,152 B (3.47 MiB), a
 dynamically linked glibc binary, so its libc is not counted.
 
 ## Status (2026-11-03)
 
-Done, test first. `crates/virtuoso/tests/size.rs` holds a budget for each OS: before each item
+Done, test first. `crates/presto/tests/size.rs` holds a budget for each OS: before each item
 the budget was set one byte under the current size (red), and the item had to shrink the binary
 to pass (green). The Linux checks run in WSL against the installed binary from
 `bench/build.sh`. Every item that could change behaviour also has its own test (regex
@@ -61,14 +61,14 @@ Linux, measured in WSL in this order (bytes):
 | 25 | No build id, notes or comments | 2,232,080 | −416 |
 | 34 | Build paths taken out of panic messages | 2,229,392 | −2,688 |
 
-Changes a user can see: help text and argument errors come from virtuoso's own parser; flow
+Changes a user can see: help text and argument errors come from Presto's own parser; flow
 error messages show values inline (`[a, b]`); `\p{…}` classes in selectors match as plain
 text; scripts no longer have Proxy, typed arrays, BigInt or WeakRef; JSON reports are
 written compact; bounds print as `[0,10][100,50]`.
 
 ## Where the bytes go
 
-Baselines (2026-11-02): Windows `virtuoso.exe` 4,190,208 B. Linux, statically linked glibc as
+Baselines (2026-11-02): Windows `presto.exe` 4,190,208 B. Linux, statically linked glibc as
 `bench/build.sh` builds it, 5,883,888 B. Measured with cargo-bloat (`.text`) and section sizes:
 
 | Area | Windows | Linux |
@@ -76,7 +76,7 @@ Baselines (2026-11-02): Windows `virtuoso.exe` 4,190,208 B. Linux, statically li
 | Regex stack (regex-automata, regex-syntax, aho-corasick, fancy-regex, memchr) and its Unicode tables | 743 KB | 770 KB |
 | QuickJS (C) | 610 KB | ~630 KB |
 | std | 619 KB | 663 KB |
-| virtuoso's own code | 482 KB | 480 KB |
+| Presto's own code | 482 KB | 480 KB |
 | clap | 314 KB | 303 KB |
 | serde_yaml + unsafe-libyaml | 136 KB | 134 KB |
 | serde_json | 84 KB | 87 KB |
@@ -101,9 +101,9 @@ as well as their test.
 | 1 | Static **musl** instead of static glibc for the Linux release | `bench/build.sh` (`--target x86_64-unknown-linux-musl`; install musl-tools) | **−1229 (m)** | — | Low–medium: musl's malloc may be slower (bench CPU and timings); RSS fell (lint 4.6 → 2.7–3.0 MB) | Size-budget test (below); full bench |
 | 2 | `opt-level = "z"` for everything | `Cargo.toml` `[profile.release]` | −1136 (m) | −1110 (m) | Functionally zero; may slow selectors and JSON (bench) | Bench timings |
 | 3 | Alt to 2: `opt-level = "s"` for everything | same | −1024 (m) | −933 (m) | As 2 | Bench timings |
-| 4 | Dependencies at `"z"`, virtuoso's own code at 3 | `[profile.release.package."*"] opt-level = "z"` | −765 (m) | −704 (m) | Low: the hot code is ours and the regex engine | Bench timings |
+| 4 | Dependencies at `"z"`, Presto's own code at 3 | `[profile.release.package."*"] opt-level = "z"` | −765 (m) | −704 (m) | Low: the hot code is ours and the regex engine | Bench timings |
 | 5 | Alt to 4: dependencies at `"s"` | same | −727 (m) | −622 (m) | Low | Bench timings |
-| 6 | Trim regex features: fancy-regex `default-features = false, features = ["std"]`, regex-automata with only `unicode-case`, `unicode-perl`, `unicode-word-boundary` | `crates/virtuoso/Cargo.toml` | −612 (m) | −595 (m) | Low: `\b`, `\w`, `(?i)` on accented text, lookarounds and backreferences keep working; `\p{…}` classes stop compiling and fall back to a literal match (`unicode-gencat` keeps `\p{L}` for +55 KB). **`unicode-word-boundary` is required:** without it any `\b` pattern panics in fancy-regex | Select tests for `\b`, `(?i)Ä`, `\w` with accents, lookbehind, backreference, `\p{L}` |
+| 6 | Trim regex features: fancy-regex `default-features = false, features = ["std"]`, regex-automata with only `unicode-case`, `unicode-perl`, `unicode-word-boundary` | `crates/presto/Cargo.toml` | −612 (m) | −595 (m) | Low: `\b`, `\w`, `(?i)` on accented text, lookarounds and backreferences keep working; `\p{…}` classes stop compiling and fall back to a literal match (`unicode-gencat` keeps `\p{L}` for +55 KB). **`unicode-word-boundary` is required:** without it any `\b` pattern panics in fancy-regex | Select tests for `\b`, `(?i)Ä`, `\w` with accents, lookbehind, backreference, `\p{L}` |
 | 7 | Alt to 6: drop only regex `perf` (keep all Unicode) | same | −376 (m) | −358 (m) | Zero–low: short anchored patterns gain nothing from prefilters | Select tests; bench |
 | 8 | Alt to 6: trim Unicode but keep `perf` | same | −273 (m) | −273 (m) | Low | As 6 |
 | 9 | Strip `.eh_frame`/`.eh_frame_hdr` from the Linux binary after linking | `bench/build.sh` (`objcopy --remove-section …`) | −360 (m) | — | Low–medium: no backtraces; check a forced panic still exits cleanly | Panic smoke test |
@@ -112,7 +112,7 @@ as well as their test.
 | 12 | Build loopback addresses as `SocketAddr` instead of resolving `"127.0.0.1"` (drops glibc's `getaddrinfo`, NSS and dlopen) | `main.rs:281`, `main.rs:344` | −143 (m) | −6.5 (m) | Zero | Test that the Linux release binary has no `getaddrinfo` |
 | 13 | Compile QuickJS without unwind tables (`-fno-asynchronous-unwind-tables -fno-unwind-tables`) | `CFLAGS_x86_64_unknown_linux_gnu` in `bench/build.sh` | −85 (m) | — | Low: panic=abort, nothing unwinds through C | `tests/js.rs` |
 | 14 | Identical-code folding on Linux (`-C link-arg=-Wl,--icf=all`, rust-lld) | `bench/build.sh` RUSTFLAGS | −71 (m) | already on | Low: nothing relies on function-pointer identity | Full test suite |
-| 15 | clap with only `std`, `derive`, `help` | `crates/virtuoso/Cargo.toml` | −63 (m) | −82 (m) | Low–medium: terser usage errors | CLI tests |
+| 15 | clap with only `std`, `derive`, `help` | `crates/presto/Cargo.toml` | −63 (m) | −82 (m) | Low–medium: terser usage errors | CLI tests |
 | 16 | Alt to 15: clap without `color` and `suggestions` | same | −22 (m) | −42 (m) | Zero–low: no "did you mean" | CLI tests |
 | 17 | QuickJS with only the intrinsics flows use (Date, Eval, RegExp, JSON, Map/Set, Promise) | `js.rs` `Context::full` → `Context::custom` | −68 (m) | −15.5 (m) | Low: scripts using Proxy, typed arrays, BigInt or WeakRef break | JS test of what stays; document what goes |
 | 18 | A small value printer for flow error messages instead of the YAML emitter | `flow.rs:690` `show()` | −43 (m) | −40 (m) | Low: error wording changes | Flow parse error-message tests |
@@ -135,7 +135,7 @@ as well as their test.
 | 35 | fancy-regex 0.14 → 0.19 | `Cargo.toml` | −1.5 (m) | −1.5 (m) | Low | Select tests |
 | 36 | Drop the base64 crate (one use, the MCP screenshot) | `mcp.rs:68` | −1.3 (m) | −1.4 (m) | Zero | MCP screenshot test |
 | 37 | Minify the HTML report's CSS | `report.rs` | ~−1 (g) | ~−1 (g) | Zero | Report tests |
-| 38 | Drop rquickjs `classes` and `properties` features (no code uses them) | `crates/virtuoso/Cargo.toml:25` | 0…−2 (g) | 0…−2 (g) | Zero | Build and JS tests |
+| 38 | Drop rquickjs `classes` and `properties` features (no code uses them) | `crates/presto/Cargo.toml:25` | 0…−2 (g) | 0…−2 (g) | Zero | Build and JS tests |
 
 ### Measured combinations
 
@@ -159,7 +159,7 @@ cost in speed.
 ### A red/green guard for every item
 
 Add a test that runs only in release builds (`#[cfg(not(debug_assertions))]`). It asserts
-that `metadata(env!("CARGO_BIN_EXE_virtuoso")).len()` is under a budget for the OS, and it
+that `metadata(env!("CARGO_BIN_EXE_presto")).len()` is under a budget for the OS, and it
 runs with `cargo test --release`. Each item lowers the budget, so the test fails first and
 passes once the change is in. Item 12 also gets a check that the Linux binary contains no
 `getaddrinfo`.
@@ -172,7 +172,7 @@ passes once the change is in. Item 12 also gets a check that the Linux binary co
 - png 0.18: +19 KB.
 - PNG `Compression::Fast`: 0; both encoder paths stay linked.
 - QuickJS at `"z"` instead of `"s"`: identical.
-- `opt-level = "s"` for virtuoso's own code only: −297 KB on Windows but +402 KB on Linux.
+- `opt-level = "s"` for Presto's own code only: −297 KB on Windows but +402 KB on Linux.
 - Recompressing the agent jar: it is already deflated (31 KB of dex to 16.8 KB).
 - `d8 --release`: already used.
 

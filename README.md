@@ -1,4 +1,4 @@
-# virtuoso
+# Presto
 
 [![CI](https://github.com/marksmayo/virtuoso/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/marksmayo/virtuoso/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -13,7 +13,7 @@ clock, and reading the accessibility/DOM tree without screenshots.
 
 ### At a glance (Android on Linux CI, median of 5 runs)
 
-| Metric | Maestro (JVM) | maestro-runner (Go) | speedrun | **virtuoso (Rust)** |
+| Metric | Maestro (JVM) | maestro-runner (Go) | speedrun | **Presto (Rust)** |
 |---|---:|---:|---:|---:|
 | **Install size** | 361.5 MB | 49.5 MB | 3.7 MB | **2.2 MB** |
 | **One-command flow (connect + run)** | 13.54 s | 3.47 s | 1.32 s | **0.47 s** |
@@ -34,22 +34,22 @@ appId: com.example.app
 ```
 
 ```sh
-virtuoso test flows/                                   # a folder, as `maestro test` takes it
-virtuoso test login.yaml -e PASSWORD=secret --format junit --output report.xml
-virtuoso --device emulator-5554,emulator-5556 test flows/ --shard-split 2
-virtuoso lint flows/                                   # check flows without a device
-virtuoso hierarchy                                     # what is on screen now
-virtuoso test flows/ --app-file app.apk --video --format allure
-virtuoso test flows/ --continuous                      # run again on every change
-virtuoso --auto-start-emulator test flows/             # boot an AVD when nothing is connected
-virtuoso --platform web test web-flows/                # a headless Chrome (url: in the flow)
-virtuoso --platform web --emulate pixel-7 test web-flows/  # the same, as a phone (size, touch, UA)
-virtuoso --platform web --device firefox --emulate pixel-7 test web-flows/  # Firefox as the phone
-virtuoso --platform web --device android test web-flows/  # Chrome on an Android device, over adb
-virtuoso session start --app com.example.app           # drive an app a command at a time:
-virtuoso do launchApp 'tapOn: Sign in' && virtuoso look  #   run commands, read the screen
-virtuoso session save flows/sign-in.yaml               #   the commands that passed, as a flow
-virtuoso doctor | virtuoso latency | virtuoso skills       # toolchain check, agent round trips, AI skill
+presto test flows/                                   # a folder, as `maestro test` takes it
+presto test login.yaml -e PASSWORD=secret --format junit --output report.xml
+presto --device emulator-5554,emulator-5556 test flows/ --shard-split 2
+presto lint flows/                                   # check flows without a device
+presto hierarchy                                     # what is on screen now
+presto test flows/ --app-file app.apk --video --format allure
+presto test flows/ --continuous                      # run again on every change
+presto --auto-start-emulator test flows/             # boot an AVD when nothing is connected
+presto --platform web test web-flows/                # a headless Chrome (url: in the flow)
+presto --platform web --emulate pixel-7 test web-flows/  # the same, as a phone (size, touch, UA)
+presto --platform web --device firefox --emulate pixel-7 test web-flows/  # Firefox as the phone
+presto --platform web --device android test web-flows/  # Chrome on an Android device, over adb
+presto session start --app com.example.app           # drive an app a command at a time:
+presto do launchApp 'tapOn: Sign in' && presto look  #   run commands, read the screen
+presto session save flows/sign-in.yaml               #   the commands that passed, as a flow
+presto doctor | presto latency | presto skills       # toolchain check, agent round trips, AI skill
 ```
 
 ## What it supports
@@ -96,15 +96,15 @@ running. What a page has no use for (the volume keys, notifications, media) is n
   the simulator's (shared) network, sends the screen in the same node format, and answers taps,
   drags, keys and text through XCUITest; the host does the rest with `xcrun simctl` (links,
   location, permissions, media, dark mode, video, clipboard, keychain).
-- The web has no agent: virtuoso drives Chrome over its DevTools Protocol, on a WebSocket client
+- The web has no agent: Presto drives Chrome over its DevTools Protocol, on a WebSocket client
   of its own (`websocket`, `chrome`). The screen is one script run in the page (`web_screen.js`);
   a settle waits on a second, installed before each page's own scripts (`web_tracker.js`), that
   knows the last DOM change, the requests in flight, the short timers and the animations running.
-- `crates/virtuoso` — the host: flow parser (`flow`), selector matching (`select`), the runner
+- `crates/presto` — the host: flow parser (`flow`), selector matching (`select`), the runner
   (`runner`, against a `Device` trait), the Android device (`android`, `android_device`), the
   iOS simulator (`ios`), the web (`web`),
   JavaScript (`js`), suites (`workspace`), reports (`report`) and the CLI (`main`).
-- `crates/virtuoso-bench` — the benchmark harness and the HTML medal report.
+- `crates/presto-bench` — the benchmark harness and the HTML medal report.
 
 ## Building
 
@@ -112,14 +112,14 @@ You need Rust, a JDK (17+) and the Android SDK (`ANDROID_HOME`, with a platform 
 build-tools). Then:
 
 ```sh
-cargo build --release          # target/release/virtuoso, agent included
+cargo build --release          # target/release/presto, agent included
 ```
 
 Without a JDK or SDK the binary builds with no agent and refuses Android devices.
 `PRESTO_AGENT_JAR=<path>` embeds an agent built elsewhere (cross builds).
 
 For iOS, nothing more at build time: on a Mac with Xcode, the first `--platform ios` run
-builds the iOS agent for the simulator (about a minute) into `~/Library/Caches/virtuoso` and
+builds the iOS agent for the simulator (about a minute) into `~/Library/Caches/presto` and
 keeps it until the agent changes. `PRESTO_IOS_AGENT=<path>` uses one built elsewhere (its
 `.xctestrun`). The agent's Xcode project is generated from `agent/ios/project.yml` with
 XcodeGen and committed; CI checks the two match.
@@ -127,49 +127,49 @@ XcodeGen and committed; CI checks the two match.
 ## Tests
 
 Every feature was built test first (red, then green). Most tests need no device: the runner
-runs against a scripted `FakeDevice` (`crates/virtuoso/src/testing.rs`), the parser and
+runs against a scripted `FakeDevice` (`crates/presto/src/testing.rs`), the parser and
 selectors against literals. Tests that need a real device or emulator pass trivially unless
 `PRESTO_DEVICE` names one:
 
 ```sh
 cargo test --workspace                                            # no device needed
-PRESTO_DEVICE=emulator-5554 cargo test -p virtuoso -- --test-threads=1   # also on a device
+PRESTO_DEVICE=emulator-5554 cargo test -p presto -- --test-threads=1   # also on a device
 ```
 
 The iOS tests need a booted simulator with the fixture app (`agent/ios/Fixture`) installed:
-`PRESTO_IOS_DEVICE=<udid> cargo test -p virtuoso --test device_ios --test ios_flows --
+`PRESTO_IOS_DEVICE=<udid> cargo test -p presto --test device_ios --test ios_flows --
 --test-threads=1`. GitHub Actions runs them on a macOS runner for every push
-(`.github/workflows/ios.yml`): it boots a simulator, builds the fixture app, and lets virtuoso
+(`.github/workflows/ios.yml`): it boots a simulator, builds the fixture app, and lets Presto
 build its agent as it would on any Mac.
 
 `PRESTO_DEBUG=1` traces every agent call with its time.
 
 The host-side hot paths (flow parsing, screen replies, selectors, `${...}` expansion, PNG
-decode/compare) have micro-benchmarks in `crates/virtuoso-benches/benches/core.rs`, tracked on every
+decode/compare) have micro-benchmarks in `crates/presto-benches/benches/core.rs`, tracked on every
 push and pull request by [CodSpeed](https://app.codspeed.io/marksmayo/virtuoso)
 (`.github/workflows/codspeed.yml`):
 
 ```sh
-cargo bench -p virtuoso --bench core
+cargo bench -p presto --bench core
 ```
 
 ## Benchmark
 
-`virtuoso-bench` runs the same flows with each tool — virtuoso, maestro-runner, speedrun,
+`presto-bench` runs the same flows with each tool — Presto, maestro-runner, speedrun,
 Maestro, Appium, Tester Army's e2e and Software Mansion's Argent — resets the device before
-every run, and writes a results file; `virtuoso-bench report` turns it into a self-contained
+every run, and writes a results file; `presto-bench report` turns it into a self-contained
 HTML page with the medal tables. Three sets of flows: `bench/flows` against Android's Settings
 app, speedrun's own benchmark app, and Tester Army's mobile benchmark app (`bench/tam-flows`).
 See [docs/benchmark.md](docs/benchmark.md) for the metrics and how to run it.
 
 ```sh
-cargo build --release -p virtuoso -p virtuoso-bench
-target/release/virtuoso-bench run --iterations 5 --out bench/results/results.json
-target/release/virtuoso-bench report bench/results/results.json --out report/index.html
+cargo build --release -p presto -p presto-bench
+target/release/presto-bench run --iterations 5 --out bench/results/results.json
+target/release/presto-bench report bench/results/results.json --out report/index.html
 ```
 
 The results below (between the `benchmark` markers) come from GitHub Actions runs, one field per
-platform and host, every tool measured together on the same device: `virtuoso-bench readme
+platform and host, every tool measured together on the same device: `presto-bench readme
 --field <name>=<results.json>... --charts docs/bench` writes them and their charts. A metric is
 a medal event of its own in each field, so a tool that wins on one platform and loses on another
 shows it.
@@ -177,13 +177,13 @@ shows it.
 ### Latest results
 
 <!-- benchmark:start -->
-Each of the 185 performance events and 55 features is a medal event. A performance metric is an event of its own on each platform and host (Android (Linux runner), Android (Windows runner), iOS (macOS runner)), so a tool that wins on one and not another shows it. Written by `virtuoso-bench readme`, from GitHub Actions runs.
+Each of the 185 performance events and 55 features is a medal event. A performance metric is an event of its own on each platform and host (Android (Linux runner), Android (Windows runner), iOS (macOS runner)), so a tool that wins on one and not another shows it. Written by `presto-bench readme`, from GitHub Actions runs.
 
 **Overall**
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 205 | 13 | 1 | 219 |
+| [presto](https://github.com/marksmayo/virtuoso) | 205 | 13 | 1 | 219 |
 | [speedrun](https://github.com/hubastard/speedrun) | 42 | 77 | 9 | 128 |
 | [maestro-runner](https://github.com/devicelab-dev/maestro-runner) | 36 | 27 | 55 | 118 |
 | [maestro](https://github.com/mobile-dev-inc/maestro) | 27 | 5 | 9 | 41 |
@@ -195,7 +195,7 @@ Each of the 185 performance events and 55 features is a medal event. A performan
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 160 | 13 | 1 | 174 |
+| [presto](https://github.com/marksmayo/virtuoso) | 160 | 13 | 1 | 174 |
 | [speedrun](https://github.com/hubastard/speedrun) | 20 | 76 | 7 | 103 |
 | [argent](https://github.com/software-mansion/argent) | 8 | 29 | 37 | 74 |
 | [maestro](https://github.com/mobile-dev-inc/maestro) | 4 | 2 | 5 | 11 |
@@ -211,7 +211,7 @@ emulator-5554: sdk_gphone64_x86_64 Android 16 (API 36), x86_64 emulator, softwar
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 59 | 1 | 0 | 60 |
+| [presto](https://github.com/marksmayo/virtuoso) | 59 | 1 | 0 | 60 |
 | [speedrun](https://github.com/hubastard/speedrun) | 5 | 51 | 1 | 57 |
 | [argent](https://github.com/software-mansion/argent) | 3 | 1 | 5 | 9 |
 | [maestro](https://github.com/mobile-dev-inc/maestro) | 3 | 0 | 0 | 3 |
@@ -223,7 +223,7 @@ emulator-5554: sdk_gphone64_x86_64 Android 16 (API 36), x86_64 emulator, softwar
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | maestro-runner | speedrun | virtuoso | maestro | appium | e2e | argent |
+| Metric | maestro-runner | speedrun | presto | maestro | appium | e2e | argent |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Install size | 49.5 MB | 3.7 MB | **2.4 MB** | 396.3 MB | 147.7 MB | 42.8 MB | 243.9 MB |
 | CLI start (--version) | 13 ms | 3 ms | **3 ms** | 2953 ms | 736 ms | 43 ms | 49 ms |
@@ -298,11 +298,11 @@ emulator-5554: sdk_gphone64_x86_64 Android 16 (API 36), x86_64 emulator, softwar
 
 Not measured: speedrun, which runs on Linux and macOS only, so here in WSL: under WSL 1 it finds no flows, and WSL 2 cannot reach the emulator's adb-forwarded ports on GitHub's Windows runners (mirrored networking is unsupported there).
 
-virtuoso here is its native Windows build, as every other tool here runs natively; its Linux build, run in WSL, is not scored.
+presto here is its native Windows build, as every other tool here runs natively; its Linux build, run in WSL, is not scored.
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 59 | 1 | 1 | 61 |
+| [presto](https://github.com/marksmayo/virtuoso) | 59 | 1 | 1 | 61 |
 | [argent](https://github.com/software-mansion/argent) | 3 | 25 | 17 | 45 |
 | [maestro](https://github.com/mobile-dev-inc/maestro) | 1 | 1 | 3 | 5 |
 | [maestro-runner](https://github.com/devicelab-dev/maestro-runner) | 0 | 21 | 16 | 37 |
@@ -313,7 +313,7 @@ virtuoso here is its native Windows build, as every other tool here runs nativel
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | maestro-runner | virtuoso | maestro | appium | e2e | argent |
+| Metric | maestro-runner | presto | maestro | appium | e2e | argent |
 |---|---:|---:|---:|---:|---:|---:|
 | Install size | 59.0 MB | **2.4 MB** | 396.3 MB | 129.8 MB | 41.4 MB | 238.8 MB |
 | CLI start (--version) | 24 ms | **9 ms** | 3562 ms | 1395 ms | 98 ms | 97 ms |
@@ -388,7 +388,7 @@ bench (iOS 26.2 simulator); GitHub macos-26 runner (Apple Silicon, 3 vCPU, 7 GB)
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 42 | 11 | 0 | 53 |
+| [presto](https://github.com/marksmayo/virtuoso) | 42 | 11 | 0 | 53 |
 | [speedrun](https://github.com/hubastard/speedrun) | 15 | 25 | 6 | 46 |
 | [argent](https://github.com/software-mansion/argent) | 2 | 3 | 15 | 20 |
 | [e2e](https://github.com/tester-army/e2e) | 1 | 2 | 11 | 14 |
@@ -400,7 +400,7 @@ bench (iOS 26.2 simulator); GitHub macos-26 runner (Apple Silicon, 3 vCPU, 7 GB)
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | maestro-runner | speedrun | virtuoso | maestro | appium | e2e | argent |
+| Metric | maestro-runner | speedrun | presto | maestro | appium | e2e | argent |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Install size | 48.7 MB | 4.9 MB | **2.4 MB** | 396.3 MB | 122.1 MB | 41.6 MB | 239.5 MB |
 | CLI start (--version) | 20 ms | 7 ms | **6 ms** | 3309 ms | 875 ms | 101 ms | 110 ms |
@@ -469,11 +469,11 @@ bench (iOS 26.2 simulator); GitHub macos-26 runner (Apple Silicon, 3 vCPU, 7 GB)
 
 ## Web benchmark
 
-virtuoso also drives web pages (`--platform web`: Chrome, headless), and has a benchmark of its
+Presto also drives web pages (`--platform web`: Chrome, headless), and has a benchmark of its
 own there: Tester Army's web benchmark app (`tester-army/e2e`, `apps/web-benchmark`, served from
 the same pinned commit as the mobile one), 34 flows in `bench/web-flows` in Maestro's syntax
 (eight of its scenarios left out, each with its reason in `bench/web-flows/README.md`: a canvas,
-hover, a file download and the like have no Maestro command). The field is virtuoso and Maestro,
+hover, a file download and the like have no Maestro command). The field is Presto and Maestro,
 which run the flows as written, against Playwright, Puppeteer, Selenium, Cypress and Tester
 Army's e2e, each running its own port of every flow (`bench/web/<tool>`), written the way a user
 of that tool writes it. Every tool drives the same Chrome for Testing build, headless, in a
@@ -487,13 +487,13 @@ whose scrolls never find their element, or whose list rebuilds under its tap). I
 not the pinned one.
 
 <!-- benchmark-web:start -->
-Each of the 126 performance events is a medal event. A performance metric is an event of its own on each platform and host (Chrome (Linux runner), Chrome (Windows runner), Chrome (macOS runner)), so a tool that wins on one and not another shows it. Written by `virtuoso-bench readme`, from GitHub Actions runs.
+Each of the 126 performance events is a medal event. A performance metric is an event of its own on each platform and host (Chrome (Linux runner), Chrome (Windows runner), Chrome (macOS runner)), so a tool that wins on one and not another shows it. Written by `presto-bench readme`, from GitHub Actions runs.
 
 **Performance**
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 123 | 0 | 1 | 124 |
+| [presto](https://github.com/marksmayo/virtuoso) | 123 | 0 | 1 | 124 |
 | [playwright](https://github.com/microsoft/playwright) | 8 | 35 | 43 | 86 |
 | [puppeteer](https://github.com/puppeteer/puppeteer) | 6 | 70 | 28 | 104 |
 | [selenium](https://github.com/SeleniumHQ/selenium) | 6 | 19 | 45 | 70 |
@@ -509,7 +509,7 @@ Chrome for Testing 158.0.8127.88, headless, 1280 x 800; GitHub Linux runner.
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 41 | 0 | 0 | 41 |
+| [presto](https://github.com/marksmayo/virtuoso) | 41 | 0 | 0 | 41 |
 | [playwright](https://github.com/microsoft/playwright) | 3 | 5 | 24 | 32 |
 | [puppeteer](https://github.com/puppeteer/puppeteer) | 2 | 33 | 2 | 37 |
 | [selenium](https://github.com/SeleniumHQ/selenium) | 2 | 1 | 18 | 21 |
@@ -521,7 +521,7 @@ Chrome for Testing 158.0.8127.88, headless, 1280 x 800; GitHub Linux runner.
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | maestro | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | maestro | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Install size | **3.0 MB** | 396.3 MB | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 73.6 MB |
 | CLI start (--version) | **1 ms** | 1098 ms | 247 ms | 103 ms | 72 ms | 23 ms | 24 ms |
@@ -576,7 +576,7 @@ Chrome for Testing 158.0.8127.88, headless, 1280 x 800; GitHub Windows runner.
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 41 | 0 | 1 | 42 |
+| [presto](https://github.com/marksmayo/virtuoso) | 41 | 0 | 1 | 42 |
 | [playwright](https://github.com/microsoft/playwright) | 2 | 28 | 9 | 39 |
 | [puppeteer](https://github.com/puppeteer/puppeteer) | 2 | 12 | 17 | 31 |
 | [selenium](https://github.com/SeleniumHQ/selenium) | 2 | 2 | 11 | 15 |
@@ -588,7 +588,7 @@ Chrome for Testing 158.0.8127.88, headless, 1280 x 800; GitHub Windows runner.
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | maestro | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | maestro | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Install size | **2.5 MB** | 396.3 MB | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 78.4 MB |
 | CLI start (--version) | **5 ms** | 1531 ms | 321 ms | 178 ms | 125 ms | 43 ms | 42 ms |
@@ -643,7 +643,7 @@ Chrome for Testing 158.0.8127.88, headless, 1280 x 800; GitHub macOS runner.
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 41 | 0 | 0 | 41 |
+| [presto](https://github.com/marksmayo/virtuoso) | 41 | 0 | 0 | 41 |
 | [playwright](https://github.com/microsoft/playwright) | 3 | 2 | 10 | 15 |
 | [puppeteer](https://github.com/puppeteer/puppeteer) | 2 | 25 | 9 | 36 |
 | [selenium](https://github.com/SeleniumHQ/selenium) | 2 | 16 | 16 | 34 |
@@ -655,7 +655,7 @@ Chrome for Testing 158.0.8127.88, headless, 1280 x 800; GitHub macOS runner.
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | maestro | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | maestro | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Install size | **2.4 MB** | 396.3 MB | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 66.6 MB |
 | CLI start (--version) | **4 ms** | 1313 ms | 306 ms | 137 ms | 95 ms | 40 ms | 42 ms |
@@ -706,14 +706,14 @@ Chrome for Testing 158.0.8127.88, headless, 1280 x 800; GitHub macOS runner.
 ### Web benchmark on phones
 
 Two more fields run the same flows on a phone's screen. **Pixel 7 (emulated)**: desktop Chrome
-emulating a Pixel 7 (412 × 839, touch, a phone's user agent), each tool its own way: virtuoso
+emulating a Pixel 7 (412 × 839, touch, a phone's user agent), each tool its own way: Presto
 `--emulate pixel-7`, Playwright's and Puppeteer's device emulation, chromedriver's mobile
 emulation for Selenium, Cypress and e2e a viewport and user agent (neither emulates touch),
 Maestro's web mode a window of that size (all it has). **Chrome on Android**: the latest stable
 Chrome milestone on a Pixel 7 emulator (API 36, no on-screen keyboard as in the other fields) on
 GitHub's Linux runners (`.github/workflows/web-android-bench.yml`): Chromium's own x86_64 build
 of it (159.0.8154.0, from Chromium's snapshots; the image's Chrome is 133, and Google publishes
-no x86_64 Chrome), every tool driving it: virtuoso `--device android`, Playwright's Android
+no x86_64 Chrome), every tool driving it: Presto `--device android`, Playwright's Android
 support, Puppeteer over adb, Selenium and Appium through chromedriver's Android mode. Cypress
 drives no device, and e2e's engine needs browser contexts Chrome on Android cannot make.
 **Maestro is not measured there**: it reads a page on Android through the accessibility tree
@@ -742,20 +742,20 @@ pixels there (`kanban_board`), the page leaving Chrome's tree once a field is ty
 tapped (`new_tab_flow`, `saved_addresses`), a toast gone before it reads it (`async_states`), a
 list rebuilt faster than it taps (`stale_dom`), and elements in a scroll box that Chrome gives no
 height, never wholly visible (`infinite_scroll`, `virtualized_table`, `sticky_chrome`). On a
-phone virtuoso taps as a finger when a typed field has the focus (a mouse press there shifted the
+phone Presto taps as a finger when a typed field has the focus (a mouse press there shifted the
 page and its click fell beside the target), as the Puppeteer port does. Playwright's misses there
 are its own too: on the emulator each of its wheel steps takes some 450 ms (its Android
 connection), so `virtualized_table`'s 140 s take it two thirds down the table, and its checks
 before a click (the button stable, in view) outlast `stale_dom`'s button, rebuilt every second.
 
 <!-- benchmark-web-phone:start -->
-Each of the 168 performance events is a medal event. A performance metric is an event of its own on each platform and host (Chrome as a Pixel 7 (Linux runner), Chrome as a Pixel 7 (Windows runner), Chrome as a Pixel 7 (macOS runner), Chrome on a Pixel 7 emulator (Linux runner)), so a tool that wins on one and not another shows it. Written by `virtuoso-bench readme`, from GitHub Actions runs.
+Each of the 168 performance events is a medal event. A performance metric is an event of its own on each platform and host (Chrome as a Pixel 7 (Linux runner), Chrome as a Pixel 7 (Windows runner), Chrome as a Pixel 7 (macOS runner), Chrome on a Pixel 7 emulator (Linux runner)), so a tool that wins on one and not another shows it. Written by `presto-bench readme`, from GitHub Actions runs.
 
 **Performance**
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 158 | 6 | 0 | 164 |
+| [presto](https://github.com/marksmayo/virtuoso) | 158 | 6 | 0 | 164 |
 | [playwright](https://github.com/microsoft/playwright) | 22 | 68 | 46 | 136 |
 | [e2e](https://github.com/tester-army/e2e) | 6 | 2 | 5 | 13 |
 | [puppeteer](https://github.com/puppeteer/puppeteer) | 4 | 71 | 39 | 114 |
@@ -772,7 +772,7 @@ Chrome for Testing 158.0.8127.88, headless, emulating a pixel-7; GitHub Linux ru
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 41 | 0 | 0 | 41 |
+| [presto](https://github.com/marksmayo/virtuoso) | 41 | 0 | 0 | 41 |
 | [playwright](https://github.com/microsoft/playwright) | 3 | 3 | 26 | 32 |
 | [puppeteer](https://github.com/puppeteer/puppeteer) | 2 | 35 | 1 | 38 |
 | [e2e](https://github.com/tester-army/e2e) | 2 | 1 | 0 | 3 |
@@ -784,7 +784,7 @@ Chrome for Testing 158.0.8127.88, headless, emulating a pixel-7; GitHub Linux ru
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | maestro | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | maestro | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Install size | **3.0 MB** | 396.3 MB | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 73.6 MB |
 | CLI start (--version) | **1 ms** | 1042 ms | 246 ms | 102 ms | 73 ms | 22 ms | 22 ms |
@@ -839,7 +839,7 @@ Chrome for Testing 158.0.8127.88, headless, emulating a pixel-7; GitHub Windows 
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 41 | 0 | 0 | 41 |
+| [presto](https://github.com/marksmayo/virtuoso) | 41 | 0 | 0 | 41 |
 | [playwright](https://github.com/microsoft/playwright) | 2 | 34 | 4 | 40 |
 | [puppeteer](https://github.com/puppeteer/puppeteer) | 2 | 5 | 27 | 34 |
 | [e2e](https://github.com/tester-army/e2e) | 2 | 0 | 3 | 5 |
@@ -851,7 +851,7 @@ Chrome for Testing 158.0.8127.88, headless, emulating a pixel-7; GitHub Windows 
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | maestro | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | maestro | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Install size | **2.5 MB** | 396.3 MB | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 78.4 MB |
 | CLI start (--version) | **6 ms** | 1415 ms | 312 ms | 165 ms | 120 ms | 40 ms | 42 ms |
@@ -906,7 +906,7 @@ Chrome for Testing 158.0.8127.88, headless, emulating a pixel-7; GitHub macOS ru
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 41 | 0 | 0 | 41 |
+| [presto](https://github.com/marksmayo/virtuoso) | 41 | 0 | 0 | 41 |
 | [playwright](https://github.com/microsoft/playwright) | 2 | 7 | 16 | 25 |
 | [e2e](https://github.com/tester-army/e2e) | 2 | 1 | 2 | 5 |
 | [maestro](https://github.com/mobile-dev-inc/maestro) | 1 | 0 | 0 | 1 |
@@ -918,7 +918,7 @@ Chrome for Testing 158.0.8127.88, headless, emulating a pixel-7; GitHub macOS ru
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | maestro | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | maestro | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Install size | **2.4 MB** | 396.3 MB | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 66.6 MB |
 | CLI start (--version) | **4 ms** | 905 ms | 266 ms | 109 ms | 81 ms | 34 ms | 36 ms |
@@ -975,7 +975,7 @@ Not measured: maestro, which reads the page through Android's accessibility tree
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 35 | 6 | 0 | 41 |
+| [presto](https://github.com/marksmayo/virtuoso) | 35 | 6 | 0 | 41 |
 | [playwright](https://github.com/microsoft/playwright) | 15 | 24 | 0 | 39 |
 | [selenium](https://github.com/SeleniumHQ/selenium) | 1 | 2 | 32 | 35 |
 | [appium](https://github.com/appium/appium) | 1 | 1 | 1 | 3 |
@@ -985,7 +985,7 @@ Not measured: maestro, which reads the page through Android's accessibility tree
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | playwright | puppeteer | selenium | appium |
+| Metric | presto | playwright | puppeteer | selenium | appium |
 |---|---:|---:|---:|---:|---:|
 | Install size | **3.0 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 147.7 MB |
 | CLI start (--version) | **2 ms** | 437 ms | 181 ms | 119 ms | 110 ms |
@@ -1034,13 +1034,13 @@ Not measured: maestro, which reads the page through Android's accessibility tree
 <!-- benchmark-web-phone:end -->
 
 <!-- benchmark-firefox:start -->
-Each of the 126 performance events is a medal event. A performance metric is an event of its own on each platform and host (Firefox (Linux runner), Firefox (Windows runner), Firefox (macOS runner)), so a tool that wins on one and not another shows it. Written by `virtuoso-bench readme`, from GitHub Actions runs.
+Each of the 126 performance events is a medal event. A performance metric is an event of its own on each platform and host (Firefox (Linux runner), Firefox (Windows runner), Firefox (macOS runner)), so a tool that wins on one and not another shows it. Written by `presto-bench readme`, from GitHub Actions runs.
 
 **Performance**
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 120 | 2 | 1 | 123 |
+| [presto](https://github.com/marksmayo/virtuoso) | 120 | 2 | 1 | 123 |
 | [e2e](https://github.com/tester-army/e2e) | 9 | 8 | 10 | 27 |
 | [playwright](https://github.com/microsoft/playwright) | 5 | 96 | 13 | 114 |
 | [cypress](https://github.com/cypress-io/cypress) | 3 | 6 | 11 | 20 |
@@ -1057,7 +1057,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 40 | 0 | 1 | 41 |
+| [presto](https://github.com/marksmayo/virtuoso) | 40 | 0 | 1 | 41 |
 | [e2e](https://github.com/tester-army/e2e) | 3 | 2 | 3 | 8 |
 | [playwright](https://github.com/microsoft/playwright) | 1 | 30 | 7 | 38 |
 | [cypress](https://github.com/cypress-io/cypress) | 1 | 2 | 3 | 6 |
@@ -1068,7 +1068,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|
 | Install size | **3.0 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 73.6 MB |
 | CLI start (--version) | **1 ms** | 249 ms | 102 ms | 71 ms | 22 ms | 23 ms |
@@ -1125,7 +1125,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 41 | 1 | 0 | 42 |
+| [presto](https://github.com/marksmayo/virtuoso) | 41 | 1 | 0 | 42 |
 | [e2e](https://github.com/tester-army/e2e) | 2 | 3 | 7 | 12 |
 | [cypress](https://github.com/cypress-io/cypress) | 1 | 3 | 3 | 7 |
 | [playwright](https://github.com/microsoft/playwright) | 0 | 34 | 3 | 37 |
@@ -1136,7 +1136,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|
 | Install size | **2.5 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 78.4 MB |
 | CLI start (--version) | **5 ms** | 295 ms | 155 ms | 114 ms | 37 ms | 36 ms |
@@ -1193,7 +1193,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 39 | 1 | 0 | 40 |
+| [presto](https://github.com/marksmayo/virtuoso) | 39 | 1 | 0 | 40 |
 | [playwright](https://github.com/microsoft/playwright) | 4 | 32 | 3 | 39 |
 | [e2e](https://github.com/tester-army/e2e) | 4 | 3 | 0 | 7 |
 | [cypress](https://github.com/cypress-io/cypress) | 1 | 1 | 5 | 7 |
@@ -1204,7 +1204,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|
 | Install size | **2.4 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 66.6 MB |
 | CLI start (--version) | **4 ms** | 271 ms | 123 ms | 82 ms | 34 ms | 35 ms |
@@ -1253,13 +1253,13 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 <!-- benchmark-firefox:end -->
 
 <!-- benchmark-firefox-phone:start -->
-Each of the 126 performance events is a medal event. A performance metric is an event of its own on each platform and host (Firefox as a Pixel 7 (Linux runner), Firefox as a Pixel 7 (Windows runner), Firefox as a Pixel 7 (macOS runner)), so a tool that wins on one and not another shows it. Written by `virtuoso-bench readme`, from GitHub Actions runs.
+Each of the 126 performance events is a medal event. A performance metric is an event of its own on each platform and host (Firefox as a Pixel 7 (Linux runner), Firefox as a Pixel 7 (Windows runner), Firefox as a Pixel 7 (macOS runner)), so a tool that wins on one and not another shows it. Written by `presto-bench readme`, from GitHub Actions runs.
 
 **Performance**
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 122 | 0 | 1 | 123 |
+| [presto](https://github.com/marksmayo/virtuoso) | 122 | 0 | 1 | 123 |
 | [e2e](https://github.com/tester-army/e2e) | 9 | 6 | 17 | 32 |
 | [playwright](https://github.com/microsoft/playwright) | 4 | 98 | 2 | 104 |
 | [selenium](https://github.com/SeleniumHQ/selenium) | 3 | 6 | 54 | 63 |
@@ -1276,7 +1276,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 40 | 0 | 1 | 41 |
+| [presto](https://github.com/marksmayo/virtuoso) | 40 | 0 | 1 | 41 |
 | [e2e](https://github.com/tester-army/e2e) | 4 | 1 | 2 | 7 |
 | [selenium](https://github.com/SeleniumHQ/selenium) | 2 | 4 | 21 | 27 |
 | [puppeteer](https://github.com/puppeteer/puppeteer) | 2 | 3 | 22 | 27 |
@@ -1287,7 +1287,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|
 | Install size | **3.0 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 73.6 MB |
 | CLI start (--version) | **2 ms** | 255 ms | 112 ms | 81 ms | 25 ms | 24 ms |
@@ -1344,7 +1344,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 42 | 0 | 0 | 42 |
+| [presto](https://github.com/marksmayo/virtuoso) | 42 | 0 | 0 | 42 |
 | [e2e](https://github.com/tester-army/e2e) | 2 | 3 | 12 | 17 |
 | [playwright](https://github.com/microsoft/playwright) | 0 | 34 | 0 | 34 |
 | [cypress](https://github.com/cypress-io/cypress) | 0 | 4 | 3 | 7 |
@@ -1355,7 +1355,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|
 | Install size | **2.5 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 78.4 MB |
 | CLI start (--version) | **4 ms** | 302 ms | 159 ms | 107 ms | 36 ms | 35 ms |
@@ -1412,7 +1412,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 | Tool | 🥇 | 🥈 | 🥉 | Total |
 |---|---:|---:|---:|---:|
-| [virtuoso](https://github.com/marksmayo/virtuoso) | 40 | 0 | 0 | 40 |
+| [presto](https://github.com/marksmayo/virtuoso) | 40 | 0 | 0 | 40 |
 | [playwright](https://github.com/microsoft/playwright) | 3 | 32 | 0 | 35 |
 | [e2e](https://github.com/tester-army/e2e) | 3 | 2 | 3 | 8 |
 | [selenium](https://github.com/SeleniumHQ/selenium) | 1 | 2 | 21 | 24 |
@@ -1423,7 +1423,7 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 <details><summary>Every metric's scores</summary>
 
-| Metric | virtuoso | playwright | puppeteer | selenium | cypress | e2e |
+| Metric | presto | playwright | puppeteer | selenium | cypress | e2e |
 |---|---:|---:|---:|---:|---:|---:|
 | Install size | **2.4 MB** | 14.0 MB | 27.2 MB | 25.7 MB | 18.3 MB | 66.6 MB |
 | CLI start (--version) | **3 ms** | 229 ms | 100 ms | 75 ms | 29 ms | 31 ms |
@@ -1475,5 +1475,5 @@ Not measured: maestro: its web mode drives Chrome only (chromedriver and the Chr
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The faker word lists in `crates/virtuoso/src/datafaker` come from
+MIT, see [LICENSE](LICENSE). The faker word lists in `crates/presto/src/datafaker` come from
 Datafaker and keep its Apache 2.0 license.

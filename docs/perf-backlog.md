@@ -131,7 +131,7 @@ Each of these is worth under ~5 ms per pass by its estimate, or zero in the benc
 | 44 | When `--device` (or `ANDROID_SERIAL`) names a device, skip `adb devices` and let the first `adb -s` call report a missing device | `main.rs` `pick_devices` | all six (with a serial) | ~360 when a serial is given; 0 in the benchmark | Low |
 | 45 | List devices while the flows are parsed (two threads), not after | `main.rs` `test` | all six | ~10 | Zero |
 | 46 | Build step names with `describe()` without `format!("{:?}")` of the whole command (Debug-printing a `repeat` prints its whole subtree) | `runner.rs:1068` | taps (repeat) | ~5 | Zero |
-| 47 | Keep the agent alive between `virtuoso` runs (its token kept in a per-serial state file, jar hash checked) and reuse it when it answers | `android.rs` `start` | all six | 0 in the benchmark (its reset kills agents); ~400 a run in daily use | Low |
+| 47 | Keep the agent alive between `presto` runs (its token kept in a per-serial state file, jar hash checked) and reuse it when it answers | `android.rs` `start` | all six | 0 in the benchmark (its reset kills agents); ~400 a run in daily use | Low |
 | 48 | Screen dump: skip `getHintText` / `getError` calls on nodes that are not editable | `Screen.java` `walk` | all six | ~20 | Zero |
 | 49 | Screen dump: read `getClassName()` once per node (it is converted twice today, for `cls` and the Compose check) | `Screen.java` `walk` | all six | ~5 | Zero |
 | 50 | Signature reads for the restless check: one `StringBuilder` per node instead of string concatenation | `Screen.java` `sign` | navigation, taps (restless screens) | ~5 | Zero |
@@ -188,7 +188,7 @@ Each of these is worth under ~5 ms per pass by its estimate, or zero in the benc
 
 ## Bigger gains left out on purpose (not low risk)
 
-These would save more than most of the list. Each one changes when virtuoso acts, so a flow
+These would save more than most of the list. Each one changes when Presto acts, so a flow
 could behave differently:
 
 - **Lazy settle:** after a tap, move on as soon as the next command's element appears, instead of waiting for the screen to settle. This could save about 3–6 s per pass, but a tap could land mid-transition.
