@@ -1651,14 +1651,15 @@ fn android_browser(var: Option<&str>) -> Result<String> {
 }
 
 /// The browser `pkg`'s start on a device, in one shell (each adb shell is a process and a round
-/// trip to the device): its flags file (input taken before the first frame shows, as
-/// Playwright and Puppeteer start Chrome: on the emulator's GPU that frame can come late, and
-/// until then Chrome drops input), it the debug app (so it reads them: Chrome and Chromium
+/// trip to the device): its flags file (input taken before the first frame shows, and none of
+/// Chrome's field-trial experiments, as Playwright and Puppeteer start Chrome: on the emulator's
+/// GPU one of those experiments makes that frame late, and until it shows Chrome drops input),
+/// it the debug app (so it reads them: Chrome and Chromium
 /// both read /data/local/tmp/chrome-command-line then), stopped, and started on a blank page.
 /// Any step failing stops the rest, as the shell fails.
 fn chrome_start(pkg: &str) -> String {
     format!(
-        "echo '_ --disable-fre --no-default-browser-check --no-first-run --allow-pre-commit-input' > /data/local/tmp/chrome-command-line \
+        "echo '_ --disable-fre --no-default-browser-check --no-first-run --allow-pre-commit-input --disable-field-trial-config' > /data/local/tmp/chrome-command-line \
          && am set-debug-app --persistent {pkg} \
          && am force-stop {pkg} \
          && am start -n {pkg}/com.google.android.apps.chrome.Main -d about:blank"
@@ -3570,7 +3571,18 @@ mod tests {
         start_chrome("com.android.chrome", &|args| adb.run(args)).unwrap();
         let calls = adb.calls.into_inner();
         let flags = calls[0].split(" > /data/local/tmp/chrome-command-line").next().unwrap();
-        assert!(flags.split_whitespace().any(|f| f.trim_matches('\'') =="--allow-pre-commit-input"), "{flags}");
+        assert!(flags.split_whitespace().any(|f| f.trim_matches('\'') == "--allow-pre-commit-input"), "{flags}");
+    }
+
+    #[test]
+    fn chrome_on_a_device_runs_none_of_its_field_trials() {
+        // One of Chrome's field-trial experiments makes the emulator's first frame late (and
+        // input waits for it); Playwright and Puppeteer start Chrome without them too.
+        let adb = FakeAdb::default();
+        start_chrome("com.android.chrome", &|args| adb.run(args)).unwrap();
+        let calls = adb.calls.into_inner();
+        let flags = calls[0].split(" > /data/local/tmp/chrome-command-line").next().unwrap();
+        assert!(flags.split_whitespace().any(|f| f.trim_matches('\'') == "--disable-field-trial-config"), "{flags}");
     }
 
     #[test]
@@ -3581,7 +3593,7 @@ mod tests {
         let calls = adb.calls.into_inner();
         assert_eq!(
             calls[0],
-            "shell echo '_ --disable-fre --no-default-browser-check --no-first-run --allow-pre-commit-input' > /data/local/tmp/chrome-command-line \
+            "shell echo '_ --disable-fre --no-default-browser-check --no-first-run --allow-pre-commit-input --disable-field-trial-config' > /data/local/tmp/chrome-command-line \
              && am set-debug-app --persistent org.chromium.chrome \
              && am force-stop org.chromium.chrome \
              && am start -n org.chromium.chrome/com.google.android.apps.chrome.Main -d about:blank"
