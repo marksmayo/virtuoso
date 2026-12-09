@@ -8,7 +8,9 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::collections::VecDeque;
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// safaridriver, or `VIRTUOSO_SAFARIDRIVER`.
@@ -185,9 +187,17 @@ impl WebDriver {
 
     /// Waits up to `timeout` for the server to say it is ready (`GET /status`).
     pub fn wait_ready(&self, timeout: Duration) -> Result<()> {
+        self.wait_ready_while(timeout, &mut || None)
+    }
+
+    /// `wait_ready`, while `ended` (how the server ended, once it has) is `None`.
+    pub fn wait_ready_while(&self, timeout: Duration, ended: &mut dyn FnMut() -> Option<String>) -> Result<()> {
         let end = Instant::now() + timeout;
         let mut last = String::from("nothing");
         while Instant::now() < end {
+            if let Some(how) = ended() {
+                bail!("safaridriver on {} ended before it answered ready: {how}", self.addr)
+            }
             match http(self.addr, "GET", "/status", None, Duration::from_secs(2)).and_then(|(s, b)| webdriver_value(s, &b)) {
                 Ok(v) if v["ready"] == true => return Ok(()),
                 Ok(v) => last = v.to_string(),
@@ -227,13 +237,85 @@ impl WebDriver {
     }
 }
 
+/// A started safaridriver, as a launch sees it: whether it has ended, and stopping it.
+pub trait Server {
+    /// How it ended (its exit status, and what it said on stderr), once it has.
+    fn ended(&mut self) -> Option<String>;
+    /// Stops it, and waits for it to end.
+    fn stop(&mut self);
+}
+
+/// A started safaridriver, boxed.
+pub type Started = Box<dyn Server + Send>;
+
+/// safaridriver's process, with the last of what it has said on stderr (passed on to ours as
+/// it comes).
+pub struct Process {
+    child: Child,
+    said: Arc<Mutex<VecDeque<String>>>,
+    /// Disconnected once its stderr has been read to the end.
+    read: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+/// How many of its last stderr lines a process's end is told with.
+const SAID_LINES: usize = 20;
+
+/// Keeps `l` as the last of `SAID_LINES` lines.
+fn keep_last(said: &mut VecDeque<String>, l: String) {
+    if said.len() == SAID_LINES {
+        said.pop_front();
+    }
+    said.push_back(l);
+}
+
+impl Process {
+    /// Starts `command`, its stderr piped and read.
+    pub fn spawn(command: &mut Command) -> std::io::Result<Process> {
+        let mut child = command.stderr(Stdio::piped()).spawn()?;
+        let said = Arc::new(Mutex::new(VecDeque::new()));
+        let (reading, read) = std::sync::mpsc::channel::<()>();
+        if let Some(err) = child.stderr.take() {
+            let said = said.clone();
+            std::thread::spawn(move || {
+                let _reading = reading;
+                for l in BufReader::new(err).lines().map_while(Result::ok) {
+                    eprintln!("{l}");
+                    keep_last(&mut said.lock().unwrap(), l);
+                }
+            });
+        }
+        Ok(Process { child, said, read: Some(read) })
+    }
+}
+
+impl Server for Process {
+    fn ended(&mut self) -> Option<String> {
+        let status = self.child.try_wait().ok()??;
+        // What it said to its end: its stderr closes as it exits (or soon after, if something
+        // it started holds it open).
+        if let Some(read) = self.read.take() {
+            let _ = read.recv_timeout(Duration::from_secs(1));
+        }
+        let said = self.said.lock().unwrap();
+        Some(match said.is_empty() {
+            true => format!("{status}"),
+            false => format!("{status}; it said: {}", Vec::from(said.clone()).join(" / ")),
+        })
+    }
+
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// A Safari being driven, with its session: the session deleted and safaridriver stopped when
 /// dropped.
 pub struct Safari {
     pub driver: WebDriver,
     /// What the session was given.
     pub capabilities: Value,
-    process: Option<Child>,
+    process: Option<Started>,
 }
 
 /// How long a launch waits for safaridriver to answer.
@@ -252,33 +334,64 @@ impl Safari {
 
     /// `launch_with`, waiting up to `ready` for safaridriver to answer.
     pub fn start(path: &Path, always_match: Value, ready: Duration) -> Result<Safari> {
-        let port = free_port()?;
-        let child = Command::new(path)
-            .args(["--port", &port.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .with_context(|| format!("could not start safaridriver at {} (macOS only; `sudo safaridriver --enable` once)", path.display()))?;
-        Safari::over(Some(child), SocketAddr::from(([127, 0, 0, 1], port)), always_match, ready)
+        Safari::start_with(
+            |port| {
+                let p = Process::spawn(Command::new(path).args(["--port", &port.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()))
+                    .with_context(|| format!("could not start safaridriver at {} (macOS only; `sudo safaridriver --enable` once)", path.display()))?;
+                Ok(Box::new(p) as Started)
+            },
+            always_match,
+            ready,
+        )
+    }
+
+    /// A session for these capabilities on a server `spawn` starts on the port it is given,
+    /// waiting up to `ready` for it to answer. A server that does not answer ready in that
+    /// time, or ends first, is stopped and another started on a fresh port, `STARTS` in all
+    /// (on a busy machine a safaridriver can start and never listen).
+    pub fn start_with(mut spawn: impl FnMut(u16) -> Result<Started>, always_match: Value, ready: Duration) -> Result<Safari> {
+        let mut failed = Vec::new();
+        for start in 1..=STARTS {
+            let port = free_port()?;
+            let process = spawn(port)?;
+            // From here a failure drops the Safari, which stops the process.
+            let mut s = Safari { driver: WebDriver::new(SocketAddr::from(([127, 0, 0, 1], port))), capabilities: Value::Null, process: Some(process) };
+            match s.wait_ready(ready) {
+                Ok(()) => {
+                    s.capabilities = s.driver.new_session(always_match)?;
+                    return Ok(s);
+                }
+                Err(e) => failed.push(format!("start {start} of {STARTS}: {e:#}")),
+            }
+        }
+        bail!("safaridriver did not answer ready: {}", failed.join("; "))
     }
 
     /// A session for these capabilities on the server at `addr`, which `process` (if any) is.
-    pub fn over(process: Option<Child>, addr: SocketAddr, always_match: Value, ready: Duration) -> Result<Safari> {
+    pub fn over(process: Option<Started>, addr: SocketAddr, always_match: Value, ready: Duration) -> Result<Safari> {
         // From here a failure drops the Safari, which stops the process.
         let mut s = Safari { driver: WebDriver::new(addr), capabilities: Value::Null, process };
-        s.driver.wait_ready(ready)?;
+        s.wait_ready(ready)?;
         s.capabilities = s.driver.new_session(always_match)?;
         Ok(s)
     }
+
+    /// Waits up to `ready` for the server to answer ready, while its process (if any) runs.
+    fn wait_ready(&mut self, ready: Duration) -> Result<()> {
+        let Safari { driver, process, .. } = self;
+        driver.wait_ready_while(ready, &mut || process.as_mut().and_then(|p| p.ended()))
+    }
 }
+
+/// How many times a launch starts safaridriver before it gives up.
+const STARTS: usize = 2;
 
 impl Drop for Safari {
     fn drop(&mut self) {
         // One session at a time: a session left open keeps the next launch from opening one.
         let _ = self.driver.delete_session();
-        if let Some(mut c) = self.process.take() {
-            let _ = c.kill();
-            let _ = c.wait();
+        if let Some(mut p) = self.process.take() {
+            p.stop();
         }
     }
 }
@@ -288,12 +401,17 @@ mod tests {
     use super::*;
     use std::io::Read;
     use std::net::TcpListener;
-    use std::sync::mpsc;
+    use std::sync::{mpsc, Arc, Mutex};
 
     /// A stand-in server: answers each connection with the next of `replies`, and sends each
     /// request's text (head and body) down the channel.
     fn stand_in(replies: Vec<String>) -> (SocketAddr, mpsc::Receiver<String>) {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        stand_in_on(0, replies)
+    }
+
+    /// `stand_in` on this port (0: any).
+    fn stand_in_on(port: u16, replies: Vec<String>) -> (SocketAddr, mpsc::Receiver<String>) {
+        let l = TcpListener::bind(("127.0.0.1", port)).unwrap();
         let addr = l.local_addr().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -592,6 +710,180 @@ mod tests {
         let e = Safari::start(&me, desktop_capabilities(), Duration::from_millis(300)).err().unwrap();
         assert!(e.to_string().contains("did not answer"), "{e}");
         assert!(t.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A stand-in safaridriver's process: what was done to each, in order, and how it ends.
+    struct Fake {
+        name: String,
+        log: Arc<Mutex<Vec<String>>>,
+        end: Option<String>,
+    }
+
+    impl Server for Fake {
+        fn ended(&mut self) -> Option<String> {
+            self.end.clone()
+        }
+
+        fn stop(&mut self) {
+            self.log.lock().unwrap().push(format!("stop {}", self.name));
+        }
+    }
+
+    fn fake(name: &str, log: &Arc<Mutex<Vec<String>>>, end: Option<&str>) -> Started {
+        log.lock().unwrap().push(format!("start {name}"));
+        Box::new(Fake { name: name.into(), log: log.clone(), end: end.map(String::from) })
+    }
+
+    #[test]
+    fn a_driver_that_never_listens_is_stopped_and_started_once_more() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut starts = 0;
+        let mut rx = None;
+        let s = Safari::start_with(
+            |port| {
+                starts += 1;
+                if starts == 1 {
+                    // Nothing listens on this port: connection refused for the whole wait.
+                    return Ok(fake("1", &log, None));
+                }
+                let (_, r) = stand_in_on(port, vec![ok(json!({"ready": true})), ok(json!({"sessionId": "S2", "capabilities": {"browserName": "Safari"}})), ok(Value::Null)]);
+                rx = Some(r);
+                Ok(fake("2", &log, None))
+            },
+            desktop_capabilities(),
+            Duration::from_millis(300),
+        )
+        .unwrap();
+        assert_eq!(s.capabilities["browserName"], "Safari");
+        assert_eq!(*log.lock().unwrap(), ["start 1", "stop 1", "start 2"]);
+        drop(s);
+        assert_eq!(*log.lock().unwrap(), ["start 1", "stop 1", "start 2", "stop 2"]);
+        let rx = rx.unwrap();
+        assert!(rx.recv().unwrap().starts_with("GET /status "));
+        assert!(rx.recv().unwrap().starts_with("POST /session "));
+        assert!(rx.recv().unwrap().starts_with("DELETE /session/S2 "));
+    }
+
+    #[test]
+    fn a_driver_that_never_listens_twice_is_an_error_naming_both_starts() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut ports = Vec::new();
+        let mut starts = 0;
+        let e = Safari::start_with(
+            |port| {
+                starts += 1;
+                ports.push(port);
+                Ok(fake(&starts.to_string(), &log, None))
+            },
+            desktop_capabilities(),
+            Duration::from_millis(300),
+        )
+        .err()
+        .unwrap();
+        let e = format!("{e:#}");
+        assert_eq!(*log.lock().unwrap(), ["start 1", "stop 1", "start 2", "stop 2"]);
+        assert_eq!(ports.len(), 2);
+        assert!(e.contains("did not answer ready"), "{e}");
+        for (n, p) in ports.iter().enumerate() {
+            assert!(e.contains(&format!("start {} of 2", n + 1)), "{e}");
+            assert!(e.contains(&format!("127.0.0.1:{p}")), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_driver_that_ends_is_not_waited_for_and_how_it_ended_is_in_the_error() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut starts = 0;
+        let t = Instant::now();
+        let e = Safari::start_with(
+            |_| {
+                starts += 1;
+                Ok(fake(&starts.to_string(), &log, Some("exit status: 1; it said: boom")))
+            },
+            desktop_capabilities(),
+            Duration::from_secs(20),
+        )
+        .err()
+        .unwrap();
+        let e = format!("{e:#}");
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        assert!(e.contains("ended before it answered ready: exit status: 1; it said: boom"), "{e}");
+        assert_eq!(*log.lock().unwrap(), ["start 1", "stop 1", "start 2", "stop 2"]);
+    }
+
+    #[test]
+    fn a_spawn_that_fails_is_not_tried_again() {
+        let mut starts = 0;
+        let e = Safari::start_with(
+            |_| {
+                starts += 1;
+                bail!("no such file")
+            },
+            desktop_capabilities(),
+            Duration::from_millis(300),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(starts, 1);
+        assert!(e.to_string().contains("no such file"), "{e}");
+    }
+
+    #[test]
+    fn a_driver_process_that_exits_says_how_and_what_it_wrote() {
+        // This test binary stands in for safaridriver: it does not know `--port`, says so on
+        // stderr, and exits.
+        let me = std::env::current_exe().unwrap();
+        let t = Instant::now();
+        let e = Safari::start(&me, desktop_capabilities(), Duration::from_secs(20)).err().unwrap();
+        let e = format!("{e:#}");
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        assert!(e.contains("ended before it answered ready: exit"), "{e}");
+        assert!(e.contains("port"), "{e}");
+    }
+
+    #[test]
+    fn a_driver_process_that_runs_has_not_ended_until_stopped() {
+        // Something that runs for a minute, saying nothing on stderr.
+        #[cfg(windows)]
+        let mut c = Command::new("ping");
+        #[cfg(windows)]
+        c.args(["-n", "60", "127.0.0.1"]);
+        #[cfg(not(windows))]
+        let mut c = Command::new("sleep");
+        #[cfg(not(windows))]
+        c.arg("60");
+        let mut p = Process::spawn(c.stdout(Stdio::null())).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(p.ended(), None);
+        p.stop();
+        let ended = p.ended().unwrap();
+        assert!(!ended.contains("it said"), "{ended}");
+    }
+
+    #[test]
+    fn only_the_last_lines_a_process_said_are_kept() {
+        let mut said = VecDeque::new();
+        for n in 0..SAID_LINES + 5 {
+            keep_last(&mut said, n.to_string());
+        }
+        assert_eq!(said.len(), SAID_LINES);
+        assert_eq!(said.front().unwrap(), "5");
+        assert_eq!(*said.back().unwrap(), (SAID_LINES + 4).to_string());
+    }
+
+    #[test]
+    fn a_driver_ending_while_waited_for_ends_the_wait() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = l.local_addr().unwrap();
+        drop(l);
+        let mut polls = 0;
+        let e = WebDriver::new(a)
+            .wait_ready_while(Duration::from_secs(20), &mut || {
+                polls += 1;
+                (polls == 3).then(|| "exit status: 2".to_string())
+            })
+            .unwrap_err();
+        assert_eq!(e.to_string(), format!("safaridriver on {a} ended before it answered ready: exit status: 2"));
     }
 
     #[cfg(not(target_os = "macos"))]
