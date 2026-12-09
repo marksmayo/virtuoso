@@ -1,4 +1,4 @@
-package dev.virtuoso.agent;
+package dev.presto.agent;
 
 import android.content.ClipData;
 import android.os.IBinder;
@@ -20,7 +20,7 @@ final class Clipboard {
     }
 
     void set(String text) throws Exception {
-        call("setPrimaryClip", ClipData.newPlainText("virtuoso", text));
+        call("setPrimaryClip", ClipData.newPlainText("presto", text));
     }
 
     String get() throws Exception {

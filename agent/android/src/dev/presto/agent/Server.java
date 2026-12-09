@@ -1,4 +1,4 @@
-package dev.virtuoso.agent;
+package dev.presto.agent;
 
 import android.app.UiAutomation;
 
@@ -61,7 +61,7 @@ final class Server {
         }
         System.out.println("listening on 127.0.0.1:" + port + " " + display.close());
         System.out.flush();
-        Thread keys = new Thread(input, "virtuoso-keys");
+        Thread keys = new Thread(input, "presto-keys");
         keys.setDaemon(true);
         keys.start();
         while (true) {

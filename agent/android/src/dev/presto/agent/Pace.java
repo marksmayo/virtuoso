@@ -1,4 +1,4 @@
-package dev.virtuoso.agent;
+package dev.presto.agent;
 
 /**
  * How fast typing goes, how a field that lost keys is put right, and how long the agent's start

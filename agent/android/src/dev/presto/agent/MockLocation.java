@@ -1,4 +1,4 @@
-package dev.virtuoso.agent;
+package dev.presto.agent;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -34,7 +34,7 @@ final class MockLocation implements Runnable {
         at = String.format(Locale.ROOT, "%.7f,%.7f", lat, lon);
         send(at, true);
         // MockLocation is the timer's body itself: a lambda would be a class of its own in the dex.
-        Thread t = new Thread(this, "virtuoso-location");
+        Thread t = new Thread(this, "presto-location");
         t.setDaemon(true);
         t.start();
         timer = t;

@@ -1,8 +1,8 @@
 # The iOS agent and its fixture app, as an XcodeGen spec (`xcodegen generate` writes
-# VirtuosoAgent.xcodeproj). Simulator builds need no signing: CODE_SIGNING_ALLOWED=NO.
-name: VirtuosoAgent
+# PrestoAgent.xcodeproj). Simulator builds need no signing: CODE_SIGNING_ALLOWED=NO.
+name: PrestoAgent
 options:
-  bundleIdPrefix: dev.virtuoso
+  bundleIdPrefix: dev.presto
   deploymentTarget:
     iOS: "16.0"
 settings:
@@ -12,25 +12,25 @@ settings:
     CODE_SIGN_STYLE: Manual
 targets:
   # The UI tests' host: XCUITest needs an app to attach to; the agent drives any app.
-  VirtuosoHost:
+  PrestoHost:
     type: application
     platform: iOS
     sources: [Host]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.virtuoso.host
+        PRODUCT_BUNDLE_IDENTIFIER: dev.presto.host
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
   # The agent: one UI test that serves the host's requests until told to quit.
-  VirtuosoAgent:
+  PrestoAgent:
     type: bundle.ui-testing
     platform: iOS
     sources: [Agent]
     dependencies:
-      - target: VirtuosoHost
+      - target: PrestoHost
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.virtuoso.agent
-        TEST_TARGET_NAME: VirtuosoHost
+        PRODUCT_BUNDLE_IDENTIFIER: dev.presto.agent
+        TEST_TARGET_NAME: PrestoHost
       configs:
         Release:
           # No run-time exclusivity checks in the build that runs (the scheme tests Release): the
@@ -38,34 +38,34 @@ targets:
           # makes no overlapping access. The compile-time checks stay.
           OTHER_SWIFT_FLAGS: "-enforce-exclusivity=unchecked"
   # An app of the surfaces the device tests exercise: a form, a long list, a deep link.
-  VirtuosoFixture:
+  PrestoFixture:
     type: application
     platform: iOS
     sources: [Fixture]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.virtuoso.fixture
+        PRODUCT_BUNDLE_IDENTIFIER: dev.presto.fixture
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: The device tests ask for it.
     info:
       path: Fixture/Info.plist
       properties:
         CFBundleURLTypes:
-          - CFBundleURLSchemes: [virtuoso-fixture]
+          - CFBundleURLSchemes: [presto-fixture]
         UILaunchScreen: {}
 schemes:
-  VirtuosoAgent:
+  PrestoAgent:
     build:
       targets:
-        VirtuosoAgent: [test]
+        PrestoAgent: [test]
     test:
       # Optimised: the agent walks and encodes every screen it reads.
       config: Release
-      targets: [VirtuosoAgent]
+      targets: [PrestoAgent]
       # Its one test serves until stopped: XCTest's screenshots and attachments for each XCTest
       # call would pile up all its life.
       captureScreenshotsAutomatically: false
-  VirtuosoFixture:
+  PrestoFixture:
     build:
       targets:
-        VirtuosoFixture: all
+        PrestoFixture: all

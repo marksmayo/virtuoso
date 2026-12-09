@@ -363,7 +363,7 @@ final class Handler {
         let o = Handler.orientation ?? XCUIDevice.shared.orientation
         let up = [.portrait, .unknown, .faceUp, .faceDown].contains(o)
         if up { Handler.orientation = o }
-        if !up { NSLog("virtuoso: touch through XCTest, orientation \(o.rawValue)") }
+        if !up { NSLog("presto: touch through XCTest, orientation \(o.rawValue)") }
         return up
     }
 
@@ -400,7 +400,7 @@ final class Handler {
         if restMs > 500 {
             // A long rest: what the app was doing, for the log (Settings on iOS 26 held taps
             // seconds, and some then landed rows off).
-            NSLog("virtuoso: tap at \(p) rested \(restMs) ms in \(bundleId(f ?? front())) busy=\(touchedBusy)")
+            NSLog("presto: tap at \(p) rested \(restMs) ms in \(bundleId(f ?? front())) busy=\(touchedBusy)")
         }
         if count == 1 {
             // UIKit's controls (a switch, a system alert's buttons) need the touch to span a
@@ -909,7 +909,7 @@ final class Handler {
         // it is "Lost connection to the application". The app in front is looked up again and
         // read again, a few times over a second.
         var app = target, taken: (XCUIElementSnapshot, Bool)? = nil, tries = 0
-        let issue = VirtuosoAgent.issue
+        let issue = PrestoAgent.issue
         while taken == nil {
             do {
                 taken = try Snap.take(app, pid: pid(of: app), full: full)
@@ -920,7 +920,7 @@ final class Handler {
                 app = front()
             }
         }
-        VirtuosoAgent.issue = issue
+        PrestoAgent.issue = issue
         let k = windows.count
         let id = bundleId(app)
         windows.append((id, 1))

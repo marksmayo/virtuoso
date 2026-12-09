@@ -2,14 +2,14 @@ import XCTest
 import Darwin
 import ObjectiveC
 
-// The virtuoso agent on an iOS simulator: one UI test that serves the host until told to quit.
+// The presto agent on an iOS simulator: one UI test that serves the host until told to quit.
 //
 // Wire format, as the Android agent's: u32 big-endian length, then that many bytes of UTF-8
 // JSON. The host's first frame is {"token": ...}; a connection with another token is dropped.
 // Every reply carries `ok`, and `error` when it is false; a reply with `blob: n` is followed by
 // a frame of n raw bytes. The simulator shares the Mac's network, so the host connects to
 // 127.0.0.1:PRESTO_PORT (xcodebuild passes TEST_RUNNER_PRESTO_PORT in as PRESTO_PORT).
-final class VirtuosoAgent: XCTestCase {
+final class PrestoAgent: XCTestCase {
     /// What XCTest reported during the current request: an action that cannot happen (typing
     /// with nothing focused) is a test failure in XCTest, an error reply here.
     static var issue: String?
@@ -19,9 +19,9 @@ final class VirtuosoAgent: XCTestCase {
     }
 
     override func record(_ issue: XCTIssue) {
-        VirtuosoAgent.issue = issue.compactDescription
+        PrestoAgent.issue = issue.compactDescription
         // In the agent's log too: an exception that ends the serving test is only an issue.
-        print("virtuoso agent issue: \(issue.compactDescription)")
+        print("presto agent issue: \(issue.compactDescription)")
     }
 
     func testServe() throws {
@@ -41,9 +41,9 @@ final class VirtuosoAgent: XCTestCase {
                 // request autoreleases (snapshots, XCTest's and the accessibility client's
                 // objects) goes when it is answered. What the handler keeps, it holds itself.
                 let sent: Bool = autoreleasepool {
-                    VirtuosoAgent.issue = nil
+                    PrestoAgent.issue = nil
                     var (reply, blob) = handler.handle(req)
-                    if let issue = VirtuosoAgent.issue, reply["ok"] as? Bool == true {
+                    if let issue = PrestoAgent.issue, reply["ok"] as? Bool == true {
                         reply = ["ok": false, "error": issue]
                         blob = nil
                     }
@@ -67,7 +67,7 @@ final class VirtuosoAgent: XCTestCase {
 }
 
 /// XCTest waits for an app to go idle before each query and action; the home screen, with its
-/// animated widgets, can take a minute to. virtuoso waits for the screen to settle itself, so
+/// animated widgets, can take a minute to. presto waits for the screen to settle itself, so
 /// the wait is off, as WebDriverAgent turns it off: XCUIApplicationProcess's quiescence wait
 /// does nothing.
 enum Quiescence {
@@ -100,10 +100,10 @@ enum Quiescence {
         let previous = get()
         set(timeout)
         // An app that does not go idle in time is an XCTest issue: not this request's error.
-        let issue = VirtuosoAgent.issue
+        let issue = PrestoAgent.issue
         defer {
             set(previous)
-            VirtuosoAgent.issue = issue
+            PrestoAgent.issue = issue
         }
         let start = Date()
         if let two = original.two {

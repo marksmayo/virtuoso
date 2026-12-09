@@ -20,7 +20,7 @@
 			containerPortal = 93A9C6151AF6D523C81C07D4 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = F54CA856488643CC59B05125;
-			remoteInfo = VirtuosoHost;
+			remoteInfo = PrestoHost;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -28,9 +28,9 @@
 		2F64E2B3EBAF39A6EE939E41 /* Agent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agent.swift; sourceTree = "<group>"; };
 		308302A183DDDE1C67AE54A1 /* FixtureApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixtureApp.swift; sourceTree = "<group>"; };
 		38603B9CA93B03E9E2C8939A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		65CA5D48957DEAF17848DF4C /* VirtuosoHost.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = VirtuosoHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		8C1EE7EE38EE6A881EAEAA82 /* VirtuosoAgent.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VirtuosoAgent.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		9290A42DD57DAD6D82A1DAAE /* VirtuosoFixture.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = VirtuosoFixture.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		65CA5D48957DEAF17848DF4C /* PrestoHost.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PrestoHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8C1EE7EE38EE6A881EAEAA82 /* PrestoAgent.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = PrestoAgent.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		9290A42DD57DAD6D82A1DAAE /* PrestoFixture.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PrestoFixture.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A369C7278425FD0335E8E497 /* HostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostApp.swift; sourceTree = "<group>"; };
 		AFFA284D43D8C617F79A21AA /* Handler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Handler.swift; sourceTree = "<group>"; };
 		D935F9E30600A990140F54EF /* LocationScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationScreen.swift; sourceTree = "<group>"; };
@@ -68,9 +68,9 @@
 		79CFCCD56D878FA02BCFFA48 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				8C1EE7EE38EE6A881EAEAA82 /* VirtuosoAgent.xctest */,
-				9290A42DD57DAD6D82A1DAAE /* VirtuosoFixture.app */,
-				65CA5D48957DEAF17848DF4C /* VirtuosoHost.app */,
+				8C1EE7EE38EE6A881EAEAA82 /* PrestoAgent.xctest */,
+				9290A42DD57DAD6D82A1DAAE /* PrestoFixture.app */,
+				65CA5D48957DEAF17848DF4C /* PrestoHost.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -87,9 +87,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		32257A902F2B28BA4E623664 /* VirtuosoAgent */ = {
+		32257A902F2B28BA4E623664 /* PrestoAgent */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 47D9FF1DED3E64AD304E3BD5 /* Build configuration list for PBXNativeTarget "VirtuosoAgent" */;
+			buildConfigurationList = 47D9FF1DED3E64AD304E3BD5 /* Build configuration list for PBXNativeTarget "PrestoAgent" */;
 			buildPhases = (
 				4FDA0D7BC5522D47BE4DE472 /* Sources */,
 			);
@@ -98,16 +98,16 @@
 			dependencies = (
 				69796F4025FD8FC6A1375747 /* PBXTargetDependency */,
 			);
-			name = VirtuosoAgent;
+			name = PrestoAgent;
 			packageProductDependencies = (
 			);
-			productName = VirtuosoAgent;
-			productReference = 8C1EE7EE38EE6A881EAEAA82 /* VirtuosoAgent.xctest */;
+			productName = PrestoAgent;
+			productReference = 8C1EE7EE38EE6A881EAEAA82 /* PrestoAgent.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
-		DCB3C39841B8AEF5DA0AFB5E /* VirtuosoFixture */ = {
+		DCB3C39841B8AEF5DA0AFB5E /* PrestoFixture */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 161F25CCB50E84090755B376 /* Build configuration list for PBXNativeTarget "VirtuosoFixture" */;
+			buildConfigurationList = 161F25CCB50E84090755B376 /* Build configuration list for PBXNativeTarget "PrestoFixture" */;
 			buildPhases = (
 				F5A08F3B267FCE65AD4A23F2 /* Sources */,
 			);
@@ -115,16 +115,16 @@
 			);
 			dependencies = (
 			);
-			name = VirtuosoFixture;
+			name = PrestoFixture;
 			packageProductDependencies = (
 			);
-			productName = VirtuosoFixture;
-			productReference = 9290A42DD57DAD6D82A1DAAE /* VirtuosoFixture.app */;
+			productName = PrestoFixture;
+			productReference = 9290A42DD57DAD6D82A1DAAE /* PrestoFixture.app */;
 			productType = "com.apple.product-type.application";
 		};
-		F54CA856488643CC59B05125 /* VirtuosoHost */ = {
+		F54CA856488643CC59B05125 /* PrestoHost */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = BCE4329418A24B8AC844256E /* Build configuration list for PBXNativeTarget "VirtuosoHost" */;
+			buildConfigurationList = BCE4329418A24B8AC844256E /* Build configuration list for PBXNativeTarget "PrestoHost" */;
 			buildPhases = (
 				923DE7ADF1BC3FBB8BE89569 /* Sources */,
 			);
@@ -132,11 +132,11 @@
 			);
 			dependencies = (
 			);
-			name = VirtuosoHost;
+			name = PrestoHost;
 			packageProductDependencies = (
 			);
-			productName = VirtuosoHost;
-			productReference = 65CA5D48957DEAF17848DF4C /* VirtuosoHost.app */;
+			productName = PrestoHost;
+			productReference = 65CA5D48957DEAF17848DF4C /* PrestoHost.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -160,7 +160,7 @@
 					};
 				};
 			};
-			buildConfigurationList = F6CE781613D5C4636FA51AB4 /* Build configuration list for PBXProject "VirtuosoAgent" */;
+			buildConfigurationList = F6CE781613D5C4636FA51AB4 /* Build configuration list for PBXProject "PrestoAgent" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -174,9 +174,9 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				F54CA856488643CC59B05125 /* VirtuosoHost */,
-				32257A902F2B28BA4E623664 /* VirtuosoAgent */,
-				DCB3C39841B8AEF5DA0AFB5E /* VirtuosoFixture */,
+				F54CA856488643CC59B05125 /* PrestoHost */,
+				32257A902F2B28BA4E623664 /* PrestoAgent */,
+				DCB3C39841B8AEF5DA0AFB5E /* PrestoFixture */,
 			);
 		};
 /* End PBXProject section */
@@ -213,7 +213,7 @@
 /* Begin PBXTargetDependency section */
 		69796F4025FD8FC6A1375747 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = F54CA856488643CC59B05125 /* VirtuosoHost */;
+			target = F54CA856488643CC59B05125 /* PrestoHost */;
 			targetProxy = 25BD2CB18820F71F9B0F843E /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -231,7 +231,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.virtuoso.fixture;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.presto.fixture;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -312,7 +312,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.virtuoso.host;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.presto.host;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -328,7 +328,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.virtuoso.host;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.presto.host;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -346,7 +346,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.virtuoso.fixture;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.presto.fixture;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -419,10 +419,10 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.virtuoso.agent;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.presto.agent;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = VirtuosoHost;
+				TEST_TARGET_NAME = PrestoHost;
 			};
 			name = Debug;
 		};
@@ -436,17 +436,17 @@
 					"@loader_path/Frameworks",
 				);
 				OTHER_SWIFT_FLAGS = "-enforce-exclusivity=unchecked";
-				PRODUCT_BUNDLE_IDENTIFIER = dev.virtuoso.agent;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.presto.agent;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = VirtuosoHost;
+				TEST_TARGET_NAME = PrestoHost;
 			};
 			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		161F25CCB50E84090755B376 /* Build configuration list for PBXNativeTarget "VirtuosoFixture" */ = {
+		161F25CCB50E84090755B376 /* Build configuration list for PBXNativeTarget "PrestoFixture" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				3E867E1F6505BCD6C9E59DC8 /* Debug */,
@@ -455,7 +455,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		47D9FF1DED3E64AD304E3BD5 /* Build configuration list for PBXNativeTarget "VirtuosoAgent" */ = {
+		47D9FF1DED3E64AD304E3BD5 /* Build configuration list for PBXNativeTarget "PrestoAgent" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				A46C904E09266FA12E714206 /* Debug */,
@@ -464,7 +464,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		BCE4329418A24B8AC844256E /* Build configuration list for PBXNativeTarget "VirtuosoHost" */ = {
+		BCE4329418A24B8AC844256E /* Build configuration list for PBXNativeTarget "PrestoHost" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				3B54DA6F3027D45D17DEAF0C /* Debug */,
@@ -473,7 +473,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		F6CE781613D5C4636FA51AB4 /* Build configuration list for PBXProject "VirtuosoAgent" */ = {
+		F6CE781613D5C4636FA51AB4 /* Build configuration list for PBXProject "PrestoAgent" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				1E5A4F94BF44BC16CDD96F2D /* Debug */,

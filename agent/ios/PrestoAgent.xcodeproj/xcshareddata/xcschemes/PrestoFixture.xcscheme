@@ -17,9 +17,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "DCB3C39841B8AEF5DA0AFB5E"
-               BuildableName = "VirtuosoFixture.app"
-               BlueprintName = "VirtuosoFixture"
-               ReferencedContainer = "container:VirtuosoAgent.xcodeproj">
+               BuildableName = "PrestoFixture.app"
+               BlueprintName = "PrestoFixture"
+               ReferencedContainer = "container:PrestoAgent.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -34,9 +34,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "DCB3C39841B8AEF5DA0AFB5E"
-            BuildableName = "VirtuosoFixture.app"
-            BlueprintName = "VirtuosoFixture"
-            ReferencedContainer = "container:VirtuosoAgent.xcodeproj">
+            BuildableName = "PrestoFixture.app"
+            BlueprintName = "PrestoFixture"
+            ReferencedContainer = "container:PrestoAgent.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -57,9 +57,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "DCB3C39841B8AEF5DA0AFB5E"
-            BuildableName = "VirtuosoFixture.app"
-            BlueprintName = "VirtuosoFixture"
-            ReferencedContainer = "container:VirtuosoAgent.xcodeproj">
+            BuildableName = "PrestoFixture.app"
+            BlueprintName = "PrestoFixture"
+            ReferencedContainer = "container:PrestoAgent.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -74,9 +74,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "DCB3C39841B8AEF5DA0AFB5E"
-            BuildableName = "VirtuosoFixture.app"
-            BlueprintName = "VirtuosoFixture"
-            ReferencedContainer = "container:VirtuosoAgent.xcodeproj">
+            BuildableName = "PrestoFixture.app"
+            BlueprintName = "PrestoFixture"
+            ReferencedContainer = "container:PrestoAgent.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

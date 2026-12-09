@@ -17,9 +17,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "32257A902F2B28BA4E623664"
-               BuildableName = "VirtuosoAgent.xctest"
-               BlueprintName = "VirtuosoAgent"
-               ReferencedContainer = "container:VirtuosoAgent.xcodeproj">
+               BuildableName = "PrestoAgent.xctest"
+               BlueprintName = "PrestoAgent"
+               ReferencedContainer = "container:PrestoAgent.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -35,9 +35,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "32257A902F2B28BA4E623664"
-            BuildableName = "VirtuosoAgent.xctest"
-            BlueprintName = "VirtuosoAgent"
-            ReferencedContainer = "container:VirtuosoAgent.xcodeproj">
+            BuildableName = "PrestoAgent.xctest"
+            BlueprintName = "PrestoAgent"
+            ReferencedContainer = "container:PrestoAgent.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -47,9 +47,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "32257A902F2B28BA4E623664"
-               BuildableName = "VirtuosoAgent.xctest"
-               BlueprintName = "VirtuosoAgent"
-               ReferencedContainer = "container:VirtuosoAgent.xcodeproj">
+               BuildableName = "PrestoAgent.xctest"
+               BlueprintName = "PrestoAgent"
+               ReferencedContainer = "container:PrestoAgent.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -70,9 +70,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "32257A902F2B28BA4E623664"
-            BuildableName = "VirtuosoAgent.xctest"
-            BlueprintName = "VirtuosoAgent"
-            ReferencedContainer = "container:VirtuosoAgent.xcodeproj">
+            BuildableName = "PrestoAgent.xctest"
+            BlueprintName = "PrestoAgent"
+            ReferencedContainer = "container:PrestoAgent.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
    </LaunchAction>
@@ -86,9 +86,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "32257A902F2B28BA4E623664"
-            BuildableName = "VirtuosoAgent.xctest"
-            BlueprintName = "VirtuosoAgent"
-            ReferencedContainer = "container:VirtuosoAgent.xcodeproj">
+            BuildableName = "PrestoAgent.xctest"
+            BlueprintName = "PrestoAgent"
+            ReferencedContainer = "container:PrestoAgent.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
    </ProfileAction>

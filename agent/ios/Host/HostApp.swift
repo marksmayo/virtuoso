@@ -4,6 +4,6 @@ import SwiftUI
 @main
 struct HostApp: App {
     var body: some Scene {
-        WindowGroup { Text("virtuoso agent") }
+        WindowGroup { Text("presto agent") }
     }
 }

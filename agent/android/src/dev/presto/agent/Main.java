@@ -1,4 +1,4 @@
-package dev.virtuoso.agent;
+package dev.presto.agent;
 
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.UiAutomation;
@@ -9,7 +9,7 @@ import android.view.accessibility.AccessibilityEvent;
 /**
  * Started by the host as the shell user:
  *
- *   CLASSPATH=/data/local/tmp/virtuoso-agent-<hash>.jar app_process / dev.virtuoso.agent.Main <port> <token>
+ *   CLASSPATH=/data/local/tmp/presto-agent-<hash>.jar app_process / dev.presto.agent.Main <port> <token>
  *
  * The shell user may inject input straight into the input manager and read every window's
  * accessibility tree through a UiAutomation built the way `uiautomator dump` builds one. Only
@@ -42,7 +42,7 @@ public final class Main implements Runnable {
 
         // The input manager and the display are looked up while the UiAutomation connects (which
         // mostly waits on system_server), not after it.
-        Thread warm = new Thread(new Main(null, 0, null, null), "virtuoso-warm");
+        Thread warm = new Thread(new Main(null, 0, null, null), "presto-warm");
         warm.start();
         // app_process has no main looper; the accessibility client posts to it.
         Looper.prepareMainLooper();
@@ -64,7 +64,7 @@ public final class Main implements Runnable {
                 Util.sleep(Pace.HELD_POLL_MS);
             }
         }
-        new Thread(new Main(ua, port, token, warm), "virtuoso-server").start();
+        new Thread(new Main(ua, port, token, warm), "presto-server").start();
         Looper.loop();
     }
 
@@ -107,7 +107,7 @@ public final class Main implements Runnable {
         // the connection's callbacks come through it too, and connect() here would wait forever.
         Looper looper = Looper.getMainLooper();
         if (android.os.Build.VERSION.SDK_INT < 30) {
-            HandlerThread thread = new HandlerThread("virtuoso-uiautomation");
+            HandlerThread thread = new HandlerThread("presto-uiautomation");
             thread.start();
             looper = thread.getLooper();
         }
