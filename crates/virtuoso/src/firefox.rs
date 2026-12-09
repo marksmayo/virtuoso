@@ -476,9 +476,13 @@ fn spawn_within(path: &Path, headless: bool, profile: PathBuf, prefs: &str, list
 
 /// What Firefox's environment is given: a desktop's window, the same as Chrome's (headless
 /// Firefox's own is 1366 x 768; headless, it takes its size from these, not from --window-size),
-/// and no crash reporter (a throwaway browser's crash is not reported; it is not started).
-fn launch_env() -> [(&'static str, &'static str); 3] {
-    [("MOZ_HEADLESS_WIDTH", "1280"), ("MOZ_HEADLESS_HEIGHT", "800"), ("MOZ_CRASHREPORTER_DISABLE", "1")]
+/// no crash reporter (a throwaway browser's crash is not reported; it is not started), and
+/// Remote Settings off: stock Firefox otherwise syncs its lists and built-in add-ons from
+/// Mozilla on every launch, about half a CPU-second a second from a second or two in, and a
+/// release build ignores the `services.settings.server` pref that would point it elsewhere.
+/// It then uses the data it was packaged with, as a fresh install does.
+fn launch_env() -> [(&'static str, &'static str); 4] {
+    [("MOZ_HEADLESS_WIDTH", "1280"), ("MOZ_HEADLESS_HEIGHT", "800"), ("MOZ_CRASHREPORTER_DISABLE", "1"), ("MOZ_REMOTE_SETTINGS_DISABLED", "1")]
 }
 
 /// The WebSocket Firefox says it listens on (`WebDriver BiDi listening on ws://…`).
@@ -644,6 +648,12 @@ mod tests {
         let env = launch_env();
         assert!(env.contains(&("MOZ_CRASHREPORTER_DISABLE", "1")), "{env:?}");
         assert!(env.contains(&("MOZ_HEADLESS_WIDTH", "1280")) && env.contains(&("MOZ_HEADLESS_HEIGHT", "800")), "{env:?}");
+    }
+
+    #[test]
+    fn firefox_starts_with_remote_settings_off_so_it_does_not_sync_from_mozilla() {
+        let env = launch_env();
+        assert!(env.contains(&("MOZ_REMOTE_SETTINGS_DISABLED", "1")), "{env:?}");
     }
 
     /// Whether process `pid` is still running (a zombie, ended but not yet reaped, is not).
