@@ -100,6 +100,14 @@ pub struct WebDevice {
     /// The page's count of scrolls as the screen was read after a scroll's drag, while that
     /// drag's page is still to be seen still.
     scroll_base: Option<f64>,
+    /// A desktop Chrome's settles go as Chrome's on a device do (see `settle_as_on_a_device`).
+    as_device: bool,
+    /// The text and the id the next step waits to see (see `settle_hint`).
+    expects: Option<String>,
+    expects_id: Option<String>,
+    /// Whether the screen has been read since the last launch: until then the last read is of
+    /// the page before, and tells nothing of what this one showed.
+    read_since_launch: bool,
 }
 
 /// What a scroll's drag brought back with it: as of round trip `at`.
@@ -368,7 +376,7 @@ impl WebDevice {
         // A context per flow is Chrome's (see `flow_contexts`): Firefox's first page stall was
         // never measured, nor its contexts driven, and WebDriver classic (Safari) has none.
         let contexts = launched && !browser.is_webdriver() && flow_contexts(std::env::consts::OS);
-        Ok(WebDevice { browser, page: None, last_navigation: None, under: Vec::new(), dialog: None, last: None, known, worlds: Default::default(), viewport: None, phone: None, android: None, view: (0.0, 0.0, false), ahead: None, recording: None, typed: false, next_types: false, tapped: false, spare, launched, contexts, context: None, granted: Vec::new(), been_nowhere: launched, batched_drags: true, next_reads: false, settled_read: None, read_at: None, watch: None, launch_split: None, launch_untold: false, confirm_input: false, unconfirmed: false, opening: None, firefox: None, wait_scrolls: false, scroll_base: None })
+        Ok(WebDevice { browser, page: None, last_navigation: None, under: Vec::new(), dialog: None, last: None, known, worlds: Default::default(), viewport: None, phone: None, android: None, view: (0.0, 0.0, false), ahead: None, recording: None, typed: false, next_types: false, tapped: false, spare, launched, contexts, context: None, granted: Vec::new(), been_nowhere: launched, batched_drags: true, next_reads: false, settled_read: None, read_at: None, watch: None, launch_split: None, launch_untold: false, confirm_input: false, unconfirmed: false, opening: None, firefox: None, wait_scrolls: false, scroll_base: None, as_device: false, expects: None, expects_id: None, read_since_launch: false })
     }
 
     /// A Firefox virtuoso launched, its events not yet subscribed (`Browser::firefox_unsubscribed`):
@@ -400,6 +408,14 @@ impl WebDevice {
     #[inline(never)]
     pub fn wait_out_scrolls(&mut self, on: bool) {
         self.wait_scrolls = on;
+    }
+
+    /// Whether a desktop Chrome's settles go as Chrome's on a device do (its quiet, a tap's), for
+    /// a desktop page. (Not inlined into the tests that call it: its lines count as theirs.)
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn settle_as_on_a_device(&mut self, on: bool) {
+        self.as_device = on;
     }
 
     /// The Chrome already running at `ws_url`.
@@ -652,22 +668,26 @@ impl WebDevice {
         Ok(())
     }
 
-    /// The page's wait until it is still (or `up_to`): the tracker's state then, and, once still
-    /// with a lookup next, the screen kept for that lookup (`ahead`). Null when the page cannot
-    /// answer (no tracker yet, a navigation under way).
-    fn wait_in_page(&mut self, quiet: Duration, up_to: Duration) -> Value {
+    /// The page's wait until it is still (or `up_to`), or, given a `hint` (see `settle_hint`),
+    /// until what the next step waits for shows on a page idle and changed: the tracker's state
+    /// then, whether it ended on the hint, and, once still with a lookup next, the screen kept
+    /// for that lookup (`ahead`). Null when the page cannot answer (no tracker yet, a
+    /// navigation under way).
+    fn wait_in_page(&mut self, quiet: Duration, up_to: Duration, hint: &str) -> (Value, bool) {
         let screen = self.next_reads.then(|| screen_js(self.browser.is_firefox()));
-        let mut v = match self.evaluate(&until_expression(quiet, up_to, screen)) {
+        let mut v = match self.evaluate(&until_expression(quiet, up_to, hint, screen)) {
             Ok(v) if v.is_object() => v,
-            _ => return Value::Null,
+            _ => return (Value::Null, false),
         };
         let mut take = |k: &str| v.as_object_mut().and_then(|o| o.remove(k));
         let state = take("state").unwrap_or(Value::Null);
+        let hit = take("hit").and_then(|h| h.as_bool()).unwrap_or(false);
         let screen = take("screen").and_then(|s| self.or_read_whole(s).ok());
+        // A screen had before the quiet was up is the lookup's, not one a tap goes on unchecked.
         if let Some(screen) = screen.map(screen_read).filter(Value::is_object) {
-            self.ahead = Some(Ahead { at: self.round_trips(), state: None, screen: Some(screen), settled: true });
+            self.ahead = Some(Ahead { at: self.round_trips(), state: None, screen: Some(screen), settled: !hit });
         }
-        state
+        (state, hit)
     }
 
     /// A read's screen as the page gave it; a Firefox page's without the screen read it was given
@@ -911,6 +931,7 @@ impl WebDevice {
         let (attach, setup) = (attached.map(|a| a - began), attached.map(|a| navigating - a));
         self.launch_split = Some(LaunchSplit { attach, setup, navigation, settle: None });
         self.launch_untold = true;
+        self.read_since_launch = false;
         Ok(())
     }
 
@@ -1241,17 +1262,41 @@ pub fn still(state: &Value, no_change: Duration) -> (bool, bool) {
 /// inside a call's own timeout, however long the settle may wait.
 const UNTIL_STRETCH: Duration = Duration::from_secs(2);
 
-/// The expression a settle waits in the page with: the tracker's `until`, answering
-/// `{state, screen}`, the screen read (`screen`'s) only once still and only when given (a lookup
-/// is next). Null before the tracker is there.
-fn until_expression(quiet: Duration, up_to: Duration, screen: Option<&str>) -> String {
+/// The expression a settle waits in the page with: the tracker's `until`, given `hint` (its
+/// text and id arguments, see `settle_hint`), answering `{state, screen, hit}`, the screen read
+/// (`screen`'s) only once still and only when given (a lookup is next), `hit` when it ended on
+/// the hint. Null before the tracker is there.
+fn until_expression(quiet: Duration, up_to: Duration, hint: &str, screen: Option<&str>) -> String {
     let screen = screen.unwrap_or("null");
     format!(
-        "window.__virtuoso && __virtuoso.until ? __virtuoso.until({}, {}, {}).then(([s, still]) => ({{state: s, screen: still ? {screen} : null}})) : null",
+        "window.__virtuoso && __virtuoso.until ? __virtuoso.until({}, {}, {}, {hint}).then(([s, still, hit]) => ({{state: s, screen: still ? {screen} : null, hit: !!hit}})) : null",
         quiet.as_millis(),
         up_to.as_millis(),
         SETTLE_POLL.as_millis()
     )
+}
+
+/// What a settle in Chrome on a device may end on before its quiet is up, as the text and id
+/// arguments of the tracker's `until` (each a JS string, or null): the next step's text and id,
+/// once the page is idle, changed since the action and shows them. Only when the screen read
+/// before the action (`before`, of this page) showed nothing like them: no element's text, label
+/// or hint holding the text in any case, none with the id in any case. Nothing read, nothing to
+/// look for: none.
+fn settle_hint(text: Option<&str>, id: Option<&str>, before: Option<&ScreenTree>) -> String {
+    const NONE: &str = "null, null";
+    let Some(before) = before else { return NONE.to_string() };
+    if text.is_none() && id.is_none() {
+        return NONE.to_string();
+    }
+    let lower = text.map(str::to_lowercase);
+    let seen = before.elements.iter().any(|e| {
+        lower.as_deref().is_some_and(|t| [&e.text, &e.desc, &e.hint].iter().any(|v| v.to_lowercase().contains(t))) || id.is_some_and(|id| e.id.eq_ignore_ascii_case(id))
+    });
+    if seen {
+        return NONE.to_string();
+    }
+    let js = |v: Option<&str>| v.map_or_else(|| "null".to_string(), |v| Value::from(v).to_string());
+    format!("{}, {}", js(text), js(id))
 }
 
 /// The expression a wait's look waits in the page with (the tracker's `next`), answering
@@ -1354,6 +1399,7 @@ impl WebDevice {
         let origin = v["origin"].as_str().unwrap_or_default().to_string();
         let tree = tree_from(v, &origin)?;
         self.last = Some(tree.clone());
+        self.read_since_launch = true;
         self.read_at = Some((self.round_trips(), Instant::now()));
         Ok(tree)
     }
@@ -2299,6 +2345,14 @@ impl Device for WebDevice {
         self.next_reads = reads;
     }
 
+    fn next_step_expects(&mut self, text: Option<&str>) {
+        self.expects = text.map(String::from);
+    }
+
+    fn next_step_expects_id(&mut self, id: Option<&str>) {
+        self.expects_id = id.map(String::from);
+    }
+
     /// A screen a settle held still on, with nothing sent to Chrome since: tapped at once.
     /// Otherwise read afresh for the caller to check.
     /// A check that the page takes input that had to wait has it read afresh too: the element
@@ -2362,8 +2416,13 @@ impl Device for WebDevice {
         // goes, and a lookup polls for what it wants itself.
         let typing_on = std::mem::take(&mut self.typed) && (self.next_types || self.next_reads);
         // A tap with a lookup next, likewise (see `tap_skips_quiet`).
-        let tap_then_look = tap_skips_quiet(std::mem::take(&mut self.tapped), self.next_reads, self.android.is_some(), self.browser.is_webdriver());
-        let no_change = if typing_on || tap_then_look { Duration::ZERO } else { no_change.min(web_quiet(self.android.is_some())) };
+        let on_device = self.android.is_some() || self.as_device;
+        let tap_then_look = tap_skips_quiet(std::mem::take(&mut self.tapped), self.next_reads, on_device, self.browser.is_webdriver());
+        let no_change = if typing_on || tap_then_look { Duration::ZERO } else { no_change.min(web_quiet(on_device)) };
+        // In Chrome on a device, a quiet still to wait out may be cut short once what the next
+        // step waits for newly shows (see `settle_hint`): not straight after a launch.
+        let hint_on = on_device && !self.browser.is_webdriver() && !no_change.is_zero() && self.read_since_launch;
+        let hint = if hint_on { settle_hint(self.expects.as_deref(), self.expects_id.as_deref(), self.last.as_ref()) } else { "null, null".to_string() };
         let deadline = Instant::now() + timeout;
         let mut changed = false;
         loop {
@@ -2390,16 +2449,17 @@ impl Device for WebDevice {
             // The page waits until it is still itself (`until`), one round trip a stretch of up
             // to UNTIL_STRETCH, bringing the screen it held still on when a lookup is next. A
             // read during a navigation can find no page context: the page is not still yet.
-            let state = match self.take_ahead(|a| a.state.take()) {
-                Some(state) => state,
-                None => self.wait_in_page(no_change, deadline.saturating_duration_since(Instant::now()).min(UNTIL_STRETCH)),
+            let (state, hit) = match self.take_ahead(|a| a.state.take()) {
+                Some(state) => (state, false),
+                None => self.wait_in_page(no_change, deadline.saturating_duration_since(Instant::now()).min(UNTIL_STRETCH), &hint),
             };
             if self.launch_untold {
                 self.see_idle(&state, 5);
             }
             let (quiet, c) = still(&state, no_change);
             changed |= c || state.is_null();
-            if quiet {
+            // The page ends on the hint only once it has changed since the action.
+            if quiet || hit {
                 return Ok(Settled { changed, timed_out: false });
             }
             if Instant::now() >= deadline {
@@ -3071,7 +3131,7 @@ mod tests {
         let firefox = [
             screen_js(true).to_string(),
             screen_with_idle(true).to_string(),
-            until_expression(ms(30), ms(2000), Some(screen_js(true))),
+            until_expression(ms(30), ms(2000), "null, null", Some(screen_js(true))),
             next_expression(ms(200), None, screen_js(true)),
             land_expression(2, screen_js(true)),
         ];
@@ -3088,11 +3148,11 @@ mod tests {
     #[test]
     fn a_settle_waits_in_the_page_its_quiet_its_stretch_and_its_poll_with_the_screen_only_when_asked() {
         let ms = Duration::from_millis;
-        let with = until_expression(ms(30), ms(2000), Some(screen_js(false)));
-        assert!(with.contains("__virtuoso.until(30, 2000, 10)"), "{with}");
+        let with = until_expression(ms(30), ms(2000), "null, null", Some(screen_js(false)));
+        assert!(with.contains("__virtuoso.until(30, 2000, 10, null, null)"), "{with}");
         assert!(with.contains(SCREEN_JS), "the screen, once still, for the lookup next");
-        let without = until_expression(ms(0), ms(500), None);
-        assert!(without.contains("__virtuoso.until(0, 500, 10)"), "{without}");
+        let without = until_expression(ms(0), ms(500), "\"Done\", null", None);
+        assert!(without.contains("__virtuoso.until(0, 500, 10, \"Done\", null)"), "{without}");
         assert!(!without.contains(SCREEN_JS), "no screen read with no lookup next");
     }
 
@@ -3550,6 +3610,90 @@ mod tests {
         assert!(!tap_skips_quiet(true, true, true, false), "a device");
         assert!(!tap_skips_quiet(true, false, false, false), "no lookup next");
         assert!(!tap_skips_quiet(false, true, false, false), "no tap");
+    }
+
+    /// A scripted Chrome settling as Chrome on a device, the screen last read `before` (texts and
+    /// ids; none: nothing read), the next step a lookup for `text` or `id`: each expression the
+    /// page was asked to evaluate, its answer `answer`.
+    fn settling(before: Option<&[(&str, &str)]>, text: Option<&str>, id: Option<&str>, answer: Value) -> (WebDevice, Arc<std::sync::Mutex<Vec<String>>>) {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = asked.clone();
+        let mut d = crate::scripted::device(false, Box::new(move |m| {
+            if m["method"] == "Runtime.evaluate" {
+                kept.lock().unwrap().push(m["params"]["expression"].as_str().unwrap_or_default().to_string());
+                return vec![crate::scripted::reply(m, json!({"result": {"value": answer.clone()}}))];
+            }
+            vec![crate::scripted::usual(m)]
+        }));
+        d.page = Some(Page { target: "tab".into(), session: "tab".into() });
+        d.settle_as_on_a_device(true);
+        d.last = before.map(|els| {
+            let els = els.iter().map(|(text, id)| Element { text: text.to_string(), id: id.to_string(), flags: crate::screen::VISIBLE, ..Default::default() }).collect();
+            ScreenTree::new(els, 390, 800)
+        });
+        d.read_since_launch = d.last.is_some();
+        d.next_step_reads(false);
+        d.next_step_expects(text);
+        d.next_step_expects_id(id);
+        (d, asked)
+    }
+
+    /// The page's state for a settle: quiet for `quiet_ms`, nothing pending, changed, loaded.
+    fn idle_for(quiet_ms: u64) -> Value {
+        json!([quiet_ms, 0, 0, true, true])
+    }
+
+    /// The arguments of the settle's first wait in the page, but how long it may wait.
+    fn until_asked(asked: &std::sync::Mutex<Vec<String>>) -> String {
+        let asked = asked.lock().unwrap();
+        let e = asked.iter().find(|e| e.contains("__virtuoso.until(")).expect("a wait in the page");
+        let args: Vec<&str> = e.split("__virtuoso.until(").nth(1).and_then(|r| r.split(").then").next()).unwrap_or_default().split(", ").collect();
+        [&args[..1], &args[2..]].concat().join(", ")
+    }
+
+    #[test]
+    fn a_settle_on_a_device_hands_the_page_the_next_steps_text_or_id_only_when_the_read_before_showed_nothing_like_it() {
+        let ms = Duration::from_millis;
+        let until = |before: Option<&[(&str, &str)]>, text: Option<&str>, id: Option<&str>| {
+            let (mut d, asked) = settling(before, text, id, json!({"state": idle_for(500)}));
+            let s = d.settle(ms(300), ms(1000)).unwrap();
+            assert!(!s.timed_out, "{s:?}");
+            until_asked(&asked)
+        };
+        let read: &[(&str, &str)] = &[("Nothing yet", ""), ("Sign in", "go")];
+        assert_eq!(until(Some(read), Some("Signed in"), None), "100, 10, \"Signed in\", null");
+        assert_eq!(until(Some(read), None, Some("home")), "100, 10, null, \"home\"");
+        assert_eq!(until(Some(read), Some("Say \"hi\""), None), "100, 10, \"Say \\\"hi\\\"\", null", "a JS string");
+        // Shown before the action (in any case, or inside a longer text): no sign of its work.
+        assert_eq!(until(Some(&[("Welcome, SIGNED IN", "")]), Some("Signed in"), None), "100, 10, null, null");
+        assert_eq!(until(Some(&[("", "Home")]), None, Some("home")), "100, 10, null, null");
+        // No read to tell, or nothing to look for: none.
+        assert_eq!(until(None, Some("Signed in"), None), "100, 10, null, null");
+        assert_eq!(until(Some(read), None, None), "100, 10, null, null");
+    }
+
+    #[test]
+    fn a_settle_in_a_desktop_chrome_hands_the_page_no_hint() {
+        let ms = Duration::from_millis;
+        let (mut d, asked) = settling(Some(&[("Nothing yet", "")]), Some("Signed in"), None, json!({"state": idle_for(500)}));
+        d.settle_as_on_a_device(false);
+        d.settle(ms(300), ms(1000)).unwrap();
+        assert_eq!(until_asked(&asked), "10, 10, null, null");
+    }
+
+    #[test]
+    fn a_settle_the_page_ended_on_the_next_steps_text_is_over_and_its_screen_is_not_one_a_tap_goes_on_unchecked() {
+        // The page says it ended on the hint (`hit`), its quiet not yet up: the settle is over,
+        // changed. The screen it brings is the lookup's, but a tap after it reads afresh.
+        let ms = Duration::from_millis;
+        let answer = json!({"state": idle_for(5), "screen": {"w": 390, "h": 800, "nodes": []}, "hit": true});
+        let (mut d, asked) = settling(Some(&[("Nothing yet", "")]), Some("Signed in"), None, answer);
+        d.next_step_reads(true);
+        let s = d.settle(ms(300), ms(1000)).unwrap();
+        assert!(s.changed && !s.timed_out, "{s:?}");
+        assert_eq!(asked.lock().unwrap().iter().filter(|e| e.contains("__virtuoso.until(")).count(), 1, "one wait in the page");
+        let ahead = d.ahead.as_ref().expect("the screen it settled on");
+        assert!(ahead.screen.is_some() && !ahead.settled);
     }
 
     #[test]

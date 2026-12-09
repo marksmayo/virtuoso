@@ -1802,6 +1802,87 @@ fn a_settle_right_after_a_tap_asks_the_page_at_once_and_the_page_waits_out_the_q
     assert!(still - click >= quiet - 1.0, "still {:.1} ms after the click, before the quiet was up", still - click);
 }
 
+/// Each wait in the page timed by the page's own clock: the click (`clickAt`), what the next step
+/// waits for shown (`shownAt`, by hint.html), and the end of the settle's last wait (`stillAt`).
+const TIME_THE_WAIT: &str = "addEventListener('click', () => { window.clickAt = performance.now(); }, true); { const u = __virtuoso.until; __virtuoso.until = (...a) => u(...a).then((r) => { window.stillAt = performance.now(); return r; }); } 0";
+
+/// A Chrome that settles as Chrome on a device does (its quiet 100 ms), on hint.html (`query`
+/// after its path), with the next step a lookup.
+fn settling_as_on_a_device(query: &str) -> Option<WebDevice> {
+    let mut d = WebDevice::launch(&chrome()?, true).unwrap();
+    d.settle_as_on_a_device(true);
+    launch(&mut d, &format!("{}/hint.html{query}", serve_fixtures()), false);
+    d.next_step_reads(true);
+    d.next_step_types(false);
+    Some(d)
+}
+
+/// hint.html read, then `button` tapped with the next step waiting for `text` or `id`: how long
+/// after the click the settle's wait in the page ended.
+fn settle_with_the_next_step_waiting_for(button: &str, text: Option<&str>, id: Option<&str>) -> Option<f64> {
+    let mut d = settling_as_on_a_device("")?;
+    let (x, y) = centre(&mut d, button);
+    d.evaluate(TIME_THE_WAIT).unwrap();
+    d.next_step_expects(text);
+    d.next_step_expects_id(id);
+    d.mark().unwrap();
+    d.tap(x, y).unwrap();
+    let s = d.settle(std::time::Duration::from_millis(300), std::time::Duration::from_secs(5)).unwrap();
+    assert!(s.changed && !s.timed_out, "{s:?}");
+    let mut ms = |k: &str| d.evaluate(&format!("window.{k}")).unwrap().as_f64().unwrap_or(f64::NAN);
+    Some(ms("stillAt") - ms("clickAt"))
+}
+
+#[test]
+fn a_settle_on_a_device_ends_without_the_quiet_once_the_next_steps_text_newly_shows() {
+    // The page is idle (no request, timer or animation), it changed since the tap, and the text
+    // the next step waits for now shows where the read before the tap had none: the trailing
+    // quiet is all that is skipped, and the next step's own lookup still decides.
+    let Some(took) = settle_with_the_next_step_waiting_for("show", Some("Signed in"), None) else { return };
+    let quiet = virtuoso::web::web_quiet(true).as_secs_f64() * 1000.0;
+    assert!(took < quiet / 2.0, "ended {took:.1} ms after the click (quiet {quiet} ms)");
+}
+
+#[test]
+fn a_settle_on_a_device_ends_without_the_quiet_once_an_element_with_the_next_steps_id_newly_shows() {
+    let Some(took) = settle_with_the_next_step_waiting_for("home-tab", None, Some("home")) else { return };
+    let quiet = virtuoso::web::web_quiet(true).as_secs_f64() * 1000.0;
+    assert!(took < quiet / 2.0, "ended {took:.1} ms after the click (quiet {quiet} ms)");
+}
+
+#[test]
+fn a_settle_on_a_device_keeps_the_quiet_when_the_next_steps_text_showed_before_the_tap() {
+    // "Welcome back" is on the page before the tap: its showing after is no sign of the tap's work.
+    let Some(took) = settle_with_the_next_step_waiting_for("again", Some("Welcome back"), None) else { return };
+    let quiet = virtuoso::web::web_quiet(true).as_secs_f64() * 1000.0;
+    assert!(took >= quiet - 1.0, "ended {took:.1} ms after the click, before the quiet was up");
+}
+
+#[test]
+fn a_settle_on_a_device_keeps_waiting_for_a_request_in_flight_though_the_next_steps_text_shows() {
+    // The text shows at once, but the tap's request answers 400 ms on.
+    let Some(took) = settle_with_the_next_step_waiting_for("fetching", Some("Signed in"), None) else { return };
+    assert!(took >= 390.0, "ended {took:.1} ms after the click, the request still in flight");
+}
+
+#[test]
+fn a_settle_straight_after_a_launch_never_ends_on_the_next_steps_text() {
+    // The last read was of the page before the launch: it says nothing of what the new one shows.
+    let Some(mut d) = settling_as_on_a_device("") else { return };
+    d.screen().unwrap();
+    let url = d.evaluate("location.href").unwrap().as_str().unwrap().to_string();
+    d.launch_app(&format!("{url}?late"), &LaunchOptions { stop_app: false, ..Default::default() }).unwrap();
+    d.evaluate(TIME_THE_WAIT).unwrap();
+    d.next_step_expects(Some("Signed in"));
+    d.mark().unwrap();
+    let s = d.settle(std::time::Duration::from_millis(300), std::time::Duration::from_secs(5)).unwrap();
+    assert!(s.changed && !s.timed_out, "{s:?}");
+    let mut ms = |k: &str| d.evaluate(&format!("window.{k}")).unwrap().as_f64().unwrap_or(f64::NAN);
+    let (shown, still) = (ms("shownAt"), ms("stillAt"));
+    let quiet = virtuoso::web::web_quiet(true).as_secs_f64() * 1000.0;
+    assert!(still - shown >= quiet - 1.0, "ended {:.1} ms after the text showed, before the quiet was up", still - shown);
+}
+
 #[test]
 fn a_scrolls_drag_is_not_an_action_whose_timers_hold_its_settle() {
     // scrollUntilVisible looks again after each drag: a load the scroll set going (a feed's

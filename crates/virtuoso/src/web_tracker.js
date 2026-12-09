@@ -215,6 +215,36 @@
     v.anims = animations;
     return [now - v.last, requests, animations, v.changed, v.idle && document.readyState === 'complete', v.idleTook, v.idleCapped];
   };
+  // Whether an element shows in the visual viewport (its box there, and visible).
+  const inView = (el) => {
+    const r = el.getBoundingClientRect(), vv = window.visualViewport;
+    const left = vv ? vv.offsetLeft : 0, top = vv ? vv.offsetTop : 0, w = vv ? vv.width : innerWidth, h = vv ? vv.height : innerHeight;
+    return r.width > 0 && r.height > 0 && r.right > left && r.bottom > top && r.left < left + w && r.top < top + h &&
+      (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+  };
+  // Whether an element whose own text (its direct text, as the screen read has it) is `text`, in
+  // any case, shows. Only what is plainly so: text split by inline tags, in a shadow root or a
+  // frame, or a field's value or label, is not looked for.
+  const says = (text) => {
+    const want = text.toLowerCase(), w = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(), last = null; n; n = w.nextNode()) {
+      const el = n.parentElement;
+      if (!el || el === last) continue;
+      last = el;
+      let t = '';
+      for (const c of el.childNodes) if (c.nodeType === 3) t += c.data;
+      if (t.replace(/\s+/g, ' ').trim().toLowerCase() === want && inView(el)) return true;
+    }
+    return false;
+  };
+  // Whether an element with id `id` (its `id`, else its `data-testid`, as the screen read has it)
+  // shows.
+  const tagged = (id) => {
+    const el = document.getElementById(id);
+    if (el && inView(el)) return true;
+    for (const e of document.querySelectorAll('[data-testid="' + CSS.escape(id) + '"]')) if (!e.id && inView(e)) return true;
+    return false;
+  };
   // A settle's wait, in the page: resolves with [state, still] once the page has been still
   // for `quiet` ms (nothing pending, loaded), or after `upTo` ms. Busy, it looks every `poll`
   // ms; idle, again when its quiet will be up. (The page's own setTimeout, not the one wrapped
@@ -228,12 +258,16 @@
     const go = () => { v.wake = null; st(() => { ct(t); v.after(done); }, Math.max(0, from + floor - performance.now())); };
     if (v.seq !== since) go(); else v.wake = go;
   });
-  v.until = (quiet, upTo, poll) => new Promise((done) => {
+  // `text` and `id`, when given: what the next step waits to see. Idle and changed since the
+  // mark, the quiet not yet up, the wait ends once it all shows (resolving [state, true, true]):
+  // only the quiet is cut short, and the next step's own lookup still decides.
+  v.until = (quiet, upTo, poll, text, id) => new Promise((done) => {
     const end = performance.now() + upTo;
     const look = () => {
       const s = v.state(), left = end - performance.now();
       const idle = s[1] === 0 && s[2] === 0 && s[4];
       if (idle && s[0] >= quiet) return done([s, true]);
+      if (idle && s[3] && (text || id) && (!text || says(text)) && (!id || tagged(id))) return done([s, true, true]);
       if (left <= 0) return done([s, false]);
       st(look, Math.max(1, Math.min(idle ? quiet - s[0] : poll, left)));
     };
