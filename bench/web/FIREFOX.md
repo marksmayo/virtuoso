@@ -13,14 +13,14 @@ handed to the tools as `PRESTO_FIREFOX` (as Chrome's is `PRESTO_CHROME`). Seleni
 geckodriver is pinned too (**0.37.1**, `GECKODRIVER_VERSION`), downloaded from its release by
 `bench/ci/setup-web.sh` (its path in `PRESTO_GECKODRIVER`).
 
-Every tool that drives stock Firefox drives that one binary: virtuoso, Puppeteer, Selenium and
+Every tool that drives stock Firefox drives that one binary: presto, Puppeteer, Selenium and
 Cypress. Playwright and e2e drive Playwright's own Firefox build (below).
 
 ## Each tool
 
 | Tool | In Firefox? | How | As a Pixel 7 |
 |---|---|---|---|
-| virtuoso | yes (#68, #78) | `--device firefox`: Firefox over WebDriver BiDi, `PRESTO_FIREFOX` | its own `--emulate pixel-7` (`PRESTO_EMULATE`): screen, scale, user agent, and touch through Firefox's profile prefs (Firefox 161 has no BiDi touch override) |
+| presto | yes (#68, #78) | `--device firefox`: Firefox over WebDriver BiDi, `PRESTO_FIREFOX` | its own `--emulate pixel-7` (`PRESTO_EMULATE`): screen, scale, user agent, and touch through Firefox's profile prefs (Firefox 161 has no BiDi touch override) |
 | Playwright | yes, **its own Firefox build** | `firefox.launch()` on the build `playwright install firefox` fetches (Juggler); the pinned stock Firefox over WebDriver BiDi with `PRESTO_BENCH_PLAYWRIGHT_FIREFOX=stock` | viewport, scale, user agent and touch (its build has a touch override) |
 | Puppeteer | yes | `puppeteer.launch({ browser: 'firefox', executablePath })`: stock Firefox over WebDriver BiDi | `page.emulate`: viewport, scale and user agent; its touch override is BiDi's `emulation.setTouchOverride`, which Firefox 161 does not have yet (Puppeteer skips it); `isMobile` has no BiDi counterpart |
 | Selenium | yes | geckodriver, stock Firefox; BiDi on to size the page | geckodriver has no mobile emulation: the viewport and scale over BiDi (`browsingContext.setViewport`), the user agent by Firefox's `general.useragent.override` preference; touch as Puppeteer's (none in 161) |
@@ -34,7 +34,7 @@ The README notes Maestro's absence under each Firefox field (`PRESTO_BENCH_NOT_M
 scale, touch, mobile viewport and user agent). What each tool sets is in the table: every tool
 gets the 412 × 839 page and the Pixel 7's user agent (`bench/web/phones.json`); the scale (2.625)
 all but Cypress and e2e; touch only Playwright, through its patched build. Stock Firefox 161 has
-no BiDi touch override, so Puppeteer, Selenium (and virtuoso, through BiDi) run the phone fields
+no BiDi touch override, so Puppeteer, Selenium (and presto, through BiDi) run the phone fields
 with a mouse's pointer: a page that asks `ontouchstart` or `(pointer: coarse)` sees a desktop.
 
 ## Playwright's Firefox is not stock Firefox
@@ -62,16 +62,16 @@ no channel).
     gh workflow run web-bench.yml -f browser=firefox
     gh workflow run web-bench.yml -f browser=firefox -f fields=pixel-7 -f systems=linux
 
-Until virtuoso's Firefox support is on the branch run, leave virtuoso out
+Until presto's Firefox support is on the branch run, leave presto out
 (`-f tools=playwright,puppeteer,selenium,cypress,e2e`): it would fail every run at launch.
 Each job's results are `web-results-firefox-<field>-<system>-<n>`, each report
 `web-report-firefox-<field>-<system>` (Chrome's keep their names). For the README:
 
-    virtuoso-bench readme --section firefox \
+    presto-bench readme --section firefox \
       --field firefox:desktop:linux=web-firefox-desktop-linux.json \
       --field firefox:desktop:windows=web-firefox-desktop-windows.json \
       --field firefox:desktop:macos=web-firefox-desktop-macos.json
-    virtuoso-bench readme --section firefox-phone --field firefox:pixel-7:linux=...
+    presto-bench readme --section firefox-phone --field firefox:pixel-7:linux=...
 
 A `--field` given as `<browser>:<screen>:<runner>` is named as the README names the web fields
 ("Firefox (Linux runner)", "Firefox as a Pixel 7 (Linux runner)"); a new section goes in after

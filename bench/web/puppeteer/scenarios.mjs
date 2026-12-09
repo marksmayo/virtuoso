@@ -97,7 +97,7 @@ const textMatching = async (where, pattern) => (await element(where, pattern)).e
 const type = async (where, selector, value) => (await where.waitForSelector(selector, { visible: true })).type(value);
 
 // Closed shadow roots are out of every selector's reach; the usual answer is to have the page
-// open them, before it loads (virtuoso reads them through its own hook in the page the same way).
+// open them, before it loads (presto reads them through its own hook in the page the same way).
 const openShadows = (page) =>
   page.evaluateOnNewDocument(() => {
     const attach = Element.prototype.attachShadow;

@@ -1,5 +1,5 @@
 {
-  "name": "virtuoso-bench-argent",
+  "name": "presto-bench-argent",
   "private": true,
   "description": "Argent (Software Mansion) for the benchmark: its e2e YAML tests, run with `argent e2e run`",
   "type": "module",

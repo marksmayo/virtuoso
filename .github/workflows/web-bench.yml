@@ -30,10 +30,10 @@ on:
         description: "Browser: chrome, or firefox (bench/web/FIREFOX.md)"
         default: chrome
       trace:
-        description: "true: virtuoso's runs traced (PRESTO_DEBUG), the trace in each run's output (the web-outputs artifacts); a diagnostic, its times not for the tables"
+        description: "true: presto's runs traced (PRESTO_DEBUG), the trace in each run's output (the web-outputs artifacts); a diagnostic, its times not for the tables"
         default: ""
       ab_base:
-        description: "A/B: a ref whose virtuoso each job runs in turn with this one's, run by run on the same runner (virtuoso alone; read with virtuoso-bench ab). Every flow in one job per system and field unless only names some"
+        description: "A/B: a ref whose presto each job runs in turn with this one's, run by run on the same runner (presto alone; read with presto-bench ab). Every flow in one job per system and field unless only names some"
         default: ""
 
 env:
@@ -93,18 +93,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: web-bench
-      # virtuoso, which is measured, the release build; the harness its own profile (no LTO).
+      # presto, which is measured, the release build; the harness its own profile (no LTO).
       - name: Build
         run: |
-          cargo build --release -p virtuoso
-          cargo build --profile harness -p virtuoso-bench
-      # A/B: the base ref's virtuoso too, built in a worktree of its own (as ios-bench-ab does).
+          cargo build --release -p presto
+          cargo build --profile harness -p presto-bench
+      # A/B: the base ref's presto too, built in a worktree of its own (as ios-bench-ab does).
       - name: Build the A/B base
         if: inputs.ab_base != ''
         run: |
           git fetch --no-tags origin "${{ inputs.ab_base }}"
           git worktree add ../base FETCH_HEAD
-          (cd ../base && cargo build --release -p virtuoso)
+          (cd ../base && cargo build --release -p presto)
           echo "A/B base ${{ inputs.ab_base }}: $(git -C ../base rev-parse HEAD); PR: $(git rev-parse HEAD)"
       - uses: actions/setup-node@v4
         with:
@@ -143,9 +143,9 @@ jobs:
         run: bash bench/ci/setup-web.sh
       - name: Run
         env:
-          # Every tool's Chrome, virtuoso's too: a headless virtuoso drives Chrome's headless shell
+          # Every tool's Chrome, presto's too: a headless presto drives Chrome's headless shell
           # only when PRESTO_CHROME_SHELL names one or puppeteer installed one beside Chrome,
-          # and setup-chrome installs none. (To give virtuoso the shell, a lighter binary none of
+          # and setup-chrome installs none. (To give presto the shell, a lighter binary none of
           # the other tools here would drive: install chrome-headless-shell@CHROME_VERSION and
           # name it in PRESTO_CHROME_SHELL.)
           PRESTO_CHROME: ${{ steps.chrome.outputs.chrome-path }}
@@ -156,8 +156,8 @@ jobs:
           PRESTO_BENCH_HOST: GitHub ${{ runner.os }} runner
         run: |
           exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
-          export PRESTO_WEB_BIN="$PWD/target/release/virtuoso$exe"
-          # Set only when asked: virtuoso reads any value, an empty one too, as traced.
+          export PRESTO_WEB_BIN="$PWD/target/release/presto$exe"
+          # Set only when asked: presto reads any value, an empty one too, as traced.
           if [ "${{ inputs.trace }}" = true ]; then
             export PRESTO_DEBUG=1
           fi
@@ -166,14 +166,14 @@ jobs:
           fi
           args=(run --platform web --iterations "${{ inputs.iterations || '5' }}" --scenarios "${{ matrix.job.flows }}" --out results.json --outputs outputs)
           if [ -n "${{ inputs.ab_base }}" ]; then
-            # A/B: this ref's virtuoso and the base's (virtuoso-base) take turns run by run, who
+            # A/B: this ref's presto and the base's (presto-base) take turns run by run, who
             # goes first alternating by round; each run's Chrome counted as in every run (#74).
-            export PRESTO_WEB_BASE_BIN="$(cd ../base && pwd)/target/release/virtuoso$exe"
-            args+=(--tools virtuoso,virtuoso-base --version-runs 0)
+            export PRESTO_WEB_BASE_BIN="$(cd ../base && pwd)/target/release/presto$exe"
+            args+=(--tools presto,presto-base --version-runs 0)
           elif [ -n "${{ inputs.tools }}" ]; then
             args+=(--tools "${{ inputs.tools }}")
           fi
-          "target/harness/virtuoso-bench$exe" "${args[@]}"
+          "target/harness/presto-bench$exe" "${args[@]}"
       - name: Name the results
         if: always()
         run: |
@@ -220,13 +220,13 @@ jobs:
       - name: Merge and report
         run: |
           ls results/*.json > /dev/null 2>&1 || { echo "no results for ${{ matrix.field }} on ${{ matrix.system }}"; exit 0; }
-          cargo build --profile harness -p virtuoso-bench
+          cargo build --profile harness -p presto-bench
           out=web-${PREFIX}${{ matrix.field }}-${{ matrix.system }}
-          target/harness/virtuoso-bench merge $out.json results/*.json
-          target/harness/virtuoso-bench report $out.json --no-readme --out report/$out.html
+          target/harness/presto-bench merge $out.json results/*.json
+          target/harness/presto-bench report $out.json --no-readme --out report/$out.html
           if [ -n "${{ inputs.ab_base }}" ]; then
             # The A/B reading: the PR build against the base, per flow and for the suite.
-            target/harness/virtuoso-bench ab $out.json | tee report/ab-$out.txt
+            target/harness/presto-bench ab $out.json | tee report/ab-$out.txt
             { echo "### A/B ${{ matrix.field }} ${{ matrix.system }} (base ${{ inputs.ab_base }})"; echo '```'; cat report/ab-$out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7

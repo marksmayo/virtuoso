@@ -1,5 +1,5 @@
 {
-  "name": "virtuoso-bench-web-selenium",
+  "name": "presto-bench-web-selenium",
   "private": true,
   "description": "Selenium on the web benchmark: node run.mjs <flow>.yaml runs scenarios.mjs's port of bench/web-flows/<flow>.yaml",
   "type": "module",

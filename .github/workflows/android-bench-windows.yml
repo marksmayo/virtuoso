@@ -1,8 +1,8 @@
 name: android-bench-windows
 
 # The Android benchmark on GitHub's Windows runners, laid out as on the reference Windows
-# machine: speedrun and virtuoso's Linux build in WSL, everything else native, plus the native
-# Windows build of virtuoso as a supplement. The emulator is accelerated by WHPX.
+# machine: speedrun and presto's Linux build in WSL, everything else native, plus the native
+# Windows build of presto as a supplement. The emulator is accelerated by WHPX.
 on:
   workflow_dispatch:
     inputs:
@@ -16,7 +16,7 @@ on:
         description: "Tools to run (comma-separated); empty for all"
         default: ""
       ab_base:
-        description: "A/B: a ref whose native Windows virtuoso each job runs in turn with this one's, run by run on the same emulator (virtuoso-windows alone; results per side as virtuoso-windows and virtuoso-base)"
+        description: "A/B: a ref whose native Windows presto each job runs in turn with this one's, run by run on the same emulator (presto-windows alone; results per side as presto-windows and presto-base)"
         default: ""
 
 env:
@@ -116,7 +116,7 @@ jobs:
           # APKs are zip archives already.
           compression-level: 0
 
-  # virtuoso's Linux build (static, for WSL) and the agent jar both virtuoso builds carry: the
+  # presto's Linux build (static, for WSL) and the agent jar both presto builds carry: the
   # benchmark refuses two builds with different agents.
   linux:
     runs-on: ubuntu-latest
@@ -130,11 +130,11 @@ jobs:
           sudo apt-get install -y -q musl-tools lld
           # The build script runs again, so it writes the agent jar: a build the cache restored
           # whole leaves it out.
-          touch crates/virtuoso/build.rs
+          touch crates/presto/build.rs
           mkdir -p out
-          sh bench/ci/build-linux.sh out/virtuoso
-          jar=$(find target/x86_64-unknown-linux-musl -name virtuoso-agent.jar -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)
-          if [ -z "$jar" ]; then echo "::error::no virtuoso-agent.jar under target/x86_64-unknown-linux-musl"; exit 1; fi
+          sh bench/ci/build-linux.sh out/presto
+          jar=$(find target/x86_64-unknown-linux-musl -name presto-agent.jar -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)
+          if [ -z "$jar" ]; then echo "::error::no presto-agent.jar under target/x86_64-unknown-linux-musl"; exit 1; fi
           cp "$jar" out/
       # A/B: the base ref's agent jar too (its Windows build embeds it), built in a worktree.
       - name: Build the A/B base's agent
@@ -142,14 +142,14 @@ jobs:
         run: |
           git fetch --no-tags origin "${{ inputs.ab_base }}"
           git worktree add ../base FETCH_HEAD
-          (cd ../base && sh bench/ci/build-linux.sh "$OLDPWD/out/virtuoso-base")
-          jar=$(find ../base/target/x86_64-unknown-linux-musl -name virtuoso-agent.jar -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)
-          if [ -z "$jar" ]; then echo "::error::no virtuoso-agent.jar for the A/B base"; exit 1; fi
-          cp "$jar" out/virtuoso-agent-base.jar
-          rm out/virtuoso-base
+          (cd ../base && sh bench/ci/build-linux.sh "$OLDPWD/out/presto-base")
+          jar=$(find ../base/target/x86_64-unknown-linux-musl -name presto-agent.jar -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)
+          if [ -z "$jar" ]; then echo "::error::no presto-agent.jar for the A/B base"; exit 1; fi
+          cp "$jar" out/presto-agent-base.jar
+          rm out/presto-base
       - uses: actions/upload-artifact@v7
         with:
-          name: virtuoso-linux
+          name: presto-linux
           path: out
 
   # The harness for the report job, built on Linux while the bench jobs run: the report job
@@ -161,17 +161,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: |
-          cargo build --profile harness -p virtuoso-bench
-          mkdir -p bin && cp target/harness/virtuoso-bench bin/
+          cargo build --profile harness -p presto-bench
+          mkdir -p bin && cp target/harness/presto-bench bin/
       - uses: actions/upload-artifact@v7
         with:
           name: harness-linux
           path: bin
 
-  # virtuoso for Windows (with the Linux build's agent), the harness, and maestro-runner (no
+  # presto for Windows (with the Linux build's agent), the harness, and maestro-runner (no
   # Windows release), built once for every bench job: the same source, toolchain and agent give
   # the same binaries, and each job built them for minutes. The harness only starts and times
-  # processes: the harness profile (no LTO); virtuoso, which is measured, stays on release.
+  # processes: the harness profile (no LTO); presto, which is measured, stays on release.
   windows-build:
     needs: linux
     runs-on: windows-latest
@@ -184,7 +184,7 @@ jobs:
           path: maestro-runner
       - uses: actions/download-artifact@v8
         with:
-          name: virtuoso-linux
+          name: presto-linux
           path: linux
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -192,16 +192,16 @@ jobs:
         with:
           go-version: "1.26"
           cache: false
-      - name: virtuoso for Windows, with the Linux build's agent, and the harness
+      - name: presto for Windows, with the Linux build's agent, and the harness
         shell: pwsh
         run: |
-          $env:PRESTO_AGENT_JAR = "${{ github.workspace }}\linux\virtuoso-agent.jar"
-          cargo build --release -p virtuoso
-          if ($LASTEXITCODE -ne 0) { throw "the virtuoso build failed" }
-          cargo build --profile harness -p virtuoso-bench
+          $env:PRESTO_AGENT_JAR = "${{ github.workspace }}\linux\presto-agent.jar"
+          cargo build --release -p presto
+          if ($LASTEXITCODE -ne 0) { throw "the presto build failed" }
+          cargo build --profile harness -p presto-bench
           if ($LASTEXITCODE -ne 0) { throw "the harness build failed" }
           New-Item -ItemType Directory -Force bin | Out-Null
-          Copy-Item target\release\virtuoso.exe, target\harness\virtuoso-bench.exe bin
+          Copy-Item target\release\presto.exe, target\harness\presto-bench.exe bin
       # A/B: the base ref's native build too, with its own agent, in a worktree of its own.
       - name: Build the A/B base
         if: inputs.ab_base != ''
@@ -209,12 +209,12 @@ jobs:
         run: |
           git fetch --no-tags origin "${{ inputs.ab_base }}"
           git worktree add ../base FETCH_HEAD
-          $env:PRESTO_AGENT_JAR = "${{ github.workspace }}\linux\virtuoso-agent-base.jar"
+          $env:PRESTO_AGENT_JAR = "${{ github.workspace }}\linux\presto-agent-base.jar"
           Push-Location ../base
-          cargo build --release -p virtuoso
+          cargo build --release -p presto
           if ($LASTEXITCODE -ne 0) { throw "the A/B base's build failed" }
           Pop-Location
-          Copy-Item ..\base\target\release\virtuoso.exe bin\virtuoso-base.exe
+          Copy-Item ..\base\target\release\presto.exe bin\presto-base.exe
           Write-Output "A/B base ${{ inputs.ab_base }}: $(git -C ../base rev-parse HEAD); PR: $(git rev-parse HEAD)"
       # maestro-runner 1.1.29 has no Windows release: built from its tag, as on the reference
       # machine.
@@ -301,7 +301,7 @@ jobs:
           path: maestro-runner
       - uses: actions/download-artifact@v8
         with:
-          name: virtuoso-linux
+          name: presto-linux
           path: linux
       - uses: actions/download-artifact@v8
         with:
@@ -336,7 +336,7 @@ jobs:
           wsl-version: 1
           additional-packages: time
       # The Linux platform-tools for adb in WSL, pinned (setup-windows.ps1), from the cache.
-      - if: env.BENCH_TOOLS == '' || contains(format(',{0},', env.BENCH_TOOLS), ',virtuoso,') || contains(format(',{0},', env.BENCH_TOOLS), ',speedrun,')
+      - if: env.BENCH_TOOLS == '' || contains(format(',{0},', env.BENCH_TOOLS), ',presto,') || contains(format(',{0},', env.BENCH_TOOLS), ',speedrun,')
         uses: actions/cache@v6
         with:
           path: bench/tools/platform-tools_r37.0.1-linux.zip
@@ -346,13 +346,13 @@ jobs:
         run: ./bench/ci/setup-windows.ps1
       - name: Run
         shell: pwsh
-        # A/B: this ref's native build and the base's (virtuoso-base) take turns run by run on
+        # A/B: this ref's native build and the base's (presto-base) take turns run by run on
         # this emulator, the harness alternating who goes first by round.
         run: |
           if ("${{ inputs.ab_base }}") {
-            $env:PRESTO_AB_BASE_BIN = "${{ github.workspace }}\target\release\virtuoso-base.exe"
-            $env:PRESTO_AB_BASE_OF = "virtuoso-windows"   # PRESTO_AB_BASE_OF=virtuoso-windows
-            ./bench/ci/run-android-windows.ps1 -Scenarios "${{ matrix.group }}" -Iterations "${{ inputs.iterations }}" -Tools "virtuoso-windows,virtuoso-base"
+            $env:PRESTO_AB_BASE_BIN = "${{ github.workspace }}\target\release\presto-base.exe"
+            $env:PRESTO_AB_BASE_OF = "presto-windows"   # PRESTO_AB_BASE_OF=presto-windows
+            ./bench/ci/run-android-windows.ps1 -Scenarios "${{ matrix.group }}" -Iterations "${{ inputs.iterations }}" -Tools "presto-windows,presto-base"
           } else {
             ./bench/ci/run-android-windows.ps1 -Scenarios "${{ matrix.group }}" -Iterations "${{ inputs.iterations }}" -Tools "${{ inputs.tools }}"
           }
@@ -376,19 +376,19 @@ jobs:
           name: outputs-${{ env.RESULT_NAME }}
           path: outputs
           if-no-files-found: ignore
-      # virtuoso's debug folders, a failed flow's screenshot and screen and what a flow saved,
-      # without videos, kept a week: the Windows build's (~/.virtuoso/tests) and the Linux build's
-      # (run in WSL as root: /root/.virtuoso/tests).
-      - name: virtuoso's debug folders
+      # presto's debug folders, a failed flow's screenshot and screen and what a flow saved,
+      # without videos, kept a week: the Windows build's (~/.presto/tests) and the Linux build's
+      # (run in WSL as root: /root/.presto/tests).
+      - name: presto's debug folders
         if: always()
         continue-on-error: true
         shell: pwsh
-        run: ./bench/ci/debug-windows.ps1 -Out virtuoso-debug
+        run: ./bench/ci/debug-windows.ps1 -Out presto-debug
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: debug-${{ env.RESULT_NAME }}
-          path: virtuoso-debug
+          path: presto-debug
           if-no-files-found: ignore
           retention-days: 7
 
@@ -410,12 +410,12 @@ jobs:
           merge-multiple: true
       - name: Merge and report
         run: |
-          chmod +x target/harness/virtuoso-bench
-          target/harness/virtuoso-bench merge android-windows.json results/*.json
-          target/harness/virtuoso-bench report android-windows.json --no-readme --out report/android-windows.html
+          chmod +x target/harness/presto-bench
+          target/harness/presto-bench merge android-windows.json results/*.json
+          target/harness/presto-bench report android-windows.json --no-readme --out report/android-windows.html
           if [ -n "${{ inputs.ab_base }}" ]; then
             # The A/B reading: the PR's native build against the base's, per scenario and suite.
-            target/harness/virtuoso-bench ab android-windows.json --pr virtuoso-windows | tee report/ab-android-windows.txt
+            target/harness/presto-bench ab android-windows.json --pr presto-windows | tee report/ab-android-windows.txt
             { echo "### A/B Android, Windows runner (base ${{ inputs.ab_base }})"; echo '```'; cat report/ab-android-windows.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7

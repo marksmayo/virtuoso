@@ -5,7 +5,7 @@
 const exact = { exact: true };
 
 // Closed shadow roots are out of every locator's reach; the usual answer is to have the page
-// open them, before it loads (virtuoso reads them through its own hook in the page the same way).
+// open them, before it loads (presto reads them through its own hook in the page the same way).
 const openShadows = (page) =>
   page.addInitScript(() => {
     const attach = Element.prototype.attachShadow;

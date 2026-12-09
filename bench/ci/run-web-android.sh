@@ -12,7 +12,7 @@ set -uo pipefail
 IFS=, read -ra flows <<< "$1"
 rounds="${2:-1}"
 tools="${3:-}"
-export PRESTO_WEB_BIN="$PWD/target/release/virtuoso"
+export PRESTO_WEB_BIN="$PWD/target/release/presto"
 export PRESTO_BENCH_WEB_DEVICE=android
 emulator="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/emulator/emulator"
 mkdir -p outputs rounds
@@ -123,7 +123,7 @@ for flow in "${flows[@]}"; do
       if [ -n "${PRESTO_WEB_BASE_BIN:-}" ]; then
         args+=(--version-runs 0 --first-round "$round")
       fi
-      target/harness/virtuoso-bench "${args[@]}"
+      target/harness/presto-bench "${args[@]}"
       if still_up; then break; fi
       lost=$((lost + 1))
       log "$flow round $round: the emulator crashed during it (attempt $attempt)"
@@ -136,15 +136,15 @@ kill "$watch" 2>/dev/null
 # The device's ANRs and crashes (an app or System UI not responding puts a dialog over the page).
 # (No longer than a minute: with the device gone, adb logcat waits for one for ever.)
 timeout 60 adb logcat -d -b events 2>/dev/null | grep -E "am_anr|am_crash|am_proc_died" > outputs/anr.log || true
-# virtuoso's own record of each run (screenshots and screen text at a failure).
-cp -r "$HOME/.virtuoso/tests" outputs/virtuoso-debug 2>/dev/null || true
+# presto's own record of each run (screenshots and screen text at a failure).
+cp -r "$HOME/.presto/tests" outputs/presto-debug 2>/dev/null || true
 
 files=(rounds/*.json)
 [ -e "${files[0]}" ] || { echo "no rounds recorded"; exit 1; }
-target/harness/virtuoso-bench merge results.json "${files[@]}"
+target/harness/presto-bench merge results.json "${files[@]}"
 # Each round was recorded as iteration 0 of a batch of its own: number them per tool and flow,
 # and put them in the job's first batch, so the rounds are scored together as one batch of runs
-# (separate batches would score virtuoso's last round and each other tool's best).
+# (separate batches would score presto's last round and each other tool's best).
 jq '(.runs | map(.batch) | min) as $b | .runs |= (group_by([.tool, .scenario]) | map(to_entries | map(.value + {iteration: .key, batch: $b})) | flatten)' results.json > results.tmp && mv results.tmp results.json
 echo "--- rounds lost to an emulator crash and run again: $lost"
 echo "--- memory (last lines; all in outputs/memory.log)"; tail -10 outputs/memory.log

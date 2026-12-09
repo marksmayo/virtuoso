@@ -13,7 +13,7 @@ while ((adb shell getprop sys.boot_completed 2>$null) -ne "1") {
     Start-Sleep 1
 }
 # (Play services' location, minutes behind the boot on WHPX, is waited for by the harness itself,
-# before any tool's first run: crates/virtuoso-bench/src/location.rs.)
+# before any tool's first run: crates/presto-bench/src/location.rs.)
 # Booted is not ready: the package service can still be starting ("Can't find service:
 # package"), or restart under it. A failed install is tried again, and the job stops if it never
 # goes in (every tool would fail every scenario without the app).
@@ -42,10 +42,10 @@ while ((Get-Date) -lt $quiet) {
 Write-Output "guest load before the runs: $(adb shell cat /proc/loadavg 2>$null)"
 # The version runs (CLI start) once, in the settings job.
 $versionRuns = if ($Scenarios -like "*launch*") { 10 } else { 0 }
-# None in an A/B (PRESTO_AB_BASE_BIN): two builds of virtuoso alone.
+# None in an A/B (PRESTO_AB_BASE_BIN): two builds of presto alone.
 if ($env:PRESTO_AB_BASE_BIN) { $versionRuns = 0 }
 # Every tool but speedrun: it runs on Windows only in WSL, and on these runners neither WSL
 # works for it (WSL 1's kernel cannot run it; WSL 2 cannot reach the forwarded ports).
-$tools = if ($Tools) { $Tools } else { "virtuoso-windows,virtuoso,maestro-runner,maestro,appium,e2e,argent" }
-.\target\release\virtuoso-bench.exe run --tools $tools --scenarios $Scenarios --iterations $Iterations --version-runs $versionRuns --out results.json --outputs outputs
+$tools = if ($Tools) { $Tools } else { "presto-windows,presto,maestro-runner,maestro,appium,e2e,argent" }
+.\target\release\presto-bench.exe run --tools $tools --scenarios $Scenarios --iterations $Iterations --version-runs $versionRuns --out results.json --outputs outputs
 if ($LASTEXITCODE -ne 0) { throw "the benchmark failed" }

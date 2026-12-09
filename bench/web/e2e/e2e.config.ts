@@ -30,7 +30,7 @@ const engine = onDevice
     });
 
 export default {
-  projectId: 'dev.virtuoso.bench.web',
+  projectId: 'dev.presto.bench.web',
   tests: 'tests/**/*.e2e.ts',
   targets: [{ name: 'web', engine, app: { url: process.env.PRESTO_BENCH_WEB_URL ?? 'http://127.0.0.1:4280' } }],
   workers: 1,

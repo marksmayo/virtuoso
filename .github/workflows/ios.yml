@@ -4,7 +4,7 @@ name: ios
 on:
   push:
     branches: [main, ios]
-    paths: ['agent/ios/**', 'crates/virtuoso/**', 'bench/flows-ios/**', '.github/workflows/ios.yml']
+    paths: ['agent/ios/**', 'crates/presto/**', 'bench/flows-ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
     inputs:
       app_only:
@@ -73,7 +73,7 @@ jobs:
           runtime=$(xcrun simctl list runtimes -j | jq -r --arg v "$IOS_RUNTIME" '[.runtimes[] | select(.platform == "iOS" and .isAvailable)] as $r | ([$r[] | select(.version == $v)] | first) // ($r | last)')
           rid=$(echo "$runtime" | jq -r .identifier)
           dtype=$(echo "$runtime" | jq -r '[.supportedDeviceTypes[] | select(.name | test("^iPhone [0-9]+$"))] | last | .identifier')
-          udid=$(xcrun simctl create virtuoso "$dtype" "$rid")
+          udid=$(xcrun simctl create presto "$dtype" "$rid")
           xcrun simctl boot "$udid"
           echo "UDID=$udid" >> "$GITHUB_ENV"
           echo "Booting $dtype on $rid: $udid"
@@ -88,11 +88,11 @@ jobs:
       - name: Generate the Xcode project
         working-directory: agent/ios
         run: |
-          cp -R VirtuosoAgent.xcodeproj "$RUNNER_TEMP/committed.xcodeproj"
+          cp -R PrestoAgent.xcodeproj "$RUNNER_TEMP/committed.xcodeproj"
           xcodegen generate
           # Not xcodegen's own version stamps: runners carry different xcodegen versions, and each
           # writes its own (LastUpgradeCheck 1430 or 1600, a scheme's buildArchitectures).
-          if ! diff -r -I 'LastUpgrade' -I 'buildArchitectures = "Automatic"' "$RUNNER_TEMP/committed.xcodeproj" VirtuosoAgent.xcodeproj; then
+          if ! diff -r -I 'LastUpgrade' -I 'buildArchitectures = "Automatic"' "$RUNNER_TEMP/committed.xcodeproj" PrestoAgent.xcodeproj; then
             echo "PROJECT_STALE=1" >> "$GITHUB_ENV"
           fi
 
@@ -101,14 +101,14 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: xcodeproj
-          path: agent/ios/VirtuosoAgent.xcodeproj
+          path: agent/ios/PrestoAgent.xcodeproj
 
       - name: Build the fixture app
         working-directory: agent/ios
         run: |
-          xcodebuild build -project VirtuosoAgent.xcodeproj -scheme VirtuosoFixture -destination "id=$UDID"             -derivedDataPath build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf -quiet
+          xcodebuild build -project PrestoAgent.xcodeproj -scheme PrestoFixture -destination "id=$UDID"             -derivedDataPath build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf -quiet
           xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/VirtuosoFixture.app
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/PrestoFixture.app
 
       # The Speedrun Bench app (a React Native app) and its flows, as the benchmark runs them.
       - uses: actions/checkout@v7
@@ -150,10 +150,10 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
-      # virtuoso's iOS agent, built once per agent source and Xcode.
+      # presto's iOS agent, built once per agent source and Xcode.
       - uses: actions/cache@v6
         with:
-          path: ~/Library/Caches/virtuoso
+          path: ~/Library/Caches/presto
           key: ios-agent-${{ hashFiles('agent/ios/**') }}-xcode26
 
       - name: iOS tests
@@ -161,7 +161,7 @@ jobs:
           PRESTO_IOS_DEVICE: ${{ env.UDID }}
           PRESTO_SPEEDRUN_APP_FLOWS: ${{ github.workspace }}/speedrun/bench/app/flows
           PRESTO_SPEEDRUN_APP_ONLY: ${{ inputs.app_only }}
-          # No PRESTO_IOS_AGENT: virtuoso builds the agent it carries, as on a user's Mac.
+          # No PRESTO_IOS_AGENT: presto builds the agent it carries, as on a user's Mac.
           # The agent's log goes to the temp folder: one the artifact step can find.
           TMPDIR: ${{ runner.temp }}
           # The Android agent is not built into these tests' binary.
@@ -191,7 +191,7 @@ jobs:
             [ "$(cd /Applications/Xcode.app/Contents/Developer 2>/dev/null && pwd -P)" = "$(cd "$dev" && pwd -P)" ] || sudo ln -sfn "${dev%/Contents/Developer}" /Applications/Xcode.app
             export DEVELOPER_DIR="$dev"
             sleep 5
-            spike() { PRESTO_SAFARI_IOS="$UDID" cargo test -p virtuoso --test device_safari -- --test-threads=1 --nocapture spike_safari_in_the_ios_simulator; }
+            spike() { PRESTO_SAFARI_IOS="$UDID" cargo test -p presto --test device_safari -- --test-threads=1 --nocapture spike_safari_in_the_ios_simulator; }
             if ! spike; then
               # A device needs Settings > Safari > Advanced > Remote Automation on: guesses at the
               # simulator's preference for it, then once more.
@@ -205,10 +205,10 @@ jobs:
             exit $status
           fi
           if [ "${{ inputs.grant_trace }}" = "true" ]; then
-            cargo build -q --release -p virtuoso
-            bin=target/release/virtuoso
+            cargo build -q --release -p presto
+            bin=target/release/presto
             otool -L "$bin"
-            for i in 1 2 3 4 5; do /usr/bin/time -l "$bin" --version 2>&1 | grep -E "virtuoso|real|maximum resident"; done
+            for i in 1 2 3 4 5; do /usr/bin/time -l "$bin" --version 2>&1 | grep -E "presto|real|maximum resident"; done
             S=$(xcrun -f simctl)
             for i in 0 1 2 3; do
               # The benchmark's reset between runs: Settings stopped, its data cleared, light mode.
@@ -231,12 +231,12 @@ jobs:
             exit $status
           fi
           if [ "${{ inputs.settings_probe }}" = "true" ]; then
-            cargo build -q --release -p virtuoso
-            bin=target/release/virtuoso
+            cargo build -q --release -p presto
+            bin=target/release/presto
             out="$RUNNER_TEMP/ios-flows-output/probe"; mkdir -p "$out"
             v() { "$bin" --platform ios --device "$UDID" "$@"; }
             # On a simulator up as long as the flow tests find it: the device tests first.
-            cargo test -q -p virtuoso --test device_ios -- --test-threads=1 > "$out/device-tests.txt" 2>&1 || true
+            cargo test -q -p presto --test device_ios -- --test-threads=1 > "$out/device-tests.txt" 2>&1 || true
             tail -3 "$out/device-tests.txt"
             pkill -f test-without-building || true
             # As the benchmark and the flow tests reset Settings: stopped, its data cleared.
@@ -260,29 +260,29 @@ jobs:
           if [ -n "${{ inputs.device_filter }}" ]; then
             if [ "${{ inputs.trace }}" = "true" ]; then export PRESTO_IOS_TRACE=1; fi
             if [ "${{ inputs.prototype }}" = "true" ]; then export PRESTO_PROTOTYPE=1; fi
-            cargo test -p virtuoso --test device_ios -- --test-threads=1 $capture "${{ inputs.device_filter }}" || status=1
+            cargo test -p presto --test device_ios -- --test-threads=1 $capture "${{ inputs.device_filter }}" || status=1
             exit $status
           fi
           if [ "${{ inputs.timings }}" = "true" ]; then
-            PRESTO_FLOW_TIMINGS=1 PRESTO_IOS_TRACE=1 cargo test -p virtuoso --test ios_flows -- --test-threads=1 --nocapture the_ios_benchmark_flows the_speedrun_app_flows || status=1
+            PRESTO_FLOW_TIMINGS=1 PRESTO_IOS_TRACE=1 cargo test -p presto --test ios_flows -- --test-threads=1 --nocapture the_ios_benchmark_flows the_speedrun_app_flows || status=1
             exit $status
           fi
           if [ "${{ inputs.app_flows_only }}" = "true" ]; then
-            cargo test -p virtuoso --test ios_flows the_speedrun_app_flows -- --test-threads=1 || status=1
+            cargo test -p presto --test ios_flows the_speedrun_app_flows -- --test-threads=1 || status=1
             exit $status
           fi
-          cargo test -p virtuoso --test ios_unit --test device_ios -- --test-threads=1 $capture || status=1
-          cargo test -p virtuoso --test device_ios_reuse || status=1
+          cargo test -p presto --test ios_unit --test device_ios -- --test-threads=1 $capture || status=1
+          cargo test -p presto --test device_ios_reuse || status=1
           pkill -f test-without-building || true
           for i in $(seq 1 50); do pgrep -f test-without-building >/dev/null || break; sleep 0.1; done
-          cargo test -p virtuoso --test ios_flows -- --test-threads=1 || status=1
+          cargo test -p presto --test ios_flows -- --test-threads=1 || status=1
           exit $status
 
-      # An agent virtuoso failed to build: its xcodebuild's own words, where the run shows them.
+      # An agent presto failed to build: its xcodebuild's own words, where the run shows them.
       - name: Agent build log
         if: failure()
         run: |
-          for f in ~/Library/Caches/virtuoso/ios-agent-*/build.log; do
+          for f in ~/Library/Caches/presto/ios-agent-*/build.log; do
             [ -f "$f" ] || continue
             echo "== $f"
             grep -E "error:|\*\* BUILD" "$f" | head -40
@@ -297,7 +297,7 @@ jobs:
         with:
           name: ios-agent-logs
           path: |
-            ${{ runner.temp }}/virtuoso-ios-agent-*.log
+            ${{ runner.temp }}/presto-ios-agent-*.log
             ${{ runner.temp }}/ios-*.png
             ${{ runner.temp }}/ios-flows-output
           if-no-files-found: ignore
@@ -310,7 +310,7 @@ jobs:
         with:
           name: ios-agent-crashes
           path: |
-            ~/Library/Logs/DiagnosticReports/VirtuosoAgent*
+            ~/Library/Logs/DiagnosticReports/PrestoAgent*
           if-no-files-found: ignore
           retention-days: 7
 
@@ -318,6 +318,6 @@ jobs:
         if: always()
         run: |
           if [ -n "$PROJECT_STALE" ]; then
-            echo "::error::agent/ios/VirtuosoAgent.xcodeproj is not what project.yml generates: commit the xcodeproj artifact"
+            echo "::error::agent/ios/PrestoAgent.xcodeproj is not what project.yml generates: commit the xcodeproj artifact"
             exit 1
           fi

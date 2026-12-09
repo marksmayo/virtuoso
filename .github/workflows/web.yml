@@ -7,9 +7,9 @@ name: web
 on:
   push:
     branches: [main, web]
-    paths: ['crates/virtuoso/**', '.github/workflows/web.yml']
+    paths: ['crates/presto/**', '.github/workflows/web.yml']
   pull_request:
-    paths: ['crates/virtuoso/**', '.github/workflows/web.yml']
+    paths: ['crates/presto/**', '.github/workflows/web.yml']
   workflow_dispatch:
 
 # A push's run finishes (Windows' cold build is the slowest job, and a cancelled run tells
@@ -73,7 +73,7 @@ jobs:
         with:
           node-version: 22
       # Chrome for Testing and its headless shell, as puppeteer installs them (each in a folder
-      # of its platform and version, side by side): PRESTO_CHROME names Chrome, and virtuoso
+      # of its platform and version, side by side): PRESTO_CHROME names Chrome, and presto
       # finds the shell beside it, as it would on a machine set up this way.
       - name: Chrome for Testing and its headless shell
         if: matrix.browser == 'headless-shell'
@@ -99,7 +99,7 @@ jobs:
           # The Android agent is not built into these tests' binary.
           ANDROID_HOME: ""
           ANDROID_SDK_ROOT: ""
-        run: cargo test -p virtuoso --test device_web -- --test-threads=1
+        run: cargo test -p presto --test device_web -- --test-threads=1
 
   # The same web tests on Firefox (the pinned release, over WebDriver BiDi), one at a time:
   # Firefoxes started side by side were slow to open their sessions. Chrome's own tests (its
@@ -129,7 +129,7 @@ jobs:
           PRESTO_FIREFOX: ${{ steps.firefox.outputs.firefox-path }}
           ANDROID_HOME: ""
           ANDROID_SDK_ROOT: ""
-        run: cargo test -p virtuoso --test device_web --test device_firefox -- --test-threads=1
+        run: cargo test -p presto --test device_web --test device_firefox -- --test-threads=1
 
   # The same web tests on Safari (the runner image's, through safaridriver over WebDriver
   # classic): macOS only, one at a time (safaridriver drives one session at a time). Chrome's own
@@ -152,4 +152,4 @@ jobs:
           PRESTO_WEB_BROWSER: safari
           ANDROID_HOME: ""
           ANDROID_SDK_ROOT: ""
-        run: cargo test -p virtuoso --test device_web --test device_safari -- --test-threads=1
+        run: cargo test -p presto --test device_web --test device_safari -- --test-threads=1

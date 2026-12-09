@@ -65,7 +65,7 @@ if [ -z "$firefox" ] && wanted maestro && [ ! -d "$tools/maestro-2.12.1" ]; then
 fi
 bash "$repo/bench/web/build-app.sh"
 # Expanded only when set: macOS's bash 3.2 calls an empty array unbound under `set -u` (a run of
-# virtuoso alone starts no setup).
+# presto alone starts no setup).
 for p in ${pids[@]+"${pids[@]}"}; do wait "$p"; done
 # Playwright's Firefox for Playwright and e2e, each its playwright-core's (today both the same
 # build: the second install finds it there), with its system libraries on Linux.

@@ -5,11 +5,11 @@ name: firefox-android
 on:
   pull_request:
     paths:
-      - crates/virtuoso/src/web.rs
-      - crates/virtuoso/src/chrome.rs
-      - crates/virtuoso/src/bidi.rs
-      - crates/virtuoso/src/firefox.rs
-      - crates/virtuoso/tests/device_firefox_android.rs
+      - crates/presto/src/web.rs
+      - crates/presto/src/chrome.rs
+      - crates/presto/src/bidi.rs
+      - crates/presto/src/firefox.rs
+      - crates/presto/tests/device_firefox_android.rs
       - .github/workflows/firefox-android.yml
   workflow_dispatch:
 
@@ -29,7 +29,7 @@ jobs:
         with:
           key: firefox-android
       - name: Build the tests
-        run: cargo test -p virtuoso --test device_firefox_android --no-run
+        run: cargo test -p presto --test device_firefox_android --no-run
       - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/fenix
@@ -64,4 +64,4 @@ jobs:
           disable-animations: false
           script: |
             adb install -r "$FENIX_APK"
-            PRESTO_DEVICE=emulator-5554 cargo test -p virtuoso --test device_firefox_android -- --test-threads=1
+            PRESTO_DEVICE=emulator-5554 cargo test -p presto --test device_firefox_android -- --test-threads=1

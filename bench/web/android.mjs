@@ -1,4 +1,4 @@
-// Chrome on the Android device PRESTO_BENCH_ANDROID names (a serial), set up as virtuoso's
+// Chrome on the Android device PRESTO_BENCH_ANDROID names (a serial), set up as presto's
 // --device android sets it up: Chrome started fresh on a blank page with its first-run screens
 // off, its DevTools socket forwarded to a port of this machine, and the app's port reversed so
 // the device reaches http://127.0.0.1:4280 as the flows name it. Each tool then reaches that
@@ -6,7 +6,7 @@
 //
 // The browser app is Chrome (com.android.chrome), or the package PRESTO_ANDROID_BROWSER names
 // (a Chromium build installed by bench/ci/install-android-browser.sh: org.chromium.chrome), as
-// for virtuoso: every tool takes it from here.
+// for presto: every tool takes it from here.
 import { execFileSync } from 'node:child_process';
 
 export function androidSerial() {

@@ -16,18 +16,18 @@ on:
         description: "Tools to run (comma-separated); empty for the default set"
         default: ""
       trace:
-        description: "Each tool prints where its time goes (speedrun's SPEEDRUN_DEBUG, virtuoso's PRESTO_IOS_TRACE): for comparing, not for the results"
+        description: "Each tool prints where its time goes (speedrun's SPEEDRUN_DEBUG, presto's PRESTO_IOS_TRACE): for comparing, not for the results"
         type: boolean
         default: false
       ab_base:
-        description: "A/B: a ref whose virtuoso each job runs in turn with this one's, run by run on the same simulator (virtuoso alone; results per side)"
+        description: "A/B: a ref whose presto each job runs in turn with this one's, run by run on the same simulator (presto alone; results per side)"
         default: ""
 
 env:
   TAM_COMMIT: f4be1c456858b6c8bd4839053f5e267f75c937d8
   SPEEDRUN_APP: speedrun-bench-c2bd948be9b6-ios-simulator.zip
   # The default set; Argent and Appium are dispatched on their own (tools input).
-  TOOLS: virtuoso,speedrun,maestro-runner,maestro,e2e
+  TOOLS: presto,speedrun,maestro-runner,maestro,e2e
   # The same toolchain, Xcode and simulator runtime for every job and every batch: a runner
   # image update otherwise changes them between batches that are compared.
   RUST_TOOLCHAIN: "1.99.1"
@@ -159,7 +159,7 @@ jobs:
           # Gzipped already.
           compression-level: 0
 
-  # virtuoso and the harness, built once for every bench job (each built both for minutes).
+  # presto and the harness, built once for every bench job (each built both for minutes).
   build:
     runs-on: macos-26
     steps:
@@ -170,34 +170,34 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # No ANDROID_HOME: the Android agent is not built into an iOS run's binary.
       - run: |
-          ANDROID_HOME= ANDROID_SDK_ROOT= cargo build --release -p virtuoso
-          ANDROID_HOME= ANDROID_SDK_ROOT= cargo build --profile harness -p virtuoso-bench
-          mkdir -p bin && cp target/release/virtuoso target/harness/virtuoso-bench bin/
-      # A/B: the base ref's virtuoso too, built in a worktree of its own.
+          ANDROID_HOME= ANDROID_SDK_ROOT= cargo build --release -p presto
+          ANDROID_HOME= ANDROID_SDK_ROOT= cargo build --profile harness -p presto-bench
+          mkdir -p bin && cp target/release/presto target/harness/presto-bench bin/
+      # A/B: the base ref's presto too, built in a worktree of its own.
       - if: inputs.ab_base != ''
         run: |
           git fetch --no-tags origin "${{ inputs.ab_base }}"
           git worktree add ../base FETCH_HEAD
-          (cd ../base && ANDROID_HOME= ANDROID_SDK_ROOT= cargo build --release -p virtuoso)
-          cp ../base/target/release/virtuoso bin/virtuoso-base
-      # virtuoso's iOS agent, built here for every bench job: each built it (a minute) until the
+          (cd ../base && ANDROID_HOME= ANDROID_SDK_ROOT= cargo build --release -p presto)
+          cp ../base/target/release/presto bin/presto-base
+      # presto's iOS agent, built here for every bench job: each built it (a minute) until the
       # first to finish saved it. Built by the Xcode the bench jobs select: its folder is named
       # by the Xcode too. A failed build here leaves it to the jobs, as before.
       - id: agent
         uses: actions/cache/restore@v6
         with:
-          path: ~/Library/Caches/virtuoso
+          path: ~/Library/Caches/presto
           key: ios-agent-${{ hashFiles('agent/ios/**') }}-xcode26
       - if: steps.agent.outputs.cache-hit != 'true'
         id: agent-build
         continue-on-error: true
         run: |
           x="$XCODE"; [ -d "$x" ] || x=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1); sudo xcode-select -s "$x"; echo "Xcode: $x ($(xcodebuild -version | head -1))"
-          bin/virtuoso --platform ios doctor
+          bin/presto --platform ios doctor
       - if: steps.agent.outputs.cache-hit != 'true' && steps.agent-build.outcome == 'success'
         uses: actions/cache/save@v6
         with:
-          path: ~/Library/Caches/virtuoso
+          path: ~/Library/Caches/presto
           key: ios-agent-${{ hashFiles('agent/ios/**') }}-xcode26
       - uses: actions/upload-artifact@v7
         with:
@@ -215,8 +215,8 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
       - run: |
-          ANDROID_HOME= cargo build --profile harness -p virtuoso-bench
-          mkdir -p bin && cp target/harness/virtuoso-bench bin/
+          ANDROID_HOME= cargo build --profile harness -p presto-bench
+          mkdir -p bin && cp target/harness/presto-bench bin/
       - uses: actions/upload-artifact@v7
         with:
           name: harness-linux
@@ -270,7 +270,7 @@ jobs:
         with:
           name: macos-binaries
           path: target/release
-      - run: chmod +x target/release/virtuoso*
+      - run: chmod +x target/release/presto*
       - if: contains(format(',{0},', env.BENCH_TOOLS), ',maestro,')
         uses: actions/setup-java@v4
         with:
@@ -297,10 +297,10 @@ jobs:
             bench/tools/maestro-runner-dist
             bench/tools/speedrun
           key: macos-tools-maestro-2.12.1-runner-1.1.29-speedrun-0.2.11
-      # virtuoso's iOS agent, built once per agent source and Xcode (each job built it, a minute).
+      # presto's iOS agent, built once per agent source and Xcode (each job built it, a minute).
       - uses: actions/cache@v6
         with:
-          path: ~/Library/Caches/virtuoso
+          path: ~/Library/Caches/presto
           key: ios-agent-${{ hashFiles('agent/ios/**') }}-xcode26
       # Appium's XCUITest driver (APPIUM_HOME) from the cache: saved straight after its
       # install, before any run, at the pinned versions.
@@ -340,22 +340,22 @@ jobs:
           case "${{ matrix.group }}" in *launch*) version_runs=10 ;; esac
           if [ "${{ inputs.trace }}" = "true" ]; then export SPEEDRUN_DEBUG=1 PRESTO_IOS_TRACE=1; fi
           if [ -n "${{ inputs.ab_base }}" ]; then
-            # A/B: this ref's virtuoso and the base's, a run each in turn on this simulator (who
+            # A/B: this ref's presto and the base's, a run each in turn on this simulator (who
             # goes first alternates by round), each run its own results file by side.
             name=$(echo "${{ matrix.group }}" | tr '/,' '__' | cut -c1-60)
-            cp target/release/virtuoso target/release/virtuoso-pr
+            cp target/release/presto target/release/presto-pr
             for i in $(seq 1 "${{ inputs.iterations }}"); do
               if [ $((i % 2)) = 1 ]; then order="pr base"; else order="base pr"; fi
               for side in $order; do
-                cp "target/release/virtuoso-$side" target/release/virtuoso
-                target/release/virtuoso-bench run --platform ios --device "$UDID" --tools virtuoso \
+                cp "target/release/presto-$side" target/release/presto
+                target/release/presto-bench run --platform ios --device "$UDID" --tools presto \
                   --scenarios "${{ matrix.group }}" --iterations 1 --version-runs 0 \
                   --out "results-$name-ab-$side-$i.json" --outputs "outputs/$side-$i" || true
               done
             done
             exit 0
           fi
-          target/release/virtuoso-bench run --platform ios --device "$UDID" --tools "$BENCH_TOOLS" \
+          target/release/presto-bench run --platform ios --device "$UDID" --tools "$BENCH_TOOLS" \
             --scenarios "${{ matrix.group }}" --iterations "${{ inputs.iterations }}" \
             --version-runs "$version_runs" --out results.json --outputs outputs
       - name: Name the results
@@ -377,17 +377,17 @@ jobs:
           name: outputs-${{ env.RESULT_NAME }}
           path: outputs
           if-no-files-found: ignore
-      # virtuoso's debug folders (~/.virtuoso/tests: a failed flow's screenshot and screen, and
+      # presto's debug folders (~/.presto/tests: a failed flow's screenshot and screen, and
       # what a flow saved), without videos, kept a week.
-      - name: virtuoso's debug folders
+      - name: presto's debug folders
         if: always()
         continue-on-error: true
-        run: if [ -d ~/.virtuoso/tests ]; then rsync -a --exclude '*.mp4' ~/.virtuoso/tests/ virtuoso-debug/; fi
+        run: if [ -d ~/.presto/tests ]; then rsync -a --exclude '*.mp4' ~/.presto/tests/ presto-debug/; fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: debug-${{ env.RESULT_NAME }}
-          path: virtuoso-debug
+          path: presto-debug
           if-no-files-found: ignore
           retention-days: 7
 
@@ -409,9 +409,9 @@ jobs:
           merge-multiple: true
       - name: Merge and report
         run: |
-          chmod +x target/harness/virtuoso-bench
-          target/harness/virtuoso-bench merge ios.json results/*.json
-          target/harness/virtuoso-bench report ios.json --no-readme --out report/ios.html
+          chmod +x target/harness/presto-bench
+          target/harness/presto-bench merge ios.json results/*.json
+          target/harness/presto-bench report ios.json --no-readme --out report/ios.html
       - uses: actions/upload-artifact@v7
         with:
           name: ios-report

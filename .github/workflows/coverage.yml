@@ -52,7 +52,7 @@ jobs:
       - name: Tests
         # Not the tests of how the release binary is packaged (size, stripping, static linking):
         # instrumentation changes the binary they look at (they check a plain release build:
-        # `cargo test --release -p virtuoso --test size`). Nor a test of how fast a decode is:
+        # `cargo test --release -p presto --test size`). Nor a test of how fast a decode is:
         # instrumented code is slower (the plain test jobs time it).
         run: |
           cargo llvm-cov --no-report --release --workspace -- --exact \
@@ -63,7 +63,7 @@ jobs:
       - name: Web tests
         env:
           PRESTO_WEB: "1"
-        run: cargo llvm-cov --no-report --release -p virtuoso --test device_web -- --test-threads=1
+        run: cargo llvm-cov --no-report --release -p presto --test device_web -- --test-threads=1
       # The web tests on Firefox count too: its WebDriver BiDi path is only run there.
       - id: firefox
         uses: browser-actions/setup-firefox@v1
@@ -74,7 +74,7 @@ jobs:
           PRESTO_WEB: "1"
           PRESTO_WEB_BROWSER: firefox
           PRESTO_FIREFOX: ${{ steps.firefox.outputs.firefox-path }}
-        run: cargo llvm-cov --no-report --release -p virtuoso --test device_web --test device_firefox --test firefox_android_stand_in -- --test-threads=1
+        run: cargo llvm-cov --no-report --release -p presto --test device_web --test device_firefox --test firefox_android_stand_in -- --test-threads=1
       - name: Report
         run: |
           cargo llvm-cov report --release --summary-only

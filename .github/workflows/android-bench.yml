@@ -15,7 +15,7 @@ on:
         description: "Tools to run (comma-separated); empty for all"
         default: ""
       ab_base:
-        description: "A/B: a ref whose virtuoso each job runs in turn with this one's, run by run on the same emulator (virtuoso alone; results per side as virtuoso and virtuoso-base)"
+        description: "A/B: a ref whose presto each job runs in turn with this one's, run by run on the same emulator (presto alone; results per side as presto and presto-base)"
         default: ""
       meminfo:
         description: "A diagnostic: non-empty to break each tool's agent memory down (dumpsys meminfo at each new peak, kept in the outputs' meminfo folder); empty for a field run"
@@ -129,21 +129,21 @@ jobs:
           targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
       # The harness only starts and times processes: the harness profile (no LTO), minutes
-      # sooner for every bench job. virtuoso, which is measured, is the static Linux release
+      # sooner for every bench job. presto, which is measured, is the static Linux release
       # (bench/ci/build-linux.sh: no loader or shared libraries to start).
       - run: |
           sudo apt-get install -y -q musl-tools lld
           mkdir -p bin
-          sh bench/ci/build-linux.sh bin/virtuoso
-          cargo build --profile harness -p virtuoso-bench
-          cp target/harness/virtuoso-bench bin/
-      # A/B: the base ref's virtuoso too, built the same way in a worktree of its own.
+          sh bench/ci/build-linux.sh bin/presto
+          cargo build --profile harness -p presto-bench
+          cp target/harness/presto-bench bin/
+      # A/B: the base ref's presto too, built the same way in a worktree of its own.
       - name: Build the A/B base
         if: inputs.ab_base != ''
         run: |
           git fetch --no-tags origin "${{ inputs.ab_base }}"
           git worktree add ../base FETCH_HEAD
-          out="$PWD/bin/virtuoso-base"
+          out="$PWD/bin/presto-base"
           (cd ../base && sh bench/ci/build-linux.sh "$out")
           echo "A/B base ${{ inputs.ab_base }}: $(git -C ../base rev-parse HEAD); PR: $(git rev-parse HEAD)"
       - uses: actions/upload-artifact@v7
@@ -247,9 +247,9 @@ jobs:
           # gRPC on: Argent's simulator-server finds a running emulator by its gRPC endpoint.
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -grpc 8554
           disable-animations: false
-          # A/B: this ref's virtuoso and the base's (virtuoso-base) take turns run by run on this
+          # A/B: this ref's presto and the base's (presto-base) take turns run by run on this
           # emulator, the harness alternating who goes first by round.
-          script: if [ -n "${{ inputs.ab_base }}" ]; then export PRESTO_AB_BASE_BIN="$PWD/target/release/virtuoso-base" PRESTO_AB_BASE_OF=virtuoso; bash bench/ci/run-android.sh "${{ matrix.group }}" "${{ inputs.iterations }}" virtuoso,virtuoso-base; else bash bench/ci/run-android.sh "${{ matrix.group }}" "${{ inputs.iterations }}" "${{ inputs.tools }}"; fi
+          script: if [ -n "${{ inputs.ab_base }}" ]; then export PRESTO_AB_BASE_BIN="$PWD/target/release/presto-base" PRESTO_AB_BASE_OF=presto; bash bench/ci/run-android.sh "${{ matrix.group }}" "${{ inputs.iterations }}" presto,presto-base; else bash bench/ci/run-android.sh "${{ matrix.group }}" "${{ inputs.iterations }}" "${{ inputs.tools }}"; fi
       - name: Name the results
         if: always()
         run: |
@@ -269,17 +269,17 @@ jobs:
           name: outputs-${{ env.RESULT_NAME }}
           path: outputs
           if-no-files-found: ignore
-      # virtuoso's debug folders (~/.virtuoso/tests: a failed flow's screenshot and screen, and
+      # presto's debug folders (~/.presto/tests: a failed flow's screenshot and screen, and
       # what a flow saved), without videos, kept a week.
-      - name: virtuoso's debug folders
+      - name: presto's debug folders
         if: always()
         continue-on-error: true
-        run: if [ -d ~/.virtuoso/tests ]; then rsync -a --exclude '*.mp4' ~/.virtuoso/tests/ virtuoso-debug/; fi
+        run: if [ -d ~/.presto/tests ]; then rsync -a --exclude '*.mp4' ~/.presto/tests/ presto-debug/; fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: debug-${{ env.RESULT_NAME }}
-          path: virtuoso-debug
+          path: presto-debug
           if-no-files-found: ignore
           retention-days: 7
 
@@ -300,12 +300,12 @@ jobs:
           merge-multiple: true
       - name: Merge and report
         run: |
-          chmod +x target/release/virtuoso-bench
-          target/release/virtuoso-bench merge android.json results/*.json
-          target/release/virtuoso-bench report android.json --no-readme --out report/android.html
+          chmod +x target/release/presto-bench
+          target/release/presto-bench merge android.json results/*.json
+          target/release/presto-bench report android.json --no-readme --out report/android.html
           if [ -n "${{ inputs.ab_base }}" ]; then
             # The A/B reading: the PR build against the base, per scenario and for the suite.
-            target/release/virtuoso-bench ab android.json --pr virtuoso | tee report/ab-android.txt
+            target/release/presto-bench ab android.json --pr presto | tee report/ab-android.txt
             { echo "### A/B Android, Linux runner (base ${{ inputs.ab_base }})"; echo '```'; cat report/ab-android.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7

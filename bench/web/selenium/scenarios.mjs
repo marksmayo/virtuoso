@@ -60,7 +60,7 @@ async function frame(driver, title) {
 }
 
 // Closed shadow roots are out of every locator's reach; the usual answer is to have the page
-// open them, before it loads, here through Chrome's DevTools (virtuoso reads them through its own
+// open them, before it loads, here through Chrome's DevTools (presto reads them through its own
 // hook in the page the same way). Firefox has no DevTools protocol: there the same script is a
 // WebDriver BiDi preload script (run.mjs gives its driver addPreloadScript).
 const SHADOWS_OPEN = `{ const attach = Element.prototype.attachShadow;

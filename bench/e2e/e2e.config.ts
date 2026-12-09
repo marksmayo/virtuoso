@@ -6,13 +6,13 @@ import { mobile } from '@e2e-dev/mobile';
  * only, no model. One target per app; run.mjs picks it from the test's folder. The device is the
  * one the benchmark was given (PRESTO_BENCH_DEVICE).
  */
-const android = mobile({ platform: 'android', device: process.env.PRESTO_BENCH_DEVICE, session: 'virtuoso-bench' });
+const android = mobile({ platform: 'android', device: process.env.PRESTO_BENCH_DEVICE, session: 'presto-bench' });
 // On iOS (PRESTO_BENCH_PLATFORM=ios) the same suites on the booted simulator: run.mjs picks
 // the -ios target.
-const ios = mobile({ platform: 'ios', device: process.env.PRESTO_BENCH_DEVICE, session: 'virtuoso-bench' });
+const ios = mobile({ platform: 'ios', device: process.env.PRESTO_BENCH_DEVICE, session: 'presto-bench' });
 
 export default {
-  projectId: 'dev.virtuoso.bench',
+  projectId: 'dev.presto.bench',
   tests: '**/*.e2e.ts',
   targets: [
     { name: 'settings', engine: android, app: { bundleId: 'com.android.settings' } },

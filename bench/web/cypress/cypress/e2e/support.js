@@ -34,7 +34,7 @@ export function scrollUntilThere(t, over, timeout = 20000) {
 export const frameBody = (title) => cy.get(`iframe[title="${title}"]`).its('0.contentDocument.body').should('not.be.empty').then(cy.wrap);
 
 // Closed shadow roots are out of every query's reach; the usual answer is to have the page open
-// them, before it loads (virtuoso reads them through its own hook in the page the same way).
+// them, before it loads (presto reads them through its own hook in the page the same way).
 export function openShadows(win) {
   const attach = win.Element.prototype.attachShadow;
   win.Element.prototype.attachShadow = function (init) {

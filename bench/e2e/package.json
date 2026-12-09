@@ -1,5 +1,5 @@
 {
-  "name": "virtuoso-bench-e2e",
+  "name": "presto-bench-e2e",
   "private": true,
   "description": "Tester Army's e2e (mobile engine, locators only) for the benchmark: run.mjs <scenario>.e2e.ts from a suite's folder",
   "type": "module",

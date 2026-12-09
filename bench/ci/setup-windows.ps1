@@ -1,6 +1,6 @@
 # The competitors on a Windows runner, laid out as the benchmark expects on Windows (see
-# crates/virtuoso-bench/src/tools.rs): Maestro and maestro-runner in bench/tools, Appium, e2e and
-# Argent from npm, and virtuoso's Linux build in the WSL distribution. Run from the repository;
+# crates/presto-bench/src/tools.rs): Maestro and maestro-runner in bench/tools, Appium, e2e and
+# Argent from npm, and presto's Linux build in the WSL distribution. Run from the repository;
 # $env:WSL_DISTRO names the distribution. Only the tools in $env:BENCH_TOOLS (comma-separated;
 # all when unset) are set up. speedrun only when named: it cannot run on these runners (see
 # run-android-windows.ps1), so the default set leaves it out.
@@ -45,15 +45,15 @@ if (Wanted "appium") {
 if (Wanted "e2e") { Npm-Ci bench\e2e }
 if (Wanted "argent") { Npm-Ci bench\argent }
 
-# In WSL: virtuoso's Linux build (and speedrun 0.2.11, when named) where the harness looks for
+# In WSL: presto's Linux build (and speedrun 0.2.11, when named) where the harness looks for
 # them, and a Linux adb that talks to the Windows adb server (WSL 1 shares Windows' network).
 $speedrun = Named "speedrun"
-if ((Wanted "virtuoso") -or $speedrun) {
+if ((Wanted "presto") -or $speedrun) {
     $wslPath = { param($p) (wsl -d $env:WSL_DISTRO -u root -- wslpath -a ($p -replace '\\', '/')).Trim() }
     $linux = & $wslPath $env:PRESTO_LINUX_DIR
     # The downloads are made here, not in WSL (which then needs neither curl nor unzip).
     # platform-tools r37.0.1: what platform-tools-latest was for every batch so far, pinned so the
-    # adb client virtuoso's Linux build talks through stays the same; from the workflow's cache.
+    # adb client presto's Linux build talks through stays the same; from the workflow's cache.
     $pt = Join-Path $tools "platform-tools_r37.0.1-linux.zip"
     if (-not (Test-Path $pt)) {
         Invoke-WebRequest https://dl.google.com/android/repository/platform-tools_r37.0.1-linux.zip -OutFile $pt -MaximumRetryCount 10 -RetryIntervalSec 15
@@ -79,7 +79,7 @@ ls -R /opt/bench/speedrun | head
 set -e
 mkdir -p /opt/bench
 $getSpeedrun
-install -m 755 $linux/virtuoso /opt/bench/virtuoso
+install -m 755 $linux/presto /opt/bench/presto
 rm -rf /opt/platform-tools
 python3 -m zipfile -e '$ptLinux' /opt
 chmod 755 /opt/platform-tools/adb
@@ -94,5 +94,5 @@ adb version
         "SPEEDRUN_BIN=$sr" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
         Write-Output "speedrun in WSL: $sr"
     }
-    "PRESTO_LINUX_BIN=/opt/bench/virtuoso" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+    "PRESTO_LINUX_BIN=/opt/bench/presto" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 }

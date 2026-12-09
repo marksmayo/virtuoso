@@ -3,7 +3,7 @@ name: web-android-bench
 # The web benchmark on Chrome on an Android device: a KVM-accelerated Pixel 7 emulator (API 36,
 # the Google APIs image) on GitHub's Linux runners, one per group of flows, every tool taking
 # turns on the device's browser, Chromium's own build of the latest stable milestone by default
-# (virtuoso --device android, Playwright's Android support, Puppeteer over adb, Selenium's and
+# (presto --device android, Playwright's Android support, Puppeteer over adb, Selenium's and
 # Appium's chromedriver, Maestro through the browser app up to Chrome 157: from 158 it sees no
 # page, and the report says why; Cypress drives no device, and e2e's engine needs browser
 # contexts Chrome there cannot make). The app is served on the runner and reached
@@ -32,7 +32,7 @@ on:
         description: "Non-empty: every 15 s keep the device's own screen and the window in focus (outputs/screens, memory.log), for a run that fails; not for a field's run"
         default: ""
       ab_base:
-        description: "A/B: a ref whose virtuoso each job runs in turn with this one's, run by run on the same emulator (virtuoso alone; read with virtuoso-bench ab)"
+        description: "A/B: a ref whose presto each job runs in turn with this one's, run by run on the same emulator (presto alone; read with presto-bench ab)"
         default: ""
 
 env:
@@ -79,15 +79,15 @@ jobs:
           key: web-android-bench
       - name: Build
         run: |
-          cargo build --release -p virtuoso
-          cargo build --profile harness -p virtuoso-bench
-      # A/B: the base ref's virtuoso too, built in a worktree of its own (as web-bench does).
+          cargo build --release -p presto
+          cargo build --profile harness -p presto-bench
+      # A/B: the base ref's presto too, built in a worktree of its own (as web-bench does).
       - name: Build the A/B base
         if: inputs.ab_base != ''
         run: |
           git fetch --no-tags origin "${{ inputs.ab_base }}"
           git worktree add ../base FETCH_HEAD
-          (cd ../base && cargo build --release -p virtuoso)
+          (cd ../base && cargo build --release -p presto)
           echo "A/B base ${{ inputs.ab_base }}: $(git -C ../base rev-parse HEAD); PR: $(git rev-parse HEAD)"
       - uses: actions/setup-node@v4
         with:
@@ -106,7 +106,7 @@ jobs:
         run: bash bench/ci/setup-web.sh
       # The field's browser: Chromium's own x86_64 build of the latest stable milestone (the
       # image's Chrome is 133), unless the run asks for another position or for `chrome`. Its
-      # version and package are added to the label (virtuoso-bench, from the device).
+      # version and package are added to the label (presto-bench, from the device).
       - name: The Chromium build
         env:
           CHROMIUM: ${{ inputs.chromium }}
@@ -132,9 +132,9 @@ jobs:
           PRESTO_BENCH_HOST: "GitHub ubuntu-latest runner (4 vCPU, 16 GB), Android emulator on KVM"
           ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
           APPIUM_HOME: /home/runner/.appium
-          # A/B: this ref's virtuoso and the base's (virtuoso-base) take turns run by run, who
+          # A/B: this ref's presto and the base's (presto-base) take turns run by run, who
           # goes first alternating by round (run-web-android.sh).
-          PRESTO_WEB_BASE_BIN: ${{ inputs.ab_base != '' && format('{0}/../base/target/release/virtuoso', github.workspace) || '' }}
+          PRESTO_WEB_BASE_BIN: ${{ inputs.ab_base != '' && format('{0}/../base/target/release/presto', github.workspace) || '' }}
         with:
           api-level: 36
           target: google_apis
@@ -148,7 +148,7 @@ jobs:
           # the script starts it again and reruns the round it lost.
           emulator-options: ${{ env.EMULATOR_OPTIONS }}
           disable-animations: false
-          script: bash bench/ci/run-web-android.sh "${{ matrix.group }}" "${{ inputs.iterations || '5' }}" "${{ inputs.ab_base != '' && 'virtuoso,virtuoso-base' || inputs.tools }}"
+          script: bash bench/ci/run-web-android.sh "${{ matrix.group }}" "${{ inputs.iterations || '5' }}" "${{ inputs.ab_base != '' && 'presto,presto-base' || inputs.tools }}"
       - name: Name the results
         if: always()
         run: |
@@ -190,12 +190,12 @@ jobs:
       - name: Merge and report
         run: |
           ls results/*.json > /dev/null 2>&1 || { echo "no results"; exit 0; }
-          cargo build --profile harness -p virtuoso-bench
-          target/harness/virtuoso-bench merge web-android.json results/*.json
-          target/harness/virtuoso-bench report web-android.json --no-readme --out report/web-android.html
+          cargo build --profile harness -p presto-bench
+          target/harness/presto-bench merge web-android.json results/*.json
+          target/harness/presto-bench report web-android.json --no-readme --out report/web-android.html
           if [ -n "${{ inputs.ab_base }}" ]; then
             # The A/B reading: the PR build against the base, per flow and for the suite.
-            target/harness/virtuoso-bench ab web-android.json | tee report/ab-web-android.txt
+            target/harness/presto-bench ab web-android.json | tee report/ab-web-android.txt
             { echo "### A/B on the emulator (base ${{ inputs.ab_base }})"; echo '```'; cat report/ab-web-android.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v7

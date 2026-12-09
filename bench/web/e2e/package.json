@@ -1,5 +1,5 @@
 {
-  "name": "virtuoso-bench-web-e2e",
+  "name": "presto-bench-web-e2e",
   "private": true,
   "description": "Tester Army's e2e (web engine, locators only) on the web benchmark: run.mjs <flow>.yaml runs tests/<flow>.e2e.ts, the port of bench/web-flows/<flow>.yaml",
   "type": "module",
