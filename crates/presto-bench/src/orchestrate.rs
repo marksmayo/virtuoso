@@ -61,12 +61,50 @@ impl Tool {
     }
 }
 
+/// A field's results. Read from a file, those recorded before the project was renamed come back
+/// under its name now (see [`RecordedResults`]).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "RecordedResults")]
 pub struct Results {
     pub meta: BTreeMap<String, String>,
     pub tools: Vec<String>,
     pub statics: BTreeMap<String, StaticInfo>,
     pub runs: Vec<RunRecord>,
+}
+
+/// Results as a file holds them. Presto was virtuoso until December 2026, and results recorded
+/// before then name it so: its tools (`virtuoso`, `virtuoso-base`, `virtuoso-windows`,
+/// `virtuoso-wsl`), its version and the field's notes read as Presto's, so every table and
+/// chart names it Presto. Every other tool's records are kept as they are.
+#[derive(Deserialize)]
+struct RecordedResults {
+    meta: BTreeMap<String, String>,
+    tools: Vec<String>,
+    statics: BTreeMap<String, StaticInfo>,
+    runs: Vec<RunRecord>,
+}
+
+const OLD_NAME: &str = "virtuoso";
+
+/// A tool's name, or a version's, under the project's name now.
+fn renamed(name: String) -> String {
+    match name.strip_prefix(OLD_NAME) {
+        Some(rest) if rest.is_empty() || rest.starts_with(['-', ' ']) => format!("presto{rest}"),
+        _ => name,
+    }
+}
+
+impl From<RecordedResults> for Results {
+    fn from(r: RecordedResults) -> Results {
+        let statics = r.statics.into_iter().map(|(tool, s)| (renamed(tool), StaticInfo { version: renamed(s.version), ..s })).collect();
+        let runs = r
+            .runs
+            .into_iter()
+            .map(|run| RunRecord { tool: renamed(run.tool), version: run.version.map(renamed), ..run })
+            .collect();
+        let meta = r.meta.into_iter().map(|(k, v)| (k, v.replace(OLD_NAME, "presto"))).collect();
+        Results { meta, tools: r.tools.into_iter().map(renamed).collect(), statics, runs }
+    }
 }
 
 /// What a field whose presto is its native Windows build says about it (see

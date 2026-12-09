@@ -1021,3 +1021,58 @@ fn merge_pools_with_pool_and_keeps_each_batch_without() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("playwright 1.66.0"), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!failed.exists());
 }
+
+/// Results recorded before the project was renamed: its tool records under the old name,
+/// beside a competitor's. `old` is the name the project had then.
+fn results_named(old: &str) -> String {
+    let run = |tool: &str, scenario: &str, ms: f64, version: &str| {
+        serde_json::json!({"tool": tool, "scenario": scenario, "iteration": 0, "wall_ms": ms, "peak_rss_kb": ms, "cpu_ms": ms,
+            "passed": true, "agent_rss_kb": null, "batch": "100", "version": version})
+    };
+    let v = format!("{old} 0.1.0 (agent 00aa)");
+    let mut runs = Vec::new();
+    for (scenario, ours, theirs) in [("launch", 900.0, 1000.0), ("navigate", 1100.0, 1000.0), ("scroll", 800.0, 1200.0)] {
+        runs.push(run(old, scenario, ours, &v));
+        runs.push(run(&format!("{old}-base"), scenario, ours + 5.0, &v));
+        runs.push(run("maestro", scenario, theirs, "maestro 2.11.0"));
+    }
+    serde_json::json!({
+        "meta": {"Where each tool ran": format!("{old} and maestro natively on the runner")},
+        "tools": [old, "maestro"],
+        "statics": {old: {"install_bytes": 2.0e6, "version": v}, format!("{old}-base"): {"install_bytes": 2.0e6, "version": v},
+            "maestro": {"install_bytes": 3.0e8, "version": "maestro 2.11.0"}},
+        "runs": runs,
+    })
+    .to_string()
+}
+
+#[test]
+fn results_recorded_as_virtuoso_read_as_presto() {
+    let r: Results = serde_json::from_str(&results_named("virtuoso")).unwrap();
+    assert_eq!(r.tools, ["presto", "maestro"]);
+    assert_eq!(r.statics.keys().collect::<Vec<_>>(), ["maestro", "presto", "presto-base"]);
+    assert_eq!(r.statics["presto"].version, "presto 0.1.0 (agent 00aa)");
+    assert_eq!(r.statics["maestro"].version, "maestro 2.11.0");
+    let tools: std::collections::BTreeSet<_> = r.runs.iter().map(|x| x.tool.as_str()).collect();
+    assert_eq!(tools.into_iter().collect::<Vec<_>>(), ["maestro", "presto", "presto-base"]);
+    assert!(r.runs.iter().filter(|x| x.tool != "maestro").all(|x| x.version.as_deref() == Some("presto 0.1.0 (agent 00aa)")));
+    assert_eq!(r.meta["Where each tool ran"], "presto and maestro natively on the runner");
+    // The native Windows build and the Linux build run in WSL beside it, under the old name too.
+    let r: Results = serde_json::from_str(&results_named("virtuoso").replace("virtuoso-base", "virtuoso-windows")).unwrap();
+    assert!(r.runs.iter().any(|x| x.tool == "presto-windows"));
+    let r: Results = serde_json::from_str(&results_named("virtuoso").replace("virtuoso-base", "virtuoso-wsl")).unwrap();
+    assert!(r.statics.contains_key("presto-wsl"));
+}
+
+#[test]
+fn results_recorded_as_virtuoso_win_the_medals_presto_would() {
+    use presto_bench::fields::{field_metrics, Field};
+    use presto_bench::medals::medal_table;
+    let table = |json: String| {
+        let field = Field::new("Android (Linux runner)", serde_json::from_str(&json).unwrap());
+        medal_table(&field_metrics(std::slice::from_ref(&field)), &field.results.tools)
+    };
+    let old = table(results_named("virtuoso"));
+    assert_eq!(old, table(results_named("presto")));
+    assert_eq!(old[0].tool, "presto");
+}
