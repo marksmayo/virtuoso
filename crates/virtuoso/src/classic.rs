@@ -106,11 +106,12 @@ impl<D: Driver> Classic<D> {
 
     /// A command on the tab `ctx`: its window made the current one first, if it is not.
     fn on(&mut self, ctx: Option<&str>, method: &str, path: &str, body: Option<&Value>) -> Result<Value, WdError> {
-        if let Some(ctx) = ctx.filter(|c| !c.is_empty() && self.current.as_deref() != Some(*c)) {
-            self.driver.command("POST", "/window", Some(&json!({"handle": ctx})))?;
-            self.current = Some(ctx.to_string());
-        }
-        let r = self.driver.command(method, path, body);
+        let switched = match ctx.filter(|c| !c.is_empty() && self.current.as_deref() != Some(*c)) {
+            Some(ctx) => self.driver.command("POST", "/window", Some(&json!({"handle": ctx}))).map(|_| self.current = Some(ctx.to_string())),
+            None => Ok(()),
+        };
+        // A window that cannot be switched to is looked into as one a command found gone.
+        let r = switched.and_then(|()| self.driver.command(method, path, body));
         match &r {
             Err(e) if e.error == HELD => self.dialog_opened(ctx),
             // The tab closed (Safari's Back closes a tab a page opened by itself, whenever it
@@ -305,12 +306,16 @@ impl<D: Driver> Classic<D> {
     /// Whether the tabs input opened have loaded their pages: each that has is told of, as
     /// Chrome tells of a load (a new tab is blank until its page answers, and classic WebDriver
     /// tells of no load). One gone, held up by a dialog (told of), or looked at for
-    /// OPENING_LOOK is let go. With nothing to tell, a short sleep (of `timeout` at most).
+    /// OPENING_LOOK is let go; one Safari lists but cannot yet switch to ("no such window" while
+    /// still listed) is not loaded yet. With nothing to tell, a short sleep (of `timeout` at
+    /// most).
     fn look_at_opening(&mut self, timeout: Duration) {
         self.opening.retain(|(_, at)| at.elapsed() < OPENING_LOOK);
         for (h, _) in self.opening.clone() {
             let r = self.on(Some(&h), "POST", "/execute/sync", Some(&json!({"script": LOADED_JS, "args": []})));
-            if r == Ok(Value::Bool(false)) {
+            // (A window gone is no longer listed: the look for tabs its "no such window" made
+            // has let it go.)
+            if r == Ok(Value::Bool(false)) || matches!(&r, Err(e) if e.error == "no such window") {
                 continue;
             }
             self.opening.retain(|(o, _)| *o != h);
@@ -784,6 +789,46 @@ mod tests {
         let n = sent(&c).len();
         assert_eq!(c.next_event(Duration::ZERO).unwrap(), None);
         assert_eq!(sent(&c).len(), n);
+    }
+
+    #[test]
+    fn a_tab_input_opened_that_cannot_be_switched_to_yet_is_looked_at_until_its_page_has_loaded() {
+        // Safari lists a new tab's window before it can be switched to ("no such window"): not
+        // yet ready, not gone, while it is listed.
+        let mut refusals = 0;
+        let mut c = cdp(move |m, p, b| match (m, p) {
+            ("GET", "/window/handles") => Ok(json!(["tab-1", "tab-9"])),
+            ("POST", "/window") if b["handle"] == "tab-9" && refusals < 2 => {
+                refusals += 1;
+                Err(WdError::new("no such window", ""))
+            }
+            ("POST", "/execute/sync") => Ok(json!(true)),
+            _ => Ok(Value::Null),
+        });
+        c.transport_mut().handles = vec!["tab-1".into()];
+        let m = "Input.dispatchMouseEvent";
+        batch(&mut c, &[(m, json!({"type": "mousePressed", "x": 1, "y": 1})), (m, json!({"type": "mouseReleased", "x": 1, "y": 1}))]);
+        assert_eq!(c.queued_event().unwrap()["method"], json!("Target.targetCreated"));
+        assert_eq!(c.next_event(Duration::from_millis(1)).unwrap(), None, "not yet switched to");
+        assert_eq!(c.next_event(Duration::from_millis(1)).unwrap(), None, "not yet switched to");
+        assert_eq!(c.transport().opening.len(), 1);
+        assert_eq!(c.next_event(Duration::from_millis(1)).unwrap().unwrap(), json!({"method": "Page.loadEventFired", "sessionId": "tab-9", "params": {}}));
+        assert_eq!(c.transport().current.as_deref(), Some("tab-9"));
+    }
+
+    #[test]
+    fn a_tab_that_cannot_be_switched_to_and_is_no_longer_listed_is_told_gone() {
+        // The switch's "no such window" is looked into as a command's is: a tab no longer
+        // listed is gone, and let go.
+        let mut c = cdp(|m, p, _| match (m, p) {
+            ("GET", "/window/handles") => Ok(json!(["tab-1"])),
+            ("POST", "/window") => Err(WdError::new("no such window", "")),
+            _ => Ok(Value::Null),
+        });
+        c.transport_mut().handles = vec!["tab-1".into(), "tab-9".into()];
+        c.transport_mut().opening = vec![("tab-9".into(), Instant::now())];
+        assert_eq!(c.next_event(Duration::ZERO).unwrap().unwrap(), json!({"method": "Target.detachedFromTarget", "params": {"sessionId": "tab-9", "targetId": "tab-9"}}));
+        assert!(c.transport().opening.is_empty());
     }
 
     #[test]

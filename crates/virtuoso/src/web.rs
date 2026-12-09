@@ -511,7 +511,15 @@ impl WebDevice {
                     ("Runtime.evaluate", json!({"expression": tracker})),
                 ];
                 calls.extend(self.screen_calls());
-                self.browser.cdp.calls(Some(session.as_str()), &calls, &|_| false)?;
+                match self.browser.cdp.calls(Some(session.as_str()), &calls, &|_| false) {
+                    // Safari lists a new tab before it can be switched to (its transport has
+                    // told of one gone): not ready yet, its page waited for below, the tracker
+                    // going in at its load.
+                    Err(e) if self.browser.is_safari() && e.to_string().contains("no such window") => {}
+                    r => {
+                        r?;
+                    }
+                }
                 // Firefox tells of the tab while it is still on its blank first document, its
                 // page not yet answered: a read there is of nothing. Safari tells not what the
                 // tab holds: its page is waited for too (its transport tells of the load).
@@ -2828,6 +2836,34 @@ mod tests {
         d.on_event(&json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "tab", "type": "page", "url": ""}}})).unwrap();
         assert_eq!(d.page.as_ref().map(|p| p.target.as_str()), Some("tab"));
         assert_eq!(d.opening.as_ref().map(|(s, _)| s.as_str()), Some("tab"));
+    }
+
+    /// A browser whose new tab `tab` cannot be scripted yet: its scripts answer "no such window".
+    fn new_tab_not_scriptable(m: &Value) -> Vec<Value> {
+        if m["method"] == "Runtime.evaluate" && m["sessionId"] == "tab" {
+            return vec![json!({"id": m["id"], "error": {"message": "no such window"}})];
+        }
+        vec![crate::scripted::usual(m)]
+    }
+
+    #[test]
+    fn a_tab_the_page_opened_in_safari_that_cannot_be_scripted_yet_is_waited_for_and_fails_no_step() {
+        // Safari lists a new tab before it can be switched to: the tracker goes in once its page
+        // has loaded (the transport keeps looking at it, and tells of the load).
+        let mut d = crate::scripted::safari_device(Box::new(new_tab_not_scriptable));
+        d.page = Some(Page { target: "first".into(), session: "first".into() });
+        d.on_event(&json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "tab", "type": "page", "url": ""}}})).unwrap();
+        assert_eq!(d.page.as_ref().map(|p| p.target.as_str()), Some("tab"));
+        assert_eq!(d.opening.as_ref().map(|(s, _)| s.as_str()), Some("tab"));
+        assert_eq!(d.under.len(), 1);
+    }
+
+    #[test]
+    fn a_tab_the_page_opened_in_chrome_that_cannot_be_scripted_fails_the_step_as_before() {
+        let mut d = crate::scripted::device(false, Box::new(new_tab_not_scriptable));
+        d.page = Some(Page { target: "first".into(), session: "first".into() });
+        let e = d.on_event(&json!({"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "tab", "type": "page", "url": ""}}})).unwrap_err();
+        assert!(e.to_string().contains("no such window"), "{e}");
     }
 
     #[test]
