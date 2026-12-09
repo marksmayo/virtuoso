@@ -71,7 +71,9 @@ fn the_embedded_agent_fits_its_budget() {
     // lost agent goes on from what the field shows): the jar is 16_346 with both.
     // Raised again, 2026-11-28, for the deep-link settle (M035: a link's settle ends 100 ms after
     // the app's last event): the jar is 16_450 with it.
-    const AGENT_BUDGET: usize = 16_500;
+    // Raised again, 2026-12-10, for the settle that ends once the next step's id shows (as on
+    // iOS): the jar is 16_650 with it.
+    const AGENT_BUDGET: usize = 16_700;
     let n = virtuoso::android::AGENT_JAR.len();
     assert!(n > 0 && n <= AGENT_BUDGET, "the agent jar is {n} bytes, over the budget of {AGENT_BUDGET}");
 }

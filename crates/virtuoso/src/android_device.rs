@@ -372,6 +372,8 @@ pub struct AndroidDevice {
     types_next: bool,
     /// The text the next step waits to see (`next_step_expects`).
     expect_next: Option<String>,
+    /// The id the next step waits to see (`next_step_expects_id`).
+    expect_id_next: Option<String>,
     /// The app a deep link was opened into, for the settle that goes with it
     /// (`open_link_and_settle`).
     link_app: Option<String>,
@@ -473,6 +475,7 @@ impl AndroidDevice {
             pending: None,
             types_next: false,
             expect_next: None,
+            expect_id_next: None,
             link_app: None,
             requests: 0,
             last_seq: None,
@@ -633,6 +636,10 @@ impl AndroidDevice {
         // step's own lookup still decides).
         if let Some(text) = &self.expect_next {
             settle["until"] = json!(text);
+        }
+        // Or an element with this id (as on iOS).
+        if let Some(id) = &self.expect_id_next {
+            settle["untilId"] = json!(id);
         }
         settle
     }
@@ -900,6 +907,10 @@ impl Device for AndroidDevice {
 
     fn next_step_expects(&mut self, text: Option<&str>) {
         self.expect_next = text.map(String::from);
+    }
+
+    fn next_step_expects_id(&mut self, id: Option<&str>) {
+        self.expect_id_next = id.map(String::from);
     }
 
     fn settle(&mut self, no_change: Duration, timeout: Duration) -> Result<Settled> {

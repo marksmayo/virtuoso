@@ -141,6 +141,8 @@ final class Settle implements UiAutomation.OnAccessibilityEventListener {
      * `until`: the text the next step waits to see. Once something has changed since the mark,
      * settled as soon as a visible node shows it (as its text or description): the step's own
      * lookup decides, and a screen still loading around it need not go quiet first.
+     * `untilId`: the same for the id the next step waits to see: a visible node whose resource
+     * name is it, or ends in `/` and it (`com.app:id/title`), any case, as the host matches.
      */
     /**
      * `link`: the app a deep link was opened into. Once it has changed something and its window
@@ -148,7 +150,7 @@ final class Settle implements UiAutomation.OnAccessibilityEventListener {
      * screen still loading (a React Native one on a slow emulator) kept that busy for seconds
      * after its last event, and the next step's lookup waits for its element itself.
      */
-    void waitSettled(int quiet, int nochange, int timeout, boolean focus, String until, String link, Json.Out o) {
+    void waitSettled(int quiet, int nochange, int timeout, boolean focus, String until, String untilId, String link, Json.Out o) {
         long start = SystemClock.uptimeMillis();
         long deadline = start + timeout;
         int status = 2;
@@ -160,11 +162,11 @@ final class Settle implements UiAutomation.OnAccessibilityEventListener {
         long untilSeen = -1;
         while (true) {
             long now = SystemClock.uptimeMillis();
-            // Each time events have come: the next step's text on screen yet?
+            // Each time events have come: the next step's text (or id) on screen yet?
             long s = seq;
-            if (until != null && events > 0 && s != untilSeen) {
+            if ((until != null || untilId != null) && events > 0 && s != untilSeen) {
                 untilSeen = s;
-                if (shows(until)) {
+                if ((until != null && shows(until)) || (untilId != null && hasId(ua.getRootInActiveWindow(), untilId))) {
                     status = 0;
                     method = "until";
                     break;
@@ -240,6 +242,15 @@ final class Settle implements UiAutomation.OnAccessibilityEventListener {
             CharSequence d = n.getContentDescription();
             if (n.isVisibleToUser() && ((t != null && text.equalsIgnoreCase(t.toString())) || (d != null && text.equalsIgnoreCase(d.toString())))) return true;
         }
+        return false;
+    }
+
+    /** A visible node under `n` (or `n`) has the resource name `id`, whole or after its last '/'. */
+    private static boolean hasId(AccessibilityNodeInfo n, String id) {
+        if (n == null || !n.isVisibleToUser()) return false;
+        String s = String.valueOf(n.getViewIdResourceName());
+        if (s.equalsIgnoreCase(id) || s.substring(s.lastIndexOf('/') + 1).equalsIgnoreCase(id)) return true;
+        for (int i = n.getChildCount() - 1; i >= 0; i--) if (hasId(n.getChild(i), id)) return true;
         return false;
     }
 
