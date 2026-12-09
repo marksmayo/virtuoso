@@ -67,6 +67,15 @@ fn an_android_apps_scroll_ends_with_its_drag_and_is_not_waited_for_still() {
 }
 
 #[test]
+fn an_android_apps_scroll_steps_are_not_rounded_to_whole_drags() {
+    // The agent swipes a step as one gesture of its own: no reach of a drag to round a step to.
+    let (d, seen) = device(|_| screen(3));
+    assert_eq!(d.wheel_drag_reach((540, 1200), true), None);
+    assert_eq!(d.wheel_drag_reach((540, 1200), false), None);
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[test]
 fn a_checked_tap_brings_its_settles_outcome_with_the_screen() {
     let (mut d, seen) = device(|req| {
         let mut r = screen(3);
