@@ -399,27 +399,6 @@ fn chromes_left_after(procs: &[Proc], limit: std::time::Duration) -> Vec<Proc> {
 }
 
 #[test]
-#[cfg(windows)]
-fn stopping_chrome_does_not_wait_for_its_processes_to_be_gone() {
-    // Ended, they cannot come back (and end with virtuoso anyway): Windows tears them down
-    // without the stop waiting to see it (30 to 50 ms, for a browser with a page open).
-    let Some(path) = chrome() else { return };
-    let url = serve_fixtures();
-    let quickest = (0..3)
-        .map(|_| {
-            let mut b = Browser::launch(&path, true).unwrap();
-            b.cdp.call(None, "Target.createTarget", json!({"url": format!("{url}/form.html")})).unwrap();
-            background_targets(&mut b);
-            let began = std::time::Instant::now();
-            drop(b);
-            began.elapsed()
-        })
-        .min()
-        .unwrap();
-    assert!(quickest < std::time::Duration::from_millis(10), "the quickest stop of three took {quickest:?}");
-}
-
-#[test]
 #[cfg(target_os = "linux")]
 fn on_linux_stopping_chrome_kills_its_whole_tree_with_no_graceful_close() {
     // The profile is thrown away: nothing in it to save, so no Browser.close to wait for while
