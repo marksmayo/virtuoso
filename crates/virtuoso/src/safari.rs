@@ -393,7 +393,7 @@ impl Safari {
                 Err(e) => failed.push(format!("start {start} of {STARTS}: {e:#}")),
             }
         }
-        bail!("safaridriver did not start a session: {}", failed.join("; "))
+        bail!("safaridriver did not answer ready, or could not make a session: {}", failed.join("; "))
     }
 
     /// A session for these capabilities on the server at `addr`, which `process` (if any) is.
