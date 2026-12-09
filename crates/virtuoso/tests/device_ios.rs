@@ -1790,7 +1790,7 @@ fn a_running_app_is_still_stopped_before_its_data_is_cleared() {
 #[test]
 #[ignore = "r4 M030: the fix is built once probe_webview_html_ids shows where WebKit gives the id"]
 fn a_webview_element_is_found_by_its_html_id() {
-    // r4 M030: tam/webview_accessibility waits for `id: coupon`, a <span id="coupon"> in a
+    // r4 M030: tam/webview_accessibility waits for `id: coupon`, a <strong id="coupon"> in a
     // WKWebView. Every text of the page is in the tree, but no element carries the HTML id, so
     // every tool fails it on iOS (Android's WebView gives HTML ids as resource ids).
     let Some(mut d) = device() else { return };
@@ -1808,15 +1808,19 @@ fn probe_webview_html_ids() {
     // r4 M030's evidence check: does WebKit give an element's HTML id to the accessibility
     // client at all, and under which attribute? Prints, for each element of the fixture's web
     // page, what XCTest's whole snapshot has and what the client answers for attribute names
-    // that could carry it. Run it on its own: a client that refuses an attribute name can stop
-    // the agent.
+    // that could carry it, then a line per case of the page: the benchmark's <strong
+    // id="coupon"> (which WebKit may leave out of the tree), a <span> beside it, the input and
+    // the button. Run it on its own: a client that refuses an attribute name can stop the agent.
     let Some(mut d) = device() else { return };
     fresh(&mut d, FIXTURE);
     tap_on(&mut d, "Web page");
-    assert!(wait_for(&mut d, "TA-BENCH-50", 15).is_some(), "the page rendered; on screen: {}", seen(&mut d, "webview-probe"));
+    assert!(wait_for(&mut d, "Apply coupon", 15).is_some(), "the page rendered; on screen: {}", seen(&mut d, "webview-probe"));
     let lines = d.probe_lines("webview").unwrap();
     for l in &lines {
         println!("PROBE webview: {l}");
     }
     assert!(lines.iter().any(|l| l.contains("TA-BENCH-50")), "the probe saw the page: {lines:?}");
+    for case in ["strong#coupon", "span#coupon-span", "input#coupon-input", "button#apply"] {
+        assert!(lines.iter().any(|l| l.starts_with(&format!("case {case}: "))), "the probe reported {case}: {lines:?}");
+    }
 }

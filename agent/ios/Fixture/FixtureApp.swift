@@ -346,13 +346,17 @@ struct MergedForm: UIViewRepresentable {
 
 /// A web page in a WKWebView, as the benchmark's WebView scenario has one: its elements carry HTML
 /// ids (`id="coupon"`), which Android's WebView gives as resource ids and Maestro's `id:` finds.
+/// The benchmark's page puts `coupon` on a `<strong>`, which WebKit may leave out of the
+/// accessibility tree (its text folded into the paragraph's); the same text in a `<span>`
+/// (`coupon-span`) is the case beside it, for the probe to tell the two apart.
 struct WebPageScreen: View {
     var body: some View {
         WebPage(html: """
         <!doctype html><html><head><meta name="viewport" content="width=device-width"></head>
         <body style="font: 20px -apple-system; padding: 16px">
         <h1>Checkout coupon</h1>
-        <p>Your coupon code is <span id="coupon">TA-BENCH-50</span>.</p>
+        <p>Your coupon code is <strong id="coupon">TA-BENCH-50</strong>.</p>
+        <p>The same code in a span: <span id="coupon-span">SPAN-BENCH-50</span>.</p>
         <label for="coupon-input">Coupon code</label> <input id="coupon-input">
         <p><button id="apply">Apply coupon</button></p>
         </body></html>
