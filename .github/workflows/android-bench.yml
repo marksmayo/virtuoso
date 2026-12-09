@@ -14,6 +14,12 @@ on:
       tools:
         description: "Tools to run (comma-separated); empty for all"
         default: ""
+      ab_base:
+        description: "A/B: a ref whose virtuoso each job runs in turn with this one's, run by run on the same emulator (virtuoso alone; results per side as virtuoso and virtuoso-base)"
+        default: ""
+      meminfo:
+        description: "A diagnostic: non-empty to break each tool's agent memory down (dumpsys meminfo at each new peak, kept in the outputs' meminfo folder); empty for a field run"
+        default: ""
 
 env:
   # The tester-army benchmark app, built from this commit of tester-army/e2e.
@@ -28,9 +34,9 @@ jobs:
     outputs:
       groups: ${{ steps.groups.outputs.groups }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Its flows folder alone: all a job reads of speedrun's repository (VIRTUOSO_BENCH_APP_FLOWS).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
           ref: v0.2.11
@@ -59,12 +65,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: apps
           key: android-apps-${{ env.TAM_COMMIT }}-${{ env.SPEEDRUN_APP }}
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: tester-army/e2e
           ref: ${{ env.TAM_COMMIT }}
@@ -83,7 +89,7 @@ jobs:
           corepack enable
           echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ steps.pnpm.outputs.store }}
@@ -107,7 +113,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download bench-app -R hubastard/speedrun -p "$SPEEDRUN_APP" -O apps/speedrun-bench.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-apps
           path: apps
@@ -117,7 +123,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
@@ -131,7 +137,16 @@ jobs:
           sh bench/ci/build-linux.sh bin/virtuoso
           cargo build --profile harness -p virtuoso-bench
           cp target/harness/virtuoso-bench bin/
-      - uses: actions/upload-artifact@v4
+      # A/B: the base ref's virtuoso too, built the same way in a worktree of its own.
+      - name: Build the A/B base
+        if: inputs.ab_base != ''
+        run: |
+          git fetch --no-tags origin "${{ inputs.ab_base }}"
+          git worktree add ../base FETCH_HEAD
+          out="$PWD/bin/virtuoso-base"
+          (cd ../base && sh bench/ci/build-linux.sh "$out")
+          echo "A/B base ${{ inputs.ab_base }}: $(git -C ../base rev-parse HEAD); PR: $(git rev-parse HEAD)"
+      - uses: actions/upload-artifact@v7
         with:
           name: binaries
           path: bin
@@ -151,19 +166,19 @@ jobs:
       # The tools to set up (setup-linux.sh): those of the tools input; all when empty.
       BENCH_TOOLS: ${{ inputs.tools }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
           ref: v0.2.11
           path: speedrun
           sparse-checkout: bench/app/flows
           sparse-checkout-cone-mode: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: binaries
           path: target/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: android-apps
           path: ${{ runner.temp }}/apps
@@ -182,7 +197,7 @@ jobs:
             bench/argent/package.json
       # Maestro, maestro-runner and speedrun from their releases, once: GitHub's release
       # downloads time out on and off.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             bench/tools/maestro-2.12.1
@@ -212,7 +227,7 @@ jobs:
           if [ -n "$rev" ]; then echo "key=android-image-linux-android-36-google_apis-x86_64-r$rev" >> "$GITHUB_OUTPUT"; else echo "::warning::sdkmanager --list named no revision of the system image: not cached"; fi
           echo "system image revision: $rev"
       - if: steps.sdk.outputs.key != ''
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ steps.sdk.outputs.dir }}
           key: ${{ steps.sdk.outputs.key }}
@@ -222,6 +237,7 @@ jobs:
           VIRTUOSO_BENCH_APP_FLOWS: ${{ github.workspace }}/speedrun/bench/app/flows
           VIRTUOSO_BENCH_HOST: "GitHub ubuntu-latest runner (4 vCPU, 16 GB), Android emulator on KVM"
           VIRTUOSO_BENCH_GPU: software GPU (SwiftShader)
+          VIRTUOSO_BENCH_AGENT_MEMINFO: ${{ inputs.meminfo }}
           ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
         with:
           api-level: 36
@@ -231,21 +247,23 @@ jobs:
           # gRPC on: Argent's simulator-server finds a running emulator by its gRPC endpoint.
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -grpc 8554
           disable-animations: false
-          script: bash bench/ci/run-android.sh "${{ matrix.group }}" "${{ inputs.iterations }}" "${{ inputs.tools }}"
+          # A/B: this ref's virtuoso and the base's (virtuoso-base) take turns run by run on this
+          # emulator, the harness alternating who goes first by round.
+          script: if [ -n "${{ inputs.ab_base }}" ]; then export VIRTUOSO_AB_BASE_BIN="$PWD/target/release/virtuoso-base" VIRTUOSO_AB_BASE_OF=virtuoso; bash bench/ci/run-android.sh "${{ matrix.group }}" "${{ inputs.iterations }}" virtuoso,virtuoso-base; else bash bench/ci/run-android.sh "${{ matrix.group }}" "${{ inputs.iterations }}" "${{ inputs.tools }}"; fi
       - name: Name the results
         if: always()
         run: |
           name=$(echo "${{ matrix.group }}" | tr '/,' '__' | cut -c1-60)
           echo "RESULT_NAME=$name" >> "$GITHUB_ENV"
           [ -f results.json ] && mv results.json "results-$name.json" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results-${{ env.RESULT_NAME }}
           path: results-*.json
           if-no-files-found: ignore
       # Each run's whole output, for why one failed (the results keep only its last lines).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: outputs-${{ env.RESULT_NAME }}
@@ -257,7 +275,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: if [ -d ~/.virtuoso/tests ]; then rsync -a --exclude '*.mp4' ~/.virtuoso/tests/ virtuoso-debug/; fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: debug-${{ env.RESULT_NAME }}
@@ -270,12 +288,12 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: binaries
           path: target/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: results-*
           path: results
@@ -285,9 +303,15 @@ jobs:
           chmod +x target/release/virtuoso-bench
           target/release/virtuoso-bench merge android.json results/*.json
           target/release/virtuoso-bench report android.json --no-readme --out report/android.html
-      - uses: actions/upload-artifact@v4
+          if [ -n "${{ inputs.ab_base }}" ]; then
+            # The A/B reading: the PR build against the base, per scenario and for the suite.
+            target/release/virtuoso-bench ab android.json --pr virtuoso | tee report/ab-android.txt
+            { echo "### A/B Android, Linux runner (base ${{ inputs.ab_base }})"; echo '```'; cat report/ab-android.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
         with:
           name: android-report
           path: |
             android.json
             report/android.html
+            report/ab-android.txt

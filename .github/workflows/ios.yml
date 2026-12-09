@@ -37,6 +37,10 @@ on:
         description: "Only print Settings' tree after a launch (at once and 3 s on) and around a tapOn General; the outputs are uploaded"
         type: boolean
         default: false
+      safari_spike:
+        description: "Only the Safari spike: can safaridriver drive Safari in the booted simulator? (prints SPIKE lines)"
+        type: boolean
+        default: false
       prototype:
         description: "With device_filter: run the prototype device tests too (VIRTUOSO_PROTOTYPE), which measure and print"
         type: boolean
@@ -74,7 +78,7 @@ jobs:
           echo "UDID=$udid" >> "$GITHUB_ENV"
           echo "Booting $dtype on $rid: $udid"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Tools
         run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet xcodegen
@@ -94,7 +98,7 @@ jobs:
 
       - name: The generated Xcode project
         if: env.PROJECT_STALE == '1'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xcodeproj
           path: agent/ios/VirtuosoAgent.xcodeproj
@@ -107,13 +111,13 @@ jobs:
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/VirtuosoFixture.app
 
       # The Speedrun Bench app (a React Native app) and its flows, as the benchmark runs them.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
           ref: v0.2.11
           path: speedrun
       - id: speedrun-app
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/speedrun.zip
           key: speedrun-app-${{ env.SPEEDRUN_APP }}
@@ -147,7 +151,7 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
       # virtuoso's iOS agent, built once per agent source and Xcode.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/Library/Caches/virtuoso
           key: ios-agent-${{ hashFiles('agent/ios/**') }}-xcode26
@@ -169,6 +173,37 @@ jobs:
           status=0
           capture=""
           if [ "${{ inputs.nocapture }}" = "true" ]; then capture="--nocapture"; fi
+          if [ "${{ inputs.safari_spike }}" = "true" ]; then
+            # safaridriver drives nothing until it is enabled, once, as root.
+            sudo safaridriver --enable
+            safaridriver --version || true
+            xcrun simctl bootstatus "$UDID" -b
+            # safaridriver reaches a simulator through Simulator.app (its devices:// handler): a
+            # headless runner never opened it, so it is registered with Launch Services and
+            # opened on the booted device first.
+            sim_app="$(xcode-select -p)/Applications/Simulator.app"
+            /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$sim_app" || true
+            open -a "$sim_app" --args -CurrentDeviceUDID "$UDID" || true
+            # safaridriver may look for Simulator.app in the default Xcode, not the selected one
+            # (the runner keeps each Xcode under its version's name): both made to agree.
+            dev="$(xcode-select -p)"
+            echo "SPIKE selected Xcode: $dev; /Applications/Xcode.app -> $(readlink /Applications/Xcode.app || echo 'not a link')"
+            [ "$(cd /Applications/Xcode.app/Contents/Developer 2>/dev/null && pwd -P)" = "$(cd "$dev" && pwd -P)" ] || sudo ln -sfn "${dev%/Contents/Developer}" /Applications/Xcode.app
+            export DEVELOPER_DIR="$dev"
+            sleep 5
+            spike() { VIRTUOSO_SAFARI_IOS="$UDID" cargo test -p virtuoso --test device_safari -- --test-threads=1 --nocapture spike_safari_in_the_ios_simulator; }
+            if ! spike; then
+              # A device needs Settings > Safari > Advanced > Remote Automation on: guesses at the
+              # simulator's preference for it, then once more.
+              echo "SPIKE again with Web Inspector and remote automation preferences set (guessed keys)"
+              xcrun simctl spawn "$UDID" defaults write com.apple.mobilesafari WebKitDeveloperExtras -bool true || true
+              xcrun simctl spawn "$UDID" defaults write com.apple.WebInspector RemoteInspectorEnabled -bool true || true
+              xcrun simctl spawn "$UDID" defaults write com.apple.WebInspector RemoteAutomationEnabled -bool true || true
+              xcrun simctl spawn "$UDID" defaults write com.apple.mobilesafari RemoteAutomationEnabled -bool true || true
+              spike || status=1
+            fi
+            exit $status
+          fi
           if [ "${{ inputs.grant_trace }}" = "true" ]; then
             cargo build -q --release -p virtuoso
             bin=target/release/virtuoso
@@ -258,7 +293,7 @@ jobs:
 
       - name: Agent logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-agent-logs
           path: |
@@ -271,7 +306,7 @@ jobs:
       # report names the frame.
       - name: Agent crash reports
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ios-agent-crashes
           path: |

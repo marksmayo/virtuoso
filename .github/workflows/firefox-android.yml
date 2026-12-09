@@ -1,0 +1,67 @@
+name: firefox-android
+
+# `--device android` with Firefox for Android (VIRTUOSO_ANDROID_BROWSER=org.mozilla.firefox) on a
+# Pixel 7 emulator: tests/device_firefox_android.rs against the release APK, pinned and checked.
+on:
+  pull_request:
+    paths:
+      - crates/virtuoso/src/web.rs
+      - crates/virtuoso/src/chrome.rs
+      - crates/virtuoso/src/bidi.rs
+      - crates/virtuoso/src/firefox.rs
+      - crates/virtuoso/tests/device_firefox_android.rs
+      - .github/workflows/firefox-android.yml
+  workflow_dispatch:
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FIREFOX_ANDROID: "161.0"
+      APK_SIZE: "142701270"
+      # Mozilla Release Engineering's signing certificate (apksigner --print-certs).
+      MOZILLA_CERT_SHA256: a78b62a5165b4494b2fead9e76a280d22d937fee6251aece599446b2ea319b04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: firefox-android
+      - name: Build the tests
+        run: cargo test -p virtuoso --test device_firefox_android --no-run
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/fenix
+          key: fenix-${{ env.FIREFOX_ANDROID }}-x86_64
+      - name: Firefox for Android, its size and Mozilla's signature
+        run: |
+          apk="$RUNNER_TEMP/fenix/fenix.apk"
+          mkdir -p "$(dirname "$apk")"
+          [ -f "$apk" ] || curl -sSfL -o "$apk" "https://ftp.mozilla.org/pub/fenix/releases/$FIREFOX_ANDROID/android/fenix-$FIREFOX_ANDROID-android-x86_64/fenix-$FIREFOX_ANDROID.multi.android-x86_64.apk"
+          [ "$(stat -c %s "$apk")" = "$APK_SIZE" ] || { echo "unexpected size"; exit 1; }
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$apksigner" verify --verbose --print-certs "$apk" > signer.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" signer.txt
+          grep -qi "certificate SHA-256 digest: $MOZILLA_CERT_SHA256" signer.txt
+          echo "FENIX_APK=$apk" >> "$GITHUB_ENV"
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Tests on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
+          VIRTUOSO_ANDROID_BROWSER: org.mozilla.firefox
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -memory 4096 -noaudio -no-boot-anim -no-snapshot -no-metrics
+          disable-animations: false
+          script: |
+            adb install -r "$FENIX_APK"
+            VIRTUOSO_DEVICE=emulator-5554 cargo test -p virtuoso --test device_firefox_android -- --test-threads=1

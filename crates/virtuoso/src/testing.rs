@@ -68,6 +68,9 @@ pub struct FakeScreen {
     pub scrolls_to: Option<String>,
     /// Scrolling up (a drag down) shows this screen.
     pub scrolls_back: Option<String>,
+    /// Reached by a scroll, the page goes on moving to this screen until it is waited for still
+    /// (a fling Chrome on a phone keeps going after the drag).
+    pub coasts_to: Option<String>,
 }
 
 impl FakeScreen {
@@ -84,6 +87,10 @@ impl FakeScreen {
     }
     pub fn scrolls_back(mut self, s: &str) -> Self {
         self.scrolls_back = Some(s.into());
+        self
+    }
+    pub fn coasts_to(mut self, s: &str) -> Self {
+        self.coasts_to = Some(s.into());
         self
     }
 }
@@ -128,8 +135,20 @@ pub struct FakeDevice {
     pub next_reads: Vec<bool>,
     /// And the text that one waits to see, when it is a plain text.
     pub expects: Vec<Option<String>>,
+    /// And the id that one waits to see, when it names a literal one.
+    pub expected_ids: Vec<Option<String>>,
     /// Each read shows the other of these two (bounds that come back a pixel apart).
     flicker: Option<(String, String)>,
+    /// The text drawn on the screen, as recognition finds it in a screenshot; `None`: the device
+    /// cannot recognise text (each ask is then not logged).
+    pub drawn: Option<Vec<crate::recognize::Line>>,
+    /// Where the page a scroll reached is still moving to (its screen's `coasts_to`).
+    coasting: Option<String>,
+    /// Whether a scroll's drag goes any distance, as a browser's wheel step does.
+    pub any_distance: bool,
+    /// How far one of a wheel step's finger drags goes, wherever it starts (`None`: a step goes
+    /// any distance at once).
+    pub drag_reach: Option<i32>,
 }
 
 impl Default for FakeDevice {
@@ -166,7 +185,12 @@ impl FakeDevice {
             next_types: vec![],
             next_reads: vec![],
             expects: vec![],
+            expected_ids: vec![],
             flicker: None,
+            drawn: None,
+            coasting: None,
+            any_distance: false,
+            drag_reach: None,
         }
     }
 
@@ -302,7 +326,24 @@ impl Device for FakeDevice {
             std::cmp::Ordering::Equal => None,
         };
         self.go(next);
+        self.coasting = self.screens.get(&self.current).and_then(|s| s.coasts_to.clone());
         Ok(())
+    }
+
+    fn scrolls_any_distance(&self) -> bool {
+        self.any_distance
+    }
+
+    fn wheel_drag_reach(&self, _from: (i32, i32), _down: bool) -> Option<i32> {
+        self.drag_reach
+    }
+
+    fn scroll_still(&mut self) -> Result<bool> {
+        let moved = self.coasting.take();
+        self.log.push(format!("scroll still{}", if moved.is_some() { " (moved)" } else { "" }));
+        let moved_at_all = moved.is_some();
+        self.go(moved);
+        Ok(moved_at_all)
     }
 
     fn press_key(&mut self, key: Key) -> Result<()> {
@@ -339,6 +380,10 @@ impl Device for FakeDevice {
 
     fn next_step_expects(&mut self, text: Option<&str>) {
         self.expects.push(text.map(String::from));
+    }
+
+    fn next_step_expects_id(&mut self, id: Option<&str>) {
+        self.expected_ids.push(id.map(String::from));
     }
 
     fn mark(&mut self) -> Result<()> {
@@ -420,6 +465,13 @@ impl Device for FakeDevice {
     fn screenshot(&mut self) -> Result<Vec<u8>> {
         self.log.push("screenshot".into());
         Ok(crate::image_util::solid_png(4, 8, [200, 200, 200]))
+    }
+
+    fn recognize_text(&mut self) -> Result<Option<Vec<crate::recognize::Line>>> {
+        if self.drawn.is_some() {
+            self.log.push("recognize".into());
+        }
+        Ok(self.drawn.clone())
     }
 
     fn set_orientation(&mut self, o: Orientation) -> Result<()> {

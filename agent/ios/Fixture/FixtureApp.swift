@@ -20,6 +20,10 @@ struct FixtureApp: App {
                     NavigationLink("Stubborn") { KeyboardScreen(closesOnTouch: false) }
                     NavigationLink("Middle") { MiddleButtonScreen(closesOnTouch: false) }
                     NavigationLink("Middle touch") { MiddleButtonScreen(closesOnTouch: true) }
+                    NavigationLink("Drawn") { DrawnScreen() }
+                    NavigationLink("Merged") { MergedScreen() }
+                    NavigationLink("Confetti") { ConfettiScreen() }
+                    NavigationLink("Scroll touch") { ScrollTouchScreen() }
                     NavigationLink("Web page") { WebPageScreen() }
                     AppearanceText()
                     if !link.isEmpty { Text("Opened \(link)") }
@@ -77,7 +81,7 @@ struct CounterScreen: View {
 }
 
 /// A screen that says it started at once, then keeps loading rows for two seconds: a settle
-/// held until it goes quiet waits the rows out; one for "Started" need not.
+/// held until it goes quiet waits the rows out; one for "Started" (or its id) need not.
 struct LoadingScreen: View {
     @State private var started = false
     @State private var rows: [Int] = []
@@ -93,7 +97,7 @@ struct LoadingScreen: View {
                     }
                 }
             }
-            if started { Text("Started") }
+            if started { Text("Started").accessibilityIdentifier("started") }
             ForEach(rows, id: \.self) { Text("Loaded \($0)") }
         }
         .navigationTitle("Loading")
@@ -117,7 +121,9 @@ struct KeyboardScreen: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .focused($focused)
-                    .accessibilityIdentifier("wizard-email")
+                    // Each screen's field its own id: hideKeyboard remembers per field what
+                    // closed its keyboard, and that nothing does.
+                    .accessibilityIdentifier(closesOnTouch ? "wizard-email" : "stubborn-email")
                 Color.clear
                     .frame(height: 600)
                     .contentShape(Rectangle())
@@ -129,6 +135,42 @@ struct KeyboardScreen: View {
         }
         .scrollDismissesKeyboard(.never)
         .navigationTitle(closesOnTouch ? "Wizard" : "Stubborn")
+    }
+}
+
+/// A field at the top of a long scroll view, under a line that says whether the keyboard is up
+/// (speedrun's Inputs screen: keyboardDismissMode on-drag, keyboardShouldPersistTaps handled):
+/// a drag of the view or a tap beside the field closes the keyboard. A bar over the keyboard
+/// that does not scroll takes the drag from just above it, and Return submits: only a touch
+/// beside closes it, and one that scrolls the view moves the top line.
+struct ScrollTouchScreen: View {
+    @State private var text = ""
+    @State private var submitted = 0
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Keyboard: \(focused ? "shown" : "hidden")").accessibilityIdentifier("scroll-touch-state")
+                TextField("Scroll touch field", text: $text)
+                    .onSubmit { submitted += 1 }
+                    .focused($focused)
+                    .accessibilityIdentifier("scroll-touch-field")
+                Text("Submitted \(submitted)")
+                // Beside the field: a tap here closes the keyboard (a tap does not keep the view
+                // from scrolling, as a drag gesture would).
+                Color.clear
+                    .frame(height: 1600)
+                    .contentShape(Rectangle())
+                    .onTapGesture { focused = false }
+            }
+            .padding(24)
+        }
+        .scrollDismissesKeyboard(.immediately)
+        .safeAreaInset(edge: .bottom) {
+            Color.gray.opacity(0.3).frame(height: 60)
+        }
+        .navigationTitle("Scroll touch")
     }
 }
 
@@ -200,6 +242,108 @@ struct MiddleButtonScreen: View {
     }
 }
 
+/// Text drawn only in pixels, as a canvas-rendered app (Flutter, a game) has it: the drawing is
+/// hidden from accessibility, so no element has its words. A tap on the drawing says which half
+/// it landed in, in a text the tree has.
+struct DrawnScreen: View {
+    @State private var last = "none"
+
+    var body: some View {
+        VStack(spacing: 24) {
+            GeometryReader { geo in
+                Canvas { ctx, size in
+                    ctx.draw(Text("Left word").font(.title).bold(), at: CGPoint(x: size.width * 0.25, y: 40))
+                    ctx.draw(Text("Right word").font(.title).bold(), at: CGPoint(x: size.width * 0.75, y: 40))
+                    ctx.draw(Text("Drawn only in pixels").font(.title2), at: CGPoint(x: size.width / 2, y: 120))
+                }
+                .contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { v in last = v.location.x < geo.size.width / 2 ? "left" : "right" })
+            }
+            .frame(height: 160)
+            .accessibilityHidden(true)
+            Text("Last drawn tap: \(last)").accessibilityIdentifier("drawn-tap")
+            Spacer()
+        }
+        .padding(24)
+        .navigationTitle("Drawn")
+    }
+}
+
+/// A sign-in form that is one accessibility element (React Native's accessible={true} on its
+/// container): iOS gives it one label, its texts joined ("Use tester, Email, Password, SIGN
+/// IN"), and no element of its own to the button. "SIGN IN" is drawn once more above the form,
+/// outside it, where a tap does something else.
+struct MergedScreen: View {
+    @State private var status = "Nothing tapped"
+
+    var body: some View {
+        VStack(spacing: 32) {
+            Canvas { ctx, size in
+                ctx.draw(Text("SIGN IN").font(.headline), at: CGPoint(x: size.width / 2, y: size.height / 2))
+            }
+            .frame(height: 50)
+            .contentShape(Rectangle())
+            .onTapGesture { status = "Decoy tapped" }
+            .accessibilityHidden(true)
+            // One element whose label holds its children's texts, the button's among them, and
+            // no element for any child, as a React Native view marked `accessible` shows
+            // (tam/flattened_login). SwiftUI cannot make it: with `.combine`, and with `.ignore`
+            // too, XCUITest still lists each text and the button as elements of their own
+            // (ios.yml 46090204036, 47700714712). A UIKit view that is itself the accessibility
+            // element hides its subviews, as React Native's does.
+            MergedForm { status = "Signed in" }
+                .frame(height: 180)
+            Text(status).accessibilityIdentifier("merged-status")
+            Spacer()
+        }
+        .padding(24)
+        .navigationTitle("Merged")
+    }
+}
+
+/// The Merged screen's form: a UIKit view marked as one accessibility element, so its labels and
+/// button are drawn and take touches but are no elements of their own.
+struct MergedForm: UIViewRepresentable {
+    let signIn: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(signIn: signIn) }
+
+    func makeUIView(context: Context) -> UIView {
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 16
+        for text in ["Use tester", "Email", "Password"] {
+            let label = UILabel()
+            label.text = text
+            stack.addArrangedSubview(label)
+        }
+        var config = UIButton.Configuration.borderedProminent()
+        config.title = "SIGN IN"
+        let button = UIButton(configuration: config)
+        button.addTarget(context.coordinator, action: #selector(Coordinator.tapped), for: .touchUpInside)
+        stack.addArrangedSubview(button)
+        let form = UIView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        form.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: form.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: form.centerYAnchor),
+        ])
+        form.isAccessibilityElement = true
+        form.accessibilityLabel = "Use tester, Email, Password, SIGN IN"
+        return form
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+
+    final class Coordinator: NSObject {
+        let signIn: () -> Void
+        init(signIn: @escaping () -> Void) { self.signIn = signIn }
+        @objc func tapped() { signIn() }
+    }
+}
+
 /// A web page in a WKWebView, as the benchmark's WebView scenario has one: its elements carry HTML
 /// ids (`id="coupon"`), which Android's WebView gives as resource ids and Maestro's `id:` finds.
 struct WebPageScreen: View {
@@ -235,5 +379,63 @@ struct LongList: View {
             Text("Row \(i)").accessibilityIdentifier("row-\(i)")
         }
         .navigationTitle("Long list")
+    }
+}
+
+/// A Throw button whose tap counts and throws confetti for three seconds: 40 pieces with no id
+/// or label, thrown anew every 30 ms, each an accessibility element (an Other, as React Native's
+/// views are), as the benchmark app's confetti scene.
+struct ConfettiScreen: View {
+    @State private var thrown = 0
+    @State private var until = Date.distantPast
+
+    var body: some View {
+        ZStack {
+            Pieces(until: until).allowsHitTesting(false)
+            VStack(spacing: 16) {
+                Button("Throw") {
+                    thrown += 1
+                    until = Date(timeIntervalSinceNow: 3)
+                }
+                Text("Thrown: \(thrown)")
+            }
+        }
+        .navigationTitle("Confetti")
+    }
+
+    struct Pieces: UIViewRepresentable {
+        let until: Date
+
+        func makeUIView(context: Context) -> UIView {
+            let v = UIView()
+            context.coordinator.view = v
+            context.coordinator.timer = Timer.scheduledTimer(withTimeInterval: 0.03, repeats: true) { _ in context.coordinator.tick() }
+            return v
+        }
+
+        func updateUIView(_ v: UIView, context: Context) {
+            context.coordinator.until = until
+        }
+
+        func makeCoordinator() -> Coordinator { Coordinator() }
+
+        final class Coordinator {
+            weak var view: UIView?
+            var timer: Timer?
+            var until = Date.distantPast
+            deinit { timer?.invalidate() }
+
+            func tick() {
+                guard let v = view else { return }
+                v.subviews.forEach { $0.removeFromSuperview() }
+                guard Date() < until else { return }
+                for _ in 0..<40 {
+                    let p = UIView(frame: CGRect(x: .random(in: 0...max(v.bounds.width - 8, 1)), y: .random(in: 0...max(v.bounds.height - 8, 1)), width: 8, height: 8))
+                    p.backgroundColor = [.systemRed, .systemBlue, .systemGreen, .systemYellow].randomElement()
+                    p.isAccessibilityElement = true
+                    v.addSubview(p)
+                }
+            }
+        }
     }
 }

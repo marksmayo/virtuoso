@@ -2,13 +2,20 @@
 <html lang="en"><head><meta charset="utf-8"><title>Load more</title>
 <style>body{margin:0} #feed{height:300px;overflow-y:auto} .row{height:40px}</style></head>
 <body>
-<!-- A feed that loads more 500 ms after it scrolls (as infinite_scroll's does near its end):
-     a scroll in search of an element looks again meanwhile, it does not wait for the load. -->
+<!-- A feed that loads more once it has stopped scrolling for a while (as infinite_scroll's does
+     near its end): 500 ms after its last scroll, or ?ms=N. A scroll in search of an element
+     looks again meanwhile, it does not wait for the load. It notes its last scroll (lastScrollAt,
+     the page's clock). -->
 <div id="feed"></div>
 <p id="out">Nothing yet</p>
 <script>
-const feed = document.getElementById('feed');
+const feed = document.getElementById('feed'), ms = Number(new URLSearchParams(location.search).get('ms')) || 500;
 for (let i = 0; i < 20; i++) feed.insertAdjacentHTML('beforeend', '<div class="row">Row ' + i + '</div>');
-feed.onscroll = () => setTimeout(() => { document.getElementById('out').textContent = 'Loaded' }, 500);
+let load;
+feed.onscroll = () => {
+  window.lastScrollAt = performance.now();
+  clearTimeout(load);
+  load = setTimeout(() => { document.getElementById('out').textContent = 'Loaded' }, ms);
+};
 </script>
 </body></html>

@@ -1,11 +1,12 @@
 name: web-android-bench
 
 # The web benchmark on Chrome on an Android device: a KVM-accelerated Pixel 7 emulator (API 36,
-# the Google APIs image, which has Chrome) on GitHub's Linux runners, one per group of flows,
-# every tool taking turns on the device's Chrome (virtuoso --device android, Maestro through
-# Chrome the app, Playwright's Android support, Puppeteer over adb, Selenium's and Appium's
-# chromedriver; Cypress drives no device, and e2e's engine needs browser contexts Chrome there
-# cannot make). The app is served on the runner and reached
+# the Google APIs image) on GitHub's Linux runners, one per group of flows, every tool taking
+# turns on the device's browser, Chromium's own build of the latest stable milestone by default
+# (virtuoso --device android, Playwright's Android support, Puppeteer over adb, Selenium's and
+# Appium's chromedriver, Maestro through the browser app up to Chrome 157: from 158 it sees no
+# page, and the report says why; Cypress drives no device, and e2e's engine needs browser
+# contexts Chrome there cannot make). The app is served on the runner and reached
 # from the device through adb reverse. Then one report.
 on:
   # A change to this workflow on the web branch runs it, five rounds a flow (a manual run needs
@@ -24,6 +25,15 @@ on:
       tools:
         description: "Tools to run (comma-separated); empty for all"
         default: ""
+      chromium:
+        description: "The Chromium build every tool drives: its x86_64 snapshot position (bench/ci/install-android-browser.sh; 1727419 is 158.0.8127.0); empty for the field's default, 1739839 (159.0.8154.0, the latest stable milestone); `chrome` for the image's own Chrome 133"
+        default: ""
+      diagnose:
+        description: "Non-empty: every 15 s keep the device's own screen and the window in focus (outputs/screens, memory.log), for a run that fails; not for a field's run"
+        default: ""
+      ab_base:
+        description: "A/B: a ref whose virtuoso each job runs in turn with this one's, run by run on the same emulator (virtuoso alone; read with virtuoso-bench ab)"
+        default: ""
 
 env:
   TAM_COMMIT: f4be1c456858b6c8bd4839053f5e267f75c937d8
@@ -34,7 +44,7 @@ jobs:
     outputs:
       groups: ${{ steps.plan.outputs.groups }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: plan
         run: |
           if [ -n "${{ inputs.only }}" ]; then
@@ -58,10 +68,11 @@ jobs:
         group: ${{ fromJson(needs.plan.outputs.groups) }}
     env:
       BENCH_TOOLS: ${{ inputs.tools }}
+      BENCH_DIAGNOSE: ${{ inputs.diagnose }}
       VIRTUOSO_BENCH_WEB_DEVICE: android
-      EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -feature -Vulkan -memory 4096 -noaudio -no-boot-anim -no-snapshot -no-metrics
+      EMULATOR_OPTIONS: -no-window -gpu swiftshader_indirect -memory 4096 -noaudio -no-boot-anim -no-snapshot -no-metrics
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -70,6 +81,14 @@ jobs:
         run: |
           cargo build --release -p virtuoso
           cargo build --profile harness -p virtuoso-bench
+      # A/B: the base ref's virtuoso too, built in a worktree of its own (as web-bench does).
+      - name: Build the A/B base
+        if: inputs.ab_base != ''
+        run: |
+          git fetch --no-tags origin "${{ inputs.ab_base }}"
+          git worktree add ../base FETCH_HEAD
+          (cd ../base && cargo build --release -p virtuoso)
+          echo "A/B base ${{ inputs.ab_base }}: $(git -C ../base rev-parse HEAD); PR: $(git rev-parse HEAD)"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -77,7 +96,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             bench/tools/maestro-2.12.1
@@ -85,6 +104,23 @@ jobs:
           key: web-android-bench-maestro-2.12.1-app-${{ env.TAM_COMMIT }}
       - name: Set up the tools and the app
         run: bash bench/ci/setup-web.sh
+      # The field's browser: Chromium's own x86_64 build of the latest stable milestone (the
+      # image's Chrome is 133), unless the run asks for another position or for `chrome`. Its
+      # version and package are added to the label (virtuoso-bench, from the device).
+      - name: The Chromium build
+        env:
+          CHROMIUM: ${{ inputs.chromium }}
+        run: |
+          label="on a Pixel 7 emulator (API 36, Google APIs)"
+          if [ "$CHROMIUM" = chrome ]; then
+            echo "VIRTUOSO_BENCH_BROWSER=Chrome $label" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          dir="$RUNNER_TEMP/chromium-${CHROMIUM:-default}"
+          bash bench/ci/install-android-browser.sh download "${CHROMIUM:-default}" "$dir"
+          echo "CHROMIUM_APK=$dir/ChromePublic.apk" >> "$GITHUB_ENV"
+          echo "VIRTUOSO_ANDROID_BROWSER=org.chromium.chrome" >> "$GITHUB_ENV"
+          echo "VIRTUOSO_BENCH_BROWSER=Chromium $label" >> "$GITHUB_ENV"
       - name: KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -94,29 +130,32 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           VIRTUOSO_BENCH_HOST: "GitHub ubuntu-latest runner (4 vCPU, 16 GB), Android emulator on KVM"
-          VIRTUOSO_BENCH_BROWSER: Chrome on a Pixel 7 emulator (API 36, Google APIs)
           ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
           APPIUM_HOME: /home/runner/.appium
+          # A/B: this ref's virtuoso and the base's (virtuoso-base) take turns run by run, who
+          # goes first alternating by round (run-web-android.sh).
+          VIRTUOSO_WEB_BASE_BIN: ${{ inputs.ab_base != '' && format('{0}/../base/target/release/virtuoso', github.workspace) || '' }}
         with:
           api-level: 36
           target: google_apis
           arch: x86_64
           profile: pixel_7
-          # Chrome draws with Vulkan where the device has it, and the emulator's software Vulkan
-          # takes the emulator down sooner: Vulkan off, so Chrome draws with OpenGL; room for
-          # Chrome and the tools' servers. The emulator still crashes every 4-13 min (API 35 and
+          # Vulkan on: Chromium 159's GPU process needs it, and aborted at every start with
+          # `-feature -Vulkan` (45997623615). Chrome 133 drew with OpenGL with it off, as the
+          # emulator's software Vulkan took the emulator down sooner; room for Chrome and the
+          # tools' servers. The emulator still crashes every 4-13 min (API 35 and
           # 36; SwiftShader, SwiftShader through ANGLE, the guest's own renderer; memory ample):
           # the script starts it again and reruns the round it lost.
           emulator-options: ${{ env.EMULATOR_OPTIONS }}
           disable-animations: false
-          script: bash bench/ci/run-web-android.sh "${{ matrix.group }}" "${{ inputs.iterations || '5' }}" "${{ inputs.tools }}"
+          script: bash bench/ci/run-web-android.sh "${{ matrix.group }}" "${{ inputs.iterations || '5' }}" "${{ inputs.ab_base != '' && 'virtuoso,virtuoso-base' || inputs.tools }}"
       - name: Name the results
         if: always()
         run: |
           name=$(echo "${{ matrix.group }}" | cut -d, -f1 | tr '/' '_')
           echo "RESULT_NAME=$name" >> "$GITHUB_ENV"
           [ -f results.json ] && mv results.json "results-$name.json" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: web-android-results-${{ env.RESULT_NAME }}
@@ -125,7 +164,7 @@ jobs:
       - name: Keep the emulator's crash reports
         if: always()
         run: mkdir -p outputs/emulator-crash && cp -r /tmp/android-runner/emu-crash* outputs/emulator-crash/ 2>/dev/null || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: web-android-outputs-${{ env.RESULT_NAME }}
@@ -138,12 +177,12 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: web-android-bench-report
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: web-android-results-*
           path: results
@@ -154,10 +193,16 @@ jobs:
           cargo build --profile harness -p virtuoso-bench
           target/harness/virtuoso-bench merge web-android.json results/*.json
           target/harness/virtuoso-bench report web-android.json --no-readme --out report/web-android.html
-      - uses: actions/upload-artifact@v4
+          if [ -n "${{ inputs.ab_base }}" ]; then
+            # The A/B reading: the PR build against the base, per flow and for the suite.
+            target/harness/virtuoso-bench ab web-android.json | tee report/ab-web-android.txt
+            { echo "### A/B on the emulator (base ${{ inputs.ab_base }})"; echo '```'; cat report/ab-web-android.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
         with:
           name: web-android-report
           path: |
             web-android.json
             report/web-android.html
+            report/ab-web-android.txt
           if-no-files-found: ignore

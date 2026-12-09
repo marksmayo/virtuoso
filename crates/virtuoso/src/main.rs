@@ -402,7 +402,7 @@ fn pick_devices(cli: &Cli, want: usize) -> Result<Vec<String>> {
         for d in &named {
             if let virtuoso::web::Target::Path(p) = virtuoso::web::target(d) {
                 if !Path::new(&p).is_file() {
-                    bail!("no browser at {p} (--device is chrome, a browser's path, or ws://... to attach)");
+                    bail!("no browser at {p} (--device is chrome, firefox, safari, a browser's path, or ws://... to attach)");
                 }
             }
         }
@@ -854,6 +854,9 @@ fn run_on_device(
     let mut reports = Vec::new();
     // A subflow every flow runs (a login) is parsed once on this device, not once a flow.
     let subflows = virtuoso::runner::Subflows::default();
+    // VIRTUOSO_DEBUG: each flow's start and end and the close, timed from virtuoso's start, on
+    // stderr (with a launched Firefox's own steps, the run's time outside its flows, step by step).
+    let steps = virtuoso::phases::Steps::run();
     loop {
         let Some(flow) = queue.lock().unwrap().pop_front() else { break };
         let name = virtuoso::runner::flow_name(&flow);
@@ -871,7 +874,10 @@ fn run_on_device(
             let result = {
                 let mut runner = Runner::new(dev.as_mut(), o.clone()).with_subflows(subflows.clone());
                 runner.on_step = Some(Box::new(move |s| ui2.step(shard, s)));
-                runner.run_flow(&flow)
+                steps.mark(&format!("flow began ({name})"));
+                let result = runner.run_flow(&flow);
+                steps.mark(&format!("flow ended ({name})"));
+                result
             };
             if result.status == FlowStatus::Passed || attempt >= retries {
                 break result;
@@ -898,9 +904,11 @@ fn run_on_device(
         }
     }
     let closing = std::time::Instant::now();
+    steps.mark("close began");
     let phases = dev.close();
     drop(dev);
     let closed_in = closing.elapsed();
+    steps.mark("closed");
     if timings {
         eprintln!("timing: close {} ms", closed_in.as_millis());
     }

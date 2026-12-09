@@ -28,7 +28,9 @@
   // script cannot otherwise reach): the root's mode is the page's as it asked.
   const roots = v.roots = new WeakMap(), attach = Element.prototype.attachShadow;
   Element.prototype.attachShadow = function (init) { const r = attach.call(this, init); roots.set(this, r); return r; };
-  const touch = () => { v.last = performance.now(); v.changed = true; };
+  // `seq` counts the changes; `wake` is a wait's look, waiting for the next one (see `next`).
+  v.seq = 0;
+  const touch = () => { v.last = performance.now(); v.changed = true; v.seq++; if (v.wake) v.wake(); };
   new MutationObserver(touch).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   // Input as it reaches the page starts the quiet over too: delivering a tap can take longer
   // than the quiet a settle asks for, and its effects come after it.
@@ -53,6 +55,10 @@
     look();
   });
   // Clicks as they reach the page: a phone's tap is one once Chrome has made it of the touch.
+  // Scrolls as they reach the page, its own and its boxes': a page a drag left moving (a fling
+  // Chrome on a phone keeps going) is waited for still (WebDevice::scroll_still).
+  v.scrolls = 0;
+  addEventListener('scroll', () => { v.scrolls++; }, true);
   v.clicks = 0;
   addEventListener('click', () => { v.clicks++; }, true);
   // Loaded is complete and drained since: a server-rendered page's scripts go on after its load,
@@ -60,8 +66,11 @@
   // until they are done. A message posted to the page waits behind the tasks already queued (a
   // scheduler's chunk of work, ~5 ms); three that come straight back, one after another, find
   // nothing queued. (Not an idle callback: the benchmark's runners were slow to call one, up to
-  // its cap, after pages that had long been ready.) At most half a second's wait.
+  // its cap, after pages that had long been ready.) At most half a second's wait. How long it
+  // took, and whether it ended at its cap, are kept for the launch line (`idleTook`, `idleCapped`).
   v.idle = false;
+  v.idleTook = null;
+  v.idleCapped = false;
   const post = MessagePort.prototype.postMessage;
   const settled = () => {
     const ch = new MessageChannel(), began = performance.now();
@@ -70,7 +79,7 @@
     ch.port1.onmessage = () => {
       const now = performance.now();
       quick = now - sent < 2 ? quick + 1 : 0;
-      if (quick >= 3 || now - began > 500) { v.idle = true; ch.port1.close(); } else ping();
+      if (quick >= 3 || now - began > 500) { v.idle = true; v.idleTook = now - began; v.idleCapped = quick < 3; ch.port1.close(); } else ping();
     };
     ping();
   };
@@ -154,9 +163,39 @@
     return id;
   };
   window.clearInterval = function (id) { v.timers.delete(id); v.intervals.delete(id); return ci.call(this, id); };
+  // A tab the page opens (window.open, a link to a new tab) is work pending for up to 5 s: a
+  // browser that tells of the tab a moment after the tap's answer (Firefox) has the settle wait
+  // for it, not end on the old page. Only a new tab: not this one, its parent or top, a frame
+  // that has the target's name, a link its handler stopped, or a popup the browser blocked.
+  const opensTab = (t) => {
+    t = String(t).trim();
+    const k = t.toLowerCase();
+    if (k === '_blank') return true;
+    if (k === '' || k === '_self' || k === '_parent' || k === '_top' || t === window.name) return false;
+    for (const f of document.querySelectorAll('iframe[name], frame[name]')) if (f.name === t) return false;
+    return true;
+  };
+  const wo = window.open;
+  window.open = function (...a) {
+    const w = wo.apply(this, a);
+    // A new tab's window is a top one of its own; with no opener (noopener) the page is handed
+    // none, though the tab opens.
+    const target = a.length > 1 && a[1] !== undefined && String(a[1]) !== '' ? a[1] : '_blank';
+    const fresh = w ? w === w.top && w !== window.top : String(a[2] || '').split(',').some((f) => /^\s*no(opener|referrer)\s*(=|$)/i.test(f)) && opensTab(target);
+    if (fresh) v.opened = performance.now();
+    return w;
+  };
+  document.addEventListener('click', (e) => {
+    const l = e.target && e.target.closest && e.target.closest('a[target][href], area[target][href]');
+    if (!l || l.hasAttribute('download') || !opensTab(l.getAttribute('target'))) return;
+    const at = v.opened = performance.now();
+    // A handler after this one can stop the link: once the click is done with, it is looked at.
+    v.after(() => { if (e.defaultPrevented && v.opened === at) v.opened = 0; });
+  }, true);
   v.state = () => {
     const now = performance.now();
     let requests = 0;
+    if (v.opened && now - v.opened < 5000) requests++;
     for (const t of v.inflight.values()) if (now - t < 1500) requests++;
     // A timer is pending until just after it is due; an interval the action started, for its
     // whole 1.5 s, however late a busy runner brings its next tick.
@@ -174,18 +213,61 @@
     // does on it come a frame later.
     if (animations < (v.anims || 0)) v.last = now;
     v.anims = animations;
-    return [now - v.last, requests, animations, v.changed, v.idle && document.readyState === 'complete'];
+    return [now - v.last, requests, animations, v.changed, v.idle && document.readyState === 'complete', v.idleTook, v.idleCapped];
+  };
+  // Whether an element shows in the visual viewport (its box there, and visible).
+  const inView = (el) => {
+    const r = el.getBoundingClientRect(), vv = window.visualViewport;
+    const left = vv ? vv.offsetLeft : 0, top = vv ? vv.offsetTop : 0, w = vv ? vv.width : innerWidth, h = vv ? vv.height : innerHeight;
+    return r.width > 0 && r.height > 0 && r.right > left && r.bottom > top && r.left < left + w && r.top < top + h &&
+      (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+  };
+  // Whether an element whose own text (its direct text, as the screen read has it) is `text`, in
+  // any case, shows. Only what is plainly so: text split by inline tags, in a shadow root or a
+  // frame, or a field's value or label, is not looked for.
+  const says = (text) => {
+    const want = text.toLowerCase(), w = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(), last = null; n; n = w.nextNode()) {
+      const el = n.parentElement;
+      if (!el || el === last) continue;
+      last = el;
+      let t = '';
+      for (const c of el.childNodes) if (c.nodeType === 3) t += c.data;
+      if (t.replace(/\s+/g, ' ').trim().toLowerCase() === want && inView(el)) return true;
+    }
+    return false;
+  };
+  // Whether an element with id `id` (its `id`, else its `data-testid`, as the screen read has it)
+  // shows.
+  const tagged = (id) => {
+    const el = document.getElementById(id);
+    if (el && inView(el)) return true;
+    for (const e of document.querySelectorAll('[data-testid="' + CSS.escape(id) + '"]')) if (!e.id && inView(e)) return true;
+    return false;
   };
   // A settle's wait, in the page: resolves with [state, still] once the page has been still
   // for `quiet` ms (nothing pending, loaded), or after `upTo` ms. Busy, it looks every `poll`
   // ms; idle, again when its quiet will be up. (The page's own setTimeout, not the one wrapped
   // above: this wait is not work of the page's.)
-  v.until = (quiet, upTo, poll) => new Promise((done) => {
+  // A wait's look, in the page: resolves once the DOM has changed since change `since` (a task
+  // on, so what changed it has finished), though no sooner than `floor` ms from now, or after
+  // `cap` ms.
+  v.next = (cap, since, floor) => new Promise((done) => {
+    const from = performance.now();
+    const t = st(() => { v.wake = null; done(); }, cap);
+    const go = () => { v.wake = null; st(() => { ct(t); v.after(done); }, Math.max(0, from + floor - performance.now())); };
+    if (v.seq !== since) go(); else v.wake = go;
+  });
+  // `text` and `id`, when given: what the next step waits to see. Idle and changed since the
+  // mark, the quiet not yet up, the wait ends once it all shows (resolving [state, true, true]):
+  // only the quiet is cut short, and the next step's own lookup still decides.
+  v.until = (quiet, upTo, poll, text, id) => new Promise((done) => {
     const end = performance.now() + upTo;
     const look = () => {
       const s = v.state(), left = end - performance.now();
       const idle = s[1] === 0 && s[2] === 0 && s[4];
       if (idle && s[0] >= quiet) return done([s, true]);
+      if (idle && s[3] && (text || id) && (!text || says(text)) && (!id || tagged(id))) return done([s, true, true]);
       if (left <= 0) return done([s, false]);
       st(look, Math.max(1, Math.min(idle ? quiet - s[0] : poll, left)));
     };

@@ -15,6 +15,9 @@ on:
       tools:
         description: "Tools to run (comma-separated); empty for all"
         default: ""
+      ab_base:
+        description: "A/B: a ref whose native Windows virtuoso each job runs in turn with this one's, run by run on the same emulator (virtuoso-windows alone; results per side as virtuoso-windows and virtuoso-base)"
+        default: ""
 
 env:
   TAM_COMMIT: f4be1c456858b6c8bd4839053f5e267f75c937d8
@@ -27,9 +30,9 @@ jobs:
     outputs:
       groups: ${{ steps.groups.outputs.groups }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Its flows folder alone: all a job reads of speedrun's repository (VIRTUOSO_BENCH_APP_FLOWS).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
           ref: v0.2.11
@@ -59,12 +62,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: apps
           key: android-apps-${{ env.TAM_COMMIT }}-${{ env.SPEEDRUN_APP }}
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: tester-army/e2e
           ref: ${{ env.TAM_COMMIT }}
@@ -83,7 +86,7 @@ jobs:
           corepack enable
           echo "store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ steps.pnpm.outputs.store }}
@@ -106,7 +109,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download bench-app -R hubastard/speedrun -p "$SPEEDRUN_APP" -O apps/speedrun-bench.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-apps
           path: apps
@@ -118,7 +121,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
@@ -133,7 +136,18 @@ jobs:
           jar=$(find target/x86_64-unknown-linux-musl -name virtuoso-agent.jar -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)
           if [ -z "$jar" ]; then echo "::error::no virtuoso-agent.jar under target/x86_64-unknown-linux-musl"; exit 1; fi
           cp "$jar" out/
-      - uses: actions/upload-artifact@v4
+      # A/B: the base ref's agent jar too (its Windows build embeds it), built in a worktree.
+      - name: Build the A/B base's agent
+        if: inputs.ab_base != ''
+        run: |
+          git fetch --no-tags origin "${{ inputs.ab_base }}"
+          git worktree add ../base FETCH_HEAD
+          (cd ../base && sh bench/ci/build-linux.sh "$OLDPWD/out/virtuoso-base")
+          jar=$(find ../base/target/x86_64-unknown-linux-musl -name virtuoso-agent.jar -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)
+          if [ -z "$jar" ]; then echo "::error::no virtuoso-agent.jar for the A/B base"; exit 1; fi
+          cp "$jar" out/virtuoso-agent-base.jar
+          rm out/virtuoso-base
+      - uses: actions/upload-artifact@v7
         with:
           name: virtuoso-linux
           path: out
@@ -143,13 +157,13 @@ jobs:
   harness:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: |
           cargo build --profile harness -p virtuoso-bench
           mkdir -p bin && cp target/harness/virtuoso-bench bin/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: harness-linux
           path: bin
@@ -162,13 +176,13 @@ jobs:
     needs: linux
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: devicelab-dev/maestro-runner
           ref: v1.1.29
           path: maestro-runner
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: virtuoso-linux
           path: linux
@@ -188,6 +202,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "the harness build failed" }
           New-Item -ItemType Directory -Force bin | Out-Null
           Copy-Item target\release\virtuoso.exe, target\harness\virtuoso-bench.exe bin
+      # A/B: the base ref's native build too, with its own agent, in a worktree of its own.
+      - name: Build the A/B base
+        if: inputs.ab_base != ''
+        shell: pwsh
+        run: |
+          git fetch --no-tags origin "${{ inputs.ab_base }}"
+          git worktree add ../base FETCH_HEAD
+          $env:VIRTUOSO_AGENT_JAR = "${{ github.workspace }}\linux\virtuoso-agent-base.jar"
+          Push-Location ../base
+          cargo build --release -p virtuoso
+          if ($LASTEXITCODE -ne 0) { throw "the A/B base's build failed" }
+          Pop-Location
+          Copy-Item ..\base\target\release\virtuoso.exe bin\virtuoso-base.exe
+          Write-Output "A/B base ${{ inputs.ab_base }}: $(git -C ../base rev-parse HEAD); PR: $(git rev-parse HEAD)"
       # maestro-runner 1.1.29 has no Windows release: built from its tag, as on the reference
       # machine.
       - name: maestro-runner for Windows
@@ -197,11 +225,11 @@ jobs:
           New-Item -ItemType Directory -Force "${{ github.workspace }}\mr" | Out-Null
           go build -ldflags "-X github.com/devicelab-dev/maestro-runner/pkg/cli.Version=1.1.29" -o "${{ github.workspace }}\mr\maestro-runner.exe" .
           if ($LASTEXITCODE -ne 0) { throw "the maestro-runner build failed" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-binaries
           path: bin
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: maestro-runner-windows
           path: mr
@@ -228,7 +256,7 @@ jobs:
       # The tools to set up (setup-windows.ps1): those of the tools input; all when empty.
       BENCH_TOOLS: ${{ inputs.tools }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The emulator first: it cold-boots for minutes, and everything below is set up while it
       # does (run-android-windows.ps1 waits for it). Its system image (~1.5 GB from sdkmanager
       # a job) from the cache, keyed on the revision sdkmanager installs now, and saved before
@@ -243,7 +271,7 @@ jobs:
         run: ./bench/ci/emulator-windows.ps1 -Step key
       - if: steps.sdk.outputs.key != ''
         id: image
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.sdk.outputs.dir }}
           key: ${{ steps.sdk.outputs.key }}
@@ -251,14 +279,14 @@ jobs:
         shell: pwsh
         run: ./bench/ci/emulator-windows.ps1 -Step install
       - if: steps.sdk.outputs.key != '' && steps.image.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ steps.sdk.outputs.dir }}
           key: ${{ steps.sdk.outputs.key }}
       - name: The emulator, booting
         shell: pwsh
         run: ./bench/ci/emulator-windows.ps1 -Step boot
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: hubastard/speedrun
           ref: v0.2.11
@@ -266,24 +294,24 @@ jobs:
           sparse-checkout: bench/app/flows
           sparse-checkout-cone-mode: true
       # Its drivers folder (MAESTRO_RUNNER_HOME); the binary comes built from windows-build.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: devicelab-dev/maestro-runner
           ref: v1.1.29
           path: maestro-runner
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: virtuoso-linux
           path: linux
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: windows-binaries
           path: target/release
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: maestro-runner-windows
           path: bench/tools
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: android-apps
           path: ${{ runner.temp }}/apps
@@ -309,7 +337,7 @@ jobs:
           additional-packages: time
       # The Linux platform-tools for adb in WSL, pinned (setup-windows.ps1), from the cache.
       - if: env.BENCH_TOOLS == '' || contains(format(',{0},', env.BENCH_TOOLS), ',virtuoso,') || contains(format(',{0},', env.BENCH_TOOLS), ',speedrun,')
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: bench/tools/platform-tools_r37.0.1-linux.zip
           key: platform-tools-linux-r37.0.1
@@ -318,7 +346,16 @@ jobs:
         run: ./bench/ci/setup-windows.ps1
       - name: Run
         shell: pwsh
-        run: ./bench/ci/run-android-windows.ps1 -Scenarios "${{ matrix.group }}" -Iterations "${{ inputs.iterations }}" -Tools "${{ inputs.tools }}"
+        # A/B: this ref's native build and the base's (virtuoso-base) take turns run by run on
+        # this emulator, the harness alternating who goes first by round.
+        run: |
+          if ("${{ inputs.ab_base }}") {
+            $env:VIRTUOSO_AB_BASE_BIN = "${{ github.workspace }}\target\release\virtuoso-base.exe"
+            $env:VIRTUOSO_AB_BASE_OF = "virtuoso-windows"   # VIRTUOSO_AB_BASE_OF=virtuoso-windows
+            ./bench/ci/run-android-windows.ps1 -Scenarios "${{ matrix.group }}" -Iterations "${{ inputs.iterations }}" -Tools "virtuoso-windows,virtuoso-base"
+          } else {
+            ./bench/ci/run-android-windows.ps1 -Scenarios "${{ matrix.group }}" -Iterations "${{ inputs.iterations }}" -Tools "${{ inputs.tools }}"
+          }
       - name: Name the results
         if: always()
         shell: bash
@@ -326,14 +363,14 @@ jobs:
           name=$(echo "${{ matrix.group }}" | tr '/,' '__' | cut -c1-60)
           echo "RESULT_NAME=$name" >> "$GITHUB_ENV"
           [ -f results.json ] && mv results.json "results-$name.json" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results-${{ env.RESULT_NAME }}
           path: results-*.json
           if-no-files-found: ignore
       # Each run's whole output, for why one failed (the results keep only its last lines).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: outputs-${{ env.RESULT_NAME }}
@@ -347,7 +384,7 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: ./bench/ci/debug-windows.ps1 -Out virtuoso-debug
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: debug-${{ env.RESULT_NAME }}
@@ -360,13 +397,13 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Merging JSON and writing a page: the harness built while the bench jobs ran.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: harness-linux
           path: target/harness
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: results-*
           path: results
@@ -376,9 +413,15 @@ jobs:
           chmod +x target/harness/virtuoso-bench
           target/harness/virtuoso-bench merge android-windows.json results/*.json
           target/harness/virtuoso-bench report android-windows.json --no-readme --out report/android-windows.html
-      - uses: actions/upload-artifact@v4
+          if [ -n "${{ inputs.ab_base }}" ]; then
+            # The A/B reading: the PR's native build against the base's, per scenario and suite.
+            target/harness/virtuoso-bench ab android-windows.json --pr virtuoso-windows | tee report/ab-android-windows.txt
+            { echo "### A/B Android, Windows runner (base ${{ inputs.ab_base }})"; echo '```'; cat report/ab-android-windows.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
         with:
           name: android-windows-report
           path: |
             android-windows.json
             report/android-windows.html
+            report/ab-android-windows.txt

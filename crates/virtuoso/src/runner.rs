@@ -27,6 +27,11 @@ pub struct RunOptions {
     /// Launches run UIKit's animations at a tenth of their length (iOS): what a run does unless
     /// `--keep-animations`, as it turns Android's animations off.
     pub fast_animations: bool,
+    /// A text selector the tree has not shown by the end of its wait is looked for in the
+    /// text drawn on the screen (`Device::recognize_text`). An absence check (assertNotVisible,
+    /// a `notVisible` wait or condition) reads the tree only. On unless VIRTUOSO_TEXT_RECOGNITION
+    /// is `0`, `off`, `false` or `no`.
+    pub text_recognition: bool,
 }
 
 impl Default for RunOptions {
@@ -40,6 +45,7 @@ impl Default for RunOptions {
             output_dir: None,
             video: false,
             fast_animations: false,
+            text_recognition: crate::recognize::enabled(std::env::var("VIRTUOSO_TEXT_RECOGNITION").ok().as_deref()),
         }
     }
 }
@@ -212,9 +218,12 @@ impl<'a> Runner<'a> {
             let next = steps.get(n + 1).map(|next| &next.cmd);
             self.dev.next_step_reads(next.is_some_and(starts_with_a_lookup));
             self.dev.next_step_types(next.is_some_and(types));
-            self.dev.next_step_expects(next.and_then(expected_text));
+            self.dev.next_step_expects(next.and_then(expected_text).as_deref());
+            self.dev.next_step_expects_id(next.and_then(expected_id).as_deref());
             let outcome = self.exec(&step.cmd, step.optional);
-            if may_change_the_app(&step.cmd) {
+            // As in Maestro, only a command that completes: one skipped by its condition, or
+            // one that failed (optional or not), leaves the window where it was.
+            if matches!(outcome, Ok(Outcome::Done)) && may_change_the_app(&step.cmd) {
                 self.last_change = Instant::now();
             }
             self.depth -= 1;
@@ -632,10 +641,13 @@ impl<'a> Runner<'a> {
                 return Ok(false);
             }
         }
-        // A zero timeout still reads the screen once.
+        // A zero timeout still reads the screen once. Only the tree is looked at: a condition
+        // mostly waits for a popup that never shows, and a recognition for each would slow
+        // every flow that has one.
         let timeout = self.opts.condition_timeout.saturating_sub(self.last_change.elapsed());
         if let Some(sel) = &c.visible {
-            if self.find_within(sel, timeout).is_err() {
+            let sel = self.expand_selector(sel)?;
+            if self.find_expanded(&sel, timeout, false, false).is_err() {
                 return Ok(false);
             }
         }
@@ -823,7 +835,9 @@ impl<'a> Runner<'a> {
         self.find_within(sel, timeout)
     }
 
-    /// Waits until nothing matches the selector.
+    /// Waits until nothing matches the selector. Only the tree is looked at, never the text
+    /// recognised in the pixels: an absence check reads the tree alone, as Maestro's does, and a
+    /// recognition would cost every such check a screenshot.
     fn wait_gone(&mut self, sel: &Selector, timeout: Duration) -> Result<()> {
         let sel = self.expand_selector(sel)?;
         let deadline = Instant::now() + timeout;
@@ -843,26 +857,67 @@ impl<'a> Runner<'a> {
 
     fn find_within(&mut self, sel: &Selector, timeout: Duration) -> Result<(ScreenTree, usize)> {
         let sel = self.expand_selector(sel)?;
-        self.find_expanded(&sel, timeout, false)
+        self.find_expanded(&sel, timeout, false, true)
     }
 
     /// `find_within` for a selector already expanded (a tapOn expands its own once). `act`: the
-    /// first look is at a screen to act on (`Device::screen_to_act_on`).
-    fn find_expanded(&mut self, sel: &Selector, timeout: Duration, act: bool) -> Result<(ScreenTree, usize)> {
+    /// first look is at a screen to act on (`Device::screen_to_act_on`). `recognize`: once the
+    /// tree has had the whole wait, the text drawn on the screen is looked in, once; and early,
+    /// once, when the tree shows the text as a whole part of a merged label and has held still
+    /// for MERGED_QUIET (the text is drawn, only merged into its container's one element: no
+    /// wait will split it out). A tree still changing may yet show the text on its own (iOS 26's
+    /// Settings as it starts): the pixels are not paid for then.
+    fn find_expanded(&mut self, sel: &Selector, timeout: Duration, act: bool, recognize: bool) -> Result<(ScreenTree, usize)> {
         let deadline = Instant::now() + timeout;
         let mut fresh_at = state_fresh_at(sel);
         let mut screen = if act { self.dev.screen_to_act_on()? } else { self.dev.screen()? };
+        let mut merged_looked = false;
+        // The tree that showed the text merged, and since when it has: the early look's quiet.
+        let mut merged_since: Option<(std::sync::Arc<[crate::screen::Element]>, Instant)> = None;
         loop {
             if let Some(&i) = select(&screen, sel).map_err(|e| anyhow!(e))?.first() {
                 return Ok((screen, i));
             }
+            if recognize && !merged_looked && !crate::recognize::merged_frames(&screen, sel).is_empty() {
+                match &merged_since {
+                    Some((held, since)) if same_elements(held, &screen.elements) => {
+                        if since.elapsed() >= MERGED_QUIET {
+                            merged_looked = true;
+                            if let Some(Ok(found)) = self.recognized(sel, &screen, recognize)? {
+                                return Ok((found, 1));
+                            }
+                        }
+                    }
+                    _ => merged_since = Some((screen.elements.clone(), Instant::now())),
+                }
+            } else {
+                merged_since = None;
+            }
             let now = Instant::now();
             if now >= deadline {
+                let drawn = match self.recognized(sel, &screen, recognize)? {
+                    Some(Ok(found)) => return Ok((found, 1)),
+                    Some(Err(seen)) => format!("\n    recognised on screen: {seen}"),
+                    None => String::new(),
+                };
                 bail!("Element not found: {}
-    on screen: {}", describe_selector(sel), on_screen(&screen));
+    on screen: {}{drawn}", describe_selector(sel), on_screen(&screen));
             }
             screen = self.look_again(screen, deadline, &mut fresh_at)?;
         }
+    }
+
+    /// The text selector `sel` looked for in the text drawn on the screen (recognised in one
+    /// screenshot), when the tree (`screen`) has no match: `Ok` with a screen of that text alone
+    /// (element 1, its frame the text's), else `Err` with what was recognised. `None` when it is
+    /// not looked for: `recognize` false, recognition turned off, a selector that is not text
+    /// alone, or a device that cannot recognise text.
+    fn recognized(&mut self, sel: &Selector, screen: &ScreenTree, recognize: bool) -> Result<Option<std::result::Result<ScreenTree, String>>> {
+        if !recognize || !self.opts.text_recognition || !crate::recognize::applies(sel) {
+            return Ok(None);
+        }
+        let Some(lines) = self.dev.recognize_text()? else { return Ok(None) };
+        Ok(Some(crate::recognize::find(&lines, screen, sel).map_err(|e| anyhow!(e))?.ok_or_else(|| crate::recognize::describe(&lines))))
     }
 
     /// A wait's next read: once the screen changes (or CHANGE_WAIT passes). A wait on a state
@@ -901,7 +956,7 @@ impl<'a> Runner<'a> {
         }
         self.settle()?;
         let timeout = self.lookup_timeout(optional);
-        self.find_expanded(expanded, timeout, true)
+        self.find_expanded(expanded, timeout, true, true)
     }
 
     /// The element's frame once it rests: a layout moving under it (a banner growing in above
@@ -965,14 +1020,17 @@ impl<'a> Runner<'a> {
             parse_point(&p, &self.dev.screen_rect()?)?
         } else {
             let timeout = self.lookup_timeout(optional);
-            let (mut screen, mut i) = self.find_expanded(&sel, timeout, true)?;
+            let (mut screen, mut i) = self.find_expanded(&sel, timeout, true, true)?;
             if crate::select::loading_cover(&screen, i).is_some() {
                 (screen, i) = self.wait_uncovered(&sel, screen, optional)?;
             }
             if crate::select::bar_cover(&screen, i).is_some() {
                 (screen, i) = self.drag_clear(&sel, screen, i, optional)?;
             }
-            if point.is_none() && self.dev.platform() == "ios" {
+            // Text recognised in the pixels, not an element of the tree: tapped where it was
+            // drawn, with no check against the tree (which never had it).
+            let drawn = &*screen.elements[i].class == crate::recognize::CLASS;
+            if point.is_none() && self.dev.platform() == "ios" && !drawn {
                 tapped = Some((screen.clone(), i, screen.elements[i].bounds));
             }
             let found = screen.elements[i].bounds;
@@ -982,7 +1040,7 @@ impl<'a> Runner<'a> {
             };
             // A single tap on a screen that has not changed since the lookup goes in the same
             // request as the check; else the element is followed until it rests.
-            let read = if !t.long_press && repeat == 1 {
+            let read = if !t.long_press && repeat == 1 && !drawn {
                 let (px, py) = at(&found)?;
                 let quiet = if matches!(self.dev.platform(), "android" | "ios") && caret_tap(&screen, i) { CARET_TAP_QUIET } else { Duration::from_millis(300) };
                 match self.dev.tap_if_unchanged_and_settle(&screen, px, py, quiet, settle_timeout)? {
@@ -995,7 +1053,7 @@ impl<'a> Runner<'a> {
             } else {
                 None
             };
-            let b = if done.is_some() { found } else { self.resting(&sel, found, read)? };
+            let b = if done.is_some() || drawn { found } else { self.resting(&sel, found, read)? };
             if let Some((_, _, bounds)) = tapped.as_mut() {
                 *bounds = b;
             }
@@ -1105,7 +1163,7 @@ impl<'a> Runner<'a> {
             let was = e;
             (screen, i) = {
                 let timeout = self.lookup_timeout(optional);
-                self.find_expanded(sel, timeout, true)?
+                self.find_expanded(sel, timeout, true, true)?
             };
             if screen.elements[i].bounds == was {
                 break; // the list moves no further
@@ -1172,14 +1230,18 @@ impl<'a> Runner<'a> {
         } else {
             let rect = self.dev.screen_rect()?;
             let dir = sw.direction.as_deref().ok_or_else(|| anyhow!("swipe needs a direction, or start and end"))?;
-            let anchor = match &sw.from {
+            let frame = match &sw.from {
                 Some(sel) => {
                     let (s, i) = self.find(sel, optional)?;
-                    Some(s.elements[i].bounds.center())
+                    Some(s.elements[i].bounds)
                 }
                 None => None,
             };
-            self.direction_points(dir, &rect, anchor)?
+            let points = self.direction_points(dir, &rect, frame.map(|f| f.center()))?;
+            if crate::ios::tracing() {
+                println!("    [swipe] {}", swipe_trace(dir, frame.as_ref(), &rect, points.0, points.1, ms));
+            }
+            points
         };
         self.act(Act::Swipe(from, to, ms, Lift::Fling))?;
         Ok(())
@@ -1244,11 +1306,14 @@ impl<'a> Runner<'a> {
         // With a wheel: the rows in the box's subtree at the last landing, and that step, to see
         // a step that went past rows no landing had (see `wheel_step`).
         let wheel = self.dev.scrolls_any_distance() && matches!(dir.as_str(), "UP" | "DOWN");
-        let mut last: Option<(std::collections::HashSet<String>, i32)> = None;
-        let mut careful = false;
+        let mut wheeling = WheelSteps::default();
         let mut flings = true;
+        // The first look decides whether to scroll, and where: a look to act on, as a tap's.
+        let mut first = true;
+        // Whether this scroll has moved the page since it was last waited for still.
+        let mut scrolled = false;
         loop {
-            let mut screen = self.dev.screen()?;
+            let mut screen = if std::mem::take(&mut first) { self.dev.screen_to_act_on()? } else { self.dev.screen()? };
             let matches = select(&screen, &sel).map_err(|e| anyhow!(e))?;
             let mut found = shown_of(&screen, &matches);
             let there = if found.is_some() {
@@ -1266,6 +1331,11 @@ impl<'a> Runner<'a> {
                 found = shown(&screen)?;
             }
             let rect = screen.screen_rect();
+            if found.is_some() && std::mem::take(&mut scrolled) && self.dev.scroll_still()? {
+                // Seen passing (Chrome on a phone kept the page moving after the drag, and a tap
+                // there only stopped it): looked for again where the page came to rest.
+                continue;
+            }
             if let Some(i) = found {
                 if s.center_element {
                     let (_, cy) = screen.elements[i].bounds.center();
@@ -1351,7 +1421,12 @@ impl<'a> Runner<'a> {
                         .filter(|&r| r < b.height())
                         .max()
                         .unwrap_or(0);
-                    let edge = ((tallest + 4).clamp(b.height() / 10, b.height() / 5) + 1) / 2;
+                    let edge_of = |r: Rect| ((tallest + 4).clamp(r.height() / 10, r.height() / 5) + 1) / 2;
+                    // On iOS, the whole box reaches what floats over its ends (Tester Army's
+                    // sticky footer): a drag that starts or ends on it goes to it, and the list
+                    // does not move. The drag keeps clear of it.
+                    let b = if ios { free_of_overlays(&screen, k, b, cx, edge_of) } else { b };
+                    let edge = edge_of(b);
                     return Some(if down { ((cx, b.bottom - edge), (cx, b.top + edge)) } else { ((cx, b.top + edge), (cx, b.bottom - edge)) });
                 }
                 // Elsewhere 70% of the box.
@@ -1377,14 +1452,16 @@ impl<'a> Runner<'a> {
             let end = if matches!(dir.as_str(), "UP" | "DOWN") { Lift::Cancel } else { Lift::Still };
             let quiet = self.dev.scroll_quiet();
             if wheel {
-                if let Some(step) = self.wheel_step(&screen, &sel, dir == "DOWN", &mut last, &mut careful) {
+                if let Some(step) = self.wheel_step(&screen, &sel, dir == "DOWN", &mut wheeling) {
                     // A wheel's delta is all that counts: from the box's middle, as far as the step.
                     let (x, y) = step.0;
                     self.dev.act_and_settle(Act::Swipe((x, y), (x, y - step.1), SCROLL_DRAG_MS, end), quiet, self.opts.settle_timeout)?;
+                    scrolled = true;
                     continue;
                 }
             }
             self.dev.act_and_settle(Act::Swipe(from, to, SCROLL_DRAG_MS, end), quiet, self.opts.settle_timeout)?;
+            scrolled = true;
         }
     }
 
@@ -1397,9 +1474,10 @@ impl<'a> Runner<'a> {
     /// drawn: as far as the page lets a scroll go and see everything. A target the page holds
     /// below or above the box is one exact step away. A landing with no row in common with the
     /// last one went past rows no landing had (a list that keeps fewer rows behind the scroll
-    /// than it did): the scroll goes back half that step, and from then on steps by the box
-    /// alone.
-    fn wheel_step(&mut self, screen: &ScreenTree, sel: &Selector, down: bool, last: &mut Option<(std::collections::HashSet<String>, i32)>, careful: &mut bool) -> Option<((i32, i32), i32)> {
+    /// than it did): the scroll goes back half that step, and from then on steps no further than
+    /// the longest step that landed with rows in common (the box alone, if none did, or if one
+    /// that long went past rows too).
+    fn wheel_step(&mut self, screen: &ScreenTree, sel: &Selector, down: bool, w: &mut WheelSteps) -> Option<((i32, i32), i32)> {
         let rect = screen.screen_rect();
         let (cx, cy) = (rect.width() / 2, rect.height() / 2);
         let (k, b) = screen
@@ -1416,12 +1494,17 @@ impl<'a> Runner<'a> {
             .collect();
         let at = (b.center().0, b.center().1);
         let texts: std::collections::HashSet<String> = rows.iter().map(|&j| screen.elements[j].text.clone()).filter(|t| !t.is_empty()).collect();
-        if let Some((seen, step)) = last.take() {
+        let tallest = rows.iter().map(|&j| screen.elements[j].bounds.height()).max().unwrap_or(0);
+        let floor = (b.height() - tallest - 4).max(b.height() / 2);
+        if let Some((seen, step, sized)) = w.last.take() {
             if !seen.is_empty() && !texts.is_empty() && seen.is_disjoint(&texts) {
-                *careful = true;
+                w.went_past(step.abs(), floor);
                 let back = -step / 2;
-                *last = Some((texts, back));
+                w.last = Some((texts, back, false));
                 return Some((at, back));
+            }
+            if sized {
+                w.landed(step.abs());
             }
         }
         // A target the page holds outside the box, either side (a step can land past it: it was
@@ -1432,17 +1515,74 @@ impl<'a> Runner<'a> {
         let named = rows.iter().find(|&&t| plain && crate::select::names_match(&screen.elements[t], sel)).map(|&t| screen.elements[t].bounds);
         let out_of_box = named.filter(|tb| tb.bottom > b.bottom || tb.top < b.top);
         if let Some(step) = out_of_box.map(|tb| tb.center().1 - b.center().1).filter(|&s| s != 0) {
-            *last = Some((texts, step));
+            w.last = Some((texts, step, false));
             return Some((at, step));
         }
-        let tallest = rows.iter().map(|&j| screen.elements[j].bounds.height()).max().unwrap_or(0);
         let below = rows.iter().map(|&j| screen.elements[j].bounds.bottom).max().unwrap_or(b.bottom).max(b.bottom) - b.bottom;
         let above = b.top - rows.iter().map(|&j| screen.elements[j].bounds.top).min().unwrap_or(b.top).min(b.top);
-        let kept = if *careful { 0 } else { below + above };
-        let step = (b.height() + kept - tallest - 4).max(b.height() / 2);
+        let step = w.step((b.height() + below + above - tallest - 4).max(b.height() / 2), floor);
+        // On a device that drags its wheel steps (Chrome on a phone), a step whose last drag
+        // would be a part of one goes as far as its whole drags, when that is still the box alone
+        // or more: a drag fewer, and every row still passes through the box (see `floor`).
+        let step = self.dev.wheel_drag_reach(at, down).map_or(step, |reach| whole_drags(step, reach, floor));
         let step = if down { step } else { -step };
-        *last = Some((texts, step));
+        w.last = Some((texts, step, true));
         Some((at, step))
+    }
+}
+
+/// A wheel step `step` long, taken as finger drags of `reach` at most: as far as its whole drags
+/// when its last would be a part of one and they go `floor` (the box alone) or more, else as it
+/// is. Only ever shorter.
+fn whole_drags(step: i32, reach: i32, floor: i32) -> i32 {
+    if reach <= 0 {
+        return step;
+    }
+    let whole = step / reach * reach;
+    if whole >= floor && whole < step { whole } else { step }
+}
+
+/// What a scroll's wheel steps learned: the last landing's rows and step (and whether that step
+/// was sized by the rows kept, not a step back or to a named target), and how far a step may go.
+#[derive(Default)]
+pub struct WheelSteps {
+    last: Option<(std::collections::HashSet<String>, i32, bool)>,
+    /// The longest sized step that landed with rows in common with the one before.
+    longest: i32,
+    /// Since a step went past rows: no step longer (0: the box alone).
+    cap: Option<i32>,
+    /// Whether a sized step landed since the last that went past rows.
+    landed_since: bool,
+}
+
+impl WheelSteps {
+    /// A sized step `step` long landed with rows in common.
+    pub fn landed(&mut self, step: i32) {
+        self.longest = self.longest.max(step);
+        self.landed_since = true;
+    }
+
+    /// A step `step` long went past rows no landing had (`floor`: the box alone). The first
+    /// time, no step longer than the longest that landed, if shorter. After that, when steps
+    /// landed in between, halfway from the cap to the box (a list that keeps a row or two fewer
+    /// now and then). With none landed since the last (two in a row), or none ever: the box alone.
+    pub fn went_past(&mut self, step: i32, floor: i32) {
+        self.cap = Some(match self.cap {
+            _ if !self.landed_since => 0,
+            None if self.longest < step => self.longest,
+            Some(cap) if cap > floor => (cap + floor) / 2,
+            _ => 0,
+        });
+        self.landed_since = false;
+    }
+
+    /// The step to take: `full` (the box and the rows kept), no longer than the cap, and never
+    /// shorter than `floor` (the box alone).
+    pub fn step(&self, full: i32, floor: i32) -> i32 {
+        match self.cap {
+            None => full,
+            Some(cap) => full.min(cap).max(floor),
+        }
     }
 }
 
@@ -1490,6 +1630,22 @@ fn on_screen(screen: &ScreenTree) -> String {
 
 /// Maestro caps retry's maxRetries at 3.
 const MAX_RETRIES: u32 = 3;
+
+/// For VIRTUOSO_IOS_TRACE: a swipe in a direction, from the element's frame if it starts on one,
+/// its start and end points, the screen and its length; and whether it ends on an edge of the
+/// screen, where the system's own gestures start.
+pub fn swipe_trace(dir: &str, frame: Option<&Rect>, screen: &Rect, from: (i32, i32), to: (i32, i32), ms: u64) -> String {
+    let on = frame.map(|f| format!(" from {f}")).unwrap_or_default();
+    let (w, h) = (screen.width(), screen.height());
+    let edge = match to {
+        (x, _) if x >= w => " (ends on the right edge)",
+        (x, _) if x <= 0 => " (ends on the left edge)",
+        (_, y) if y <= 0 => " (ends on the top edge)",
+        (_, y) if y >= h => " (ends on the bottom edge)",
+        _ => "",
+    };
+    format!("swipe {}{on} ({},{}) -> ({},{}) on {w}x{h}, {ms} ms{edge}", dir.to_ascii_uppercase(), from.0, from.1, to.0, to.1)
+}
 
 /// "x,y" in pixels or "x%,y%" of `within` (the screen, or an element when there is a selector).
 pub fn parse_point(p: &str, within: &Rect) -> Result<(i32, i32)> {
@@ -1595,6 +1751,17 @@ const CHANGE_WAIT: Duration = Duration::from_millis(200);
 /// cache: a whole tree each, so not on every look.
 const STATE_FRESH_READ: Duration = Duration::from_secs(1);
 
+/// How long a tree showing a text only inside a merged label holds still before the text is
+/// looked for in the pixels ahead of the wait's end: a settle's quiet (iOS 26's Settings adds
+/// rows a moment after it starts, and holds still this long once they are in).
+const MERGED_QUIET: Duration = Duration::from_millis(300);
+
+/// Whether two reads have the same elements: the same shared tree (an iOS read of a screen that
+/// did not change), or equal ones.
+fn same_elements(a: &std::sync::Arc<[crate::screen::Element]>, b: &std::sync::Arc<[crate::screen::Element]>) -> bool {
+    std::sync::Arc::ptr_eq(a, b) || a == b
+}
+
 /// When a wait on `sel` first reads past the cache: None when it asks no state.
 fn state_fresh_at(sel: &Selector) -> Option<Instant> {
     asks_state(sel).then(|| Instant::now() + STATE_FRESH_READ)
@@ -1686,15 +1853,84 @@ const REST_POLL: Duration = Duration::from_millis(15);
 /// Whether the command's first request to the device is a read of the screen for a lookup.
 /// The text the step waits to see, when it is a plain positive text lookup (no pattern, no
 /// variable, nothing else to match): a settle before it may end once the screen shows that text.
-fn expected_text(cmd: &Cmd) -> Option<&str> {
+/// A text whose every metacharacter is escaped (`Cart \(3\)`) matches one string only, so it
+/// counts, unescaped.
+fn expected_text(cmd: &Cmd) -> Option<std::borrow::Cow<'_, str>> {
     let sel = match cmd {
         Cmd::AssertVisible(sel) | Cmd::ExtendedWaitUntil { visible: Some(sel), .. } => sel,
         _ => return None,
     };
     let text = sel.text.as_deref()?;
     let plain = Selector { text: sel.text.clone(), ..Selector::default() } == *sel;
-    let literal = !text.is_empty() && !text.contains("${") && !text.chars().any(|c| ".*+?()[]{}|^$\\".contains(c));
-    (plain && literal).then_some(text)
+    if !plain || text.is_empty() || text.contains("${") {
+        return None;
+    }
+    unescaped_literal(text)
+}
+
+/// The id the step waits to see, when it is a positive lookup naming a literal id (escaped as a
+/// text may be), whatever else it asks for: a settle before it may end once an element with that
+/// id shows. The step's own lookup still checks its text, its state and the rest.
+fn expected_id(cmd: &Cmd) -> Option<std::borrow::Cow<'_, str>> {
+    let sel = match cmd {
+        Cmd::AssertVisible(sel) | Cmd::ExtendedWaitUntil { visible: Some(sel), .. } => sel,
+        _ => return None,
+    };
+    let id = sel.id.as_deref().filter(|id| !id.is_empty() && !id.contains("${"))?;
+    unescaped_literal(id)
+}
+
+/// The one string a regex matches when it is a literal: every metacharacter in it escaped with
+/// a backslash. None when it has a bare metacharacter or another escape (`\d`, `\n`).
+fn unescaped_literal(text: &str) -> Option<std::borrow::Cow<'_, str>> {
+    const META: &str = ".*+?()[]{}|^$\\";
+    if !text.chars().any(|c| META.contains(c)) {
+        return Some(std::borrow::Cow::Borrowed(text));
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.push(chars.next().filter(|e| META.contains(*e))?),
+            c if META.contains(c) => return None,
+            c => out.push(c),
+        }
+    }
+    Some(std::borrow::Cow::Owned(out))
+}
+
+/// List box `b` (element `k`) cut so that a drag through its middle (`cx`), whose ends are
+/// `edge_of` the box in from its top and bottom, neither starts nor ends on an element shown
+/// outside the list (not in it, not around it): one under the lower end moves the box's bottom
+/// to its top, one under the upper end its top to its bottom. Any such element, pressable or
+/// not: a footer's note or a Pressable with no role takes the drag as well as a button. Only
+/// what is under an end counts, so a list nothing covers there keeps its whole box; and not
+/// what also covers the box's middle (a window or a backdrop behind the list, not over its end).
+/// The whole box when what is left would be under half of it.
+fn free_of_overlays(screen: &ScreenTree, k: usize, b: Rect, cx: i32, edge_of: impl Fn(Rect) -> i32) -> Rect {
+    use crate::screen::VISIBLE;
+    let middle = b.center().1;
+    let outside: Vec<Rect> = (0..screen.elements.len())
+        .filter(|&j| j != k && !screen.is_ancestor(k, j) && !screen.is_ancestor(j, k) && screen.elements[j].has(VISIBLE))
+        .map(|j| screen.elements[j].bounds)
+        .filter(|o| o.area() > 0 && !o.contains(cx, middle))
+        .collect();
+    let mut r = b;
+    // A cut moves an end onto what may be another element (a footer's note above its button).
+    for _ in 0..4 {
+        let edge = edge_of(r);
+        let (upper, lower) = (r.top + edge, r.bottom - edge);
+        let bottom = outside.iter().filter(|o| o.contains(cx, lower)).map(|o| o.top).min().unwrap_or(r.bottom);
+        let top = outside.iter().filter(|o| o.contains(cx, upper)).map(|o| o.bottom).max().unwrap_or(r.top);
+        if (top, bottom) == (r.top, r.bottom) {
+            break;
+        }
+        if bottom - top < b.height() / 2 {
+            return b;
+        }
+        r = Rect { top, bottom, ..r };
+    }
+    r
 }
 
 fn starts_with_a_lookup(cmd: &Cmd) -> bool {
@@ -1711,9 +1947,10 @@ fn types(cmd: &Cmd) -> bool {
     matches!(cmd, Cmd::PressKey { .. } | Cmd::InputText { .. } | Cmd::InputRandom { .. } | Cmd::EraseText { .. })
 }
 
-/// Whether a command may change what the app shows (an `evalScript` may, through the
-/// variables later commands use). Checks, waits and containers do not: a container's own
-/// commands count one by one.
+/// Whether a command restarts an optional lookup's window: the commands Maestro counts as
+/// "mutating" (Orchestra.kt, `executeCommand`). Checks, `extendedWaitUntil`, screenshots,
+/// recordings, the clipboard, permissions and the keychain do not; `waitForAnimationToEnd` and
+/// `evalScript` do. A container's own commands count one by one.
 fn may_change_the_app(cmd: &Cmd) -> bool {
     !matches!(
         cmd,
@@ -1723,9 +1960,13 @@ fn may_change_the_app(cmd: &Cmd) -> bool {
             | Cmd::AssertScreenshot { .. }
             | Cmd::AssertDarkMode { .. }
             | Cmd::ExtendedWaitUntil { .. }
-            | Cmd::WaitForAnimationToEnd { .. }
             | Cmd::CopyTextFrom(..)
+            | Cmd::SetClipboard { .. }
+            | Cmd::SetPermissions { .. }
+            | Cmd::ClearKeychain
             | Cmd::TakeScreenshot { .. }
+            | Cmd::StartRecording { .. }
+            | Cmd::StopRecording
             | Cmd::RunFlow(..)
             | Cmd::Repeat { .. }
             | Cmd::Retry { .. }

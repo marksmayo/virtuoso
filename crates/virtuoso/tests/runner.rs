@@ -276,6 +276,18 @@ fn a_step_before_a_scroll_to_an_element_is_told_a_lookup_comes_next() {
 }
 
 #[test]
+fn a_scroll_to_an_element_first_looks_at_a_screen_to_act_on() {
+    // Its first look decides whether to scroll at all, and where: as a tap's, not a read a
+    // check made (iOS: an Apple app just launched still adding rows above the element).
+    let mut d = FakeDevice::new();
+    d.add_screen("top", FakeScreen::new(vec![node("Header", [0, 0, 100, 100])]).scrolls_to("end"));
+    d.add_screen("end", FakeScreen::new(vec![node("Footer", [0, 1000, 100, 1100])]));
+    d.show("top");
+    passes(&mut d, "- scrollUntilVisible:\n    element: Footer\n");
+    assert_eq!(d.looks_to_act_on, 1);
+}
+
+#[test]
 fn swipe_from_an_element_starts_at_its_center() {
     let mut d = app();
     passes(&mut d, "- swipe:\n    from: Sign in\n    direction: RIGHT\n");
@@ -292,6 +304,33 @@ fn scroll_until_visible_scrolls_until_the_element_shows() {
     passes(&mut d, "- scrollUntilVisible:\n    element: Footer\n");
     assert_eq!(d.log.iter().filter(|l| l.starts_with("swipe")).count(), 2, "{:?}", d.log);
     assert!(!d.log[0].ends_with("fling"), "scrolling to an element drags without flinging");
+}
+
+#[test]
+fn a_scroll_to_an_element_ends_once_the_page_has_stopped_and_the_element_is_where_it_landed() {
+    // Chrome on a phone can keep a page moving after the drag: the element was seen passing, and
+    // a tap there 115 ms later only stopped the page (web-android-bench 46172311110,
+    // control_inventory). The scroll waits until the page is still, and looks again where it moved.
+    let mut d = FakeDevice::new();
+    d.add_screen("top", FakeScreen::new(vec![node("Header", [0, 0, 100, 100])]).scrolls_to("passing"));
+    d.add_screen("passing", FakeScreen::new(vec![node("Open details", [0, 600, 200, 650])]).coasts_to("landed"));
+    d.add_screen("landed", FakeScreen::new(vec![node("Open details", [0, 300, 200, 350]).goes_to("details")]));
+    d.add_screen("details", FakeScreen::new(vec![node("Details", [0, 0, 100, 100])]));
+    d.show("top");
+    passes(&mut d, "- scrollUntilVisible:\n    element: Open details\n- tapOn: Open details\n- assertVisible: Details\n");
+    assert!(d.log.contains(&"tap 100,325".to_string()), "{:?}", d.log);
+    // Waited for once: still when it was looked at again.
+    assert_eq!(d.log, ["swipe 540,1800 -> 540,480 50ms cancel", "scroll still (moved)", "tap 100,325"]);
+}
+
+#[test]
+fn an_element_on_the_screen_from_the_start_is_not_waited_for_a_scroll_to_stop() {
+    // No scroll, nothing to wait out.
+    let mut d = FakeDevice::new();
+    d.add_screen("top", FakeScreen::new(vec![node("Footer", [0, 100, 100, 200])]));
+    d.show("top");
+    passes(&mut d, "- scrollUntilVisible:\n    element: Footer\n");
+    assert!(!d.log.iter().any(|l| l.starts_with("scroll still")), "{:?}", d.log);
 }
 
 /// An iOS list that keeps rows mounted below the screen (React Native's FlatList): row 1 on the
@@ -965,7 +1004,8 @@ fn an_ios_scroll_drags_the_whole_list_box_less_its_tallest_row() {
     use virtuoso::screen::{ENABLED, SCROLLABLE, VISIBLE};
     let mut d = FakeDevice::new();
     d.platform = "ios";
-    let mut nodes = vec![node("", [0, 200, 1080, 2200]).flags(VISIBLE | ENABLED | SCROLLABLE)];
+    // The rows in the list, as iOS's tree has them (under the scroll view).
+    let mut nodes = vec![node("", [0, 200, 1080, 2200]).depth(0).flags(VISIBLE | ENABLED | SCROLLABLE)];
     for i in 0..25 {
         nodes.push(node(&format!("Row {i}"), [0, 200 + i * 80, 1080, 280 + i * 80]).depth(1));
     }
@@ -984,6 +1024,93 @@ fn an_ios_scroll_drags_the_whole_list_box_less_its_tallest_row() {
     assert!(from < 2200 && to > 200, "inside the box: {swipe}");
     let dragged = from - to;
     assert!(dragged >= 2000 - 80 - 220, "dragged {dragged} of the box's 2000 (rows 80): {swipe}");
+}
+
+#[test]
+fn an_ios_scroll_starts_clear_of_a_footer_floating_over_the_list() {
+    // Tester Army's Sticky Chrome Target: the agreement scrolls under a footer (a note and the
+    // Continue button, a Pressable with no role) kept over the bottom of its list. A drag that
+    // started on the footer went to it, and the list never moved. The drag keeps to the part of
+    // the box nothing floats over.
+    use virtuoso::screen::{ENABLED, SCROLLABLE, VISIBLE};
+    let mut d = FakeDevice::new();
+    d.platform = "ios";
+    let mut nodes = vec![node("", [0, 260, 1080, 2400]).depth(0).flags(VISIBLE | ENABLED | SCROLLABLE)];
+    // Rows to the screen's bottom and no further: none mounted beyond it (no fling first).
+    for i in 0..18 {
+        nodes.push(node(&format!("Section {i}"), [40, 260 + i * 120, 1040, 380 + i * 120]).depth(1));
+    }
+    nodes.push(node("Accept the terms at the bottom first", [40, 2150, 1040, 2190]).depth(0));
+    nodes.push(node("Continue", [40, 2200, 1040, 2340]).id("continue-button").depth(0));
+    d.add_screen("terms", FakeScreen::new(nodes));
+    d.show("terms");
+    let _ = run(&mut d, "appId: a
+---
+- scrollUntilVisible:
+    element: Nowhere
+    timeout: 50
+");
+    let y = |p: &str| p.split(',').nth(1).unwrap().split(' ').next().unwrap().parse::<i32>().unwrap();
+    let swipes: Vec<&String> = d.log.iter().filter(|l| l.starts_with("swipe")).collect();
+    assert!(!swipes.is_empty(), "{:?}", d.log);
+    for swipe in swipes {
+        let (from, to) = swipe.strip_prefix("swipe ").unwrap().split_once(" -> ").unwrap();
+        assert!(y(from) < 2150 && y(to) < 2150, "clear of the footer: {swipe}");
+        assert!(y(from) - y(to) > 1000, "still most of the box: {swipe}");
+    }
+}
+
+#[test]
+fn an_ios_scroll_stays_clear_of_a_bar_floating_over_the_top_of_the_list() {
+    // A bar over the top of the list (a filter row kept over it) is kept clear of too: a drag
+    // up that ended on it was taken by it.
+    use virtuoso::screen::{CLICKABLE, ENABLED, SCROLLABLE, VISIBLE};
+    let mut d = FakeDevice::new();
+    d.platform = "ios";
+    let mut nodes = vec![node("", [0, 200, 1080, 2200]).depth(0).flags(VISIBLE | ENABLED | SCROLLABLE)];
+    for i in 0..25 {
+        nodes.push(node(&format!("Row {i}"), [0, 200 + i * 80, 1080, 280 + i * 80]).depth(1));
+    }
+    nodes.push(node("Filters", [0, 200, 1080, 320]).depth(0).flags(VISIBLE | ENABLED | CLICKABLE));
+    d.add_screen("list", FakeScreen::new(nodes));
+    d.show("list");
+    let _ = run(&mut d, "appId: a
+---
+- scrollUntilVisible:
+    element: Nowhere
+    direction: UP
+    timeout: 50
+");
+    let y = |p: &str| p.split(',').nth(1).unwrap().split(' ').next().unwrap().parse::<i32>().unwrap();
+    let swipe = d.log.iter().find(|l| l.starts_with("swipe")).expect("a drag");
+    let (from, to) = swipe.strip_prefix("swipe ").unwrap().split_once(" -> ").unwrap();
+    assert!(y(from) > 320 && y(to) > 320, "clear of the bar over the top: {swipe}");
+}
+
+#[test]
+fn an_ios_scroll_keeps_the_whole_box_when_what_floats_over_it_would_leave_too_little() {
+    // Bars over most of the box: what is left is too short to drag in, and the box is used whole.
+    use virtuoso::screen::{CLICKABLE, ENABLED, SCROLLABLE, VISIBLE};
+    let mut d = FakeDevice::new();
+    d.platform = "ios";
+    let mut nodes = vec![node("", [0, 200, 1080, 2200]).depth(0).flags(VISIBLE | ENABLED | SCROLLABLE)];
+    for i in 0..25 {
+        nodes.push(node(&format!("Row {i}"), [0, 200 + i * 80, 1080, 280 + i * 80]).depth(1));
+    }
+    nodes.push(node("Top", [0, 200, 1080, 790]).depth(0).flags(VISIBLE | ENABLED | CLICKABLE));
+    nodes.push(node("Bottom", [0, 1610, 1080, 2200]).depth(0).flags(VISIBLE | ENABLED | CLICKABLE));
+    d.add_screen("list", FakeScreen::new(nodes));
+    d.show("list");
+    let _ = run(&mut d, "appId: a
+---
+- scrollUntilVisible:
+    element: Nowhere
+    timeout: 50
+");
+    let swipe = d.log.iter().find(|l| l.starts_with("swipe")).expect("a drag");
+    let (from, to) = swipe.strip_prefix("swipe ").unwrap().split_once(" -> ").unwrap();
+    let y = |p: &str| p.split(',').nth(1).unwrap().split(' ').next().unwrap().parse::<i32>().unwrap();
+    assert!(y(from) - y(to) > 1000, "the whole box: {swipe}");
 }
 
 #[test]
@@ -1111,6 +1238,44 @@ fn a_check_after_a_tap_waits_the_whole_condition_timeout_again() {
     let r = Runner::new(&mut d, with_condition_timeout(300)).run_flow(&flow);
     assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
     assert!(start.elapsed() >= std::time::Duration::from_millis(550), "only {:?}", start.elapsed());
+}
+
+/// How long a check for an absent popup takes when `between` runs after a first check has
+/// used up the whole condition timeout (300 ms).
+fn a_second_check_after(between: &str) -> std::time::Duration {
+    let mut d = app();
+    let flow = parse_flow(
+        &format!("appId: a\n---\n- runFlow:\n    when:\n      visible: Cookies\n    commands:\n      - back\n{between}- runFlow:\n    when:\n      visible: Promo\n    commands:\n      - back\n"),
+        None,
+    )
+    .unwrap();
+    let r = Runner::new(&mut d, with_condition_timeout(300)).run_flow(&flow);
+    assert_eq!(r.status, FlowStatus::Passed, "{between}: {:?}", r.error);
+    // The last top-level step is the second check.
+    r.steps.iter().rev().find(|s| s.depth == 1).unwrap().duration
+}
+
+#[test]
+fn a_check_after_a_command_maestro_does_not_count_as_a_change_shares_the_window_before() {
+    // Maestro (Orchestra.kt, executeCommand) restarts an optional lookup's window only after a
+    // command whose handler returns "mutating": setPermissions, clearKeychain, setClipboard,
+    // startRecording and stopRecording return false.
+    for between in [
+        "- setPermissions:\n    permissions:\n      camera: allow\n",
+        "- clearKeychain\n",
+        "- setClipboard: hello\n",
+        "- startRecording: clip\n- stopRecording\n",
+    ] {
+        let took = a_second_check_after(between);
+        assert!(took < std::time::Duration::from_millis(150), "after {between:?} the check took {took:?}");
+    }
+}
+
+#[test]
+fn a_check_after_wait_for_animation_to_end_waits_a_fresh_window() {
+    // Maestro's waitForAnimationToEnd returns true ("mutating"), so the window starts again.
+    let took = a_second_check_after("- waitForAnimationToEnd\n");
+    assert!(took >= std::time::Duration::from_millis(250), "only {took:?}");
 }
 
 #[test]
@@ -1395,6 +1560,8 @@ fn each_command_makes_the_reads_it_makes_today() {
         assert_eq!(reads_of(d, cmds), want, "(reads, fresh, to act on, size) for {cmds:?}");
     };
     check(&mut d, "- assertVisible: Sign in\n", (1, 0, 0, 0));
+    // Already in view: the one look, a look to act on (it decides the scroll).
+    check(&mut d, "- scrollUntilVisible:\n    element: Sign in\n", (1, 0, 1, 0));
     // The lookup, then the fresh read the tap goes with (tap_if_unchanged: one request).
     check(&mut d, "- tapOn: Sign in\n", (2, 1, 1, 0));
     check(&mut d, "- assertNotVisible: Sign in\n", (1, 0, 0, 0));
@@ -1530,6 +1697,118 @@ fn a_step_is_told_the_text_the_next_step_waits_to_see() {
 }
 
 #[test]
+fn a_step_is_told_an_escaped_literal_the_next_step_waits_to_see() {
+    // A text that escapes every regex metacharacter matches one string only, as a plain text
+    // does: the settle before it may end on that string (speedrun's gestures asserts
+    // `Last swipe: LEFT \(1\)` after each swipe). A real pattern (`\$.*`, `\d+`) still gets none.
+    let mut d = FakeDevice::new();
+    d.add_screen(
+        "pad",
+        FakeScreen::new(vec![
+            node("Pad", [0, 0, 1080, 100]),
+            node("Last swipe: LEFT (1)", [0, 100, 1080, 200]),
+            node("Total $5.00", [0, 200, 1080, 300]),
+            node("42", [0, 300, 1080, 400]),
+            node(r"C:\temp", [0, 400, 1080, 500]),
+        ]),
+    );
+    d.show("pad");
+    passes(
+        &mut d,
+        r#"- tapOn: Pad
+- assertVisible: 'Last swipe: LEFT \(1\)'
+- tapOn: Pad
+- assertVisible: 'Total \$.*'
+- tapOn: Pad
+- assertVisible: '\d+'
+- tapOn: Pad
+- assertVisible: 'C:\\temp'
+"#,
+    );
+    let want: Vec<Option<String>> =
+        vec![Some("Last swipe: LEFT (1)".into()), None, None, None, None, None, Some(r"C:\temp".into()), None];
+    assert_eq!(d.expects, want);
+}
+
+#[test]
+fn a_step_is_told_no_text_when_the_next_lookup_asks_for_more_than_a_text() {
+    // A lookup with more than its text (here, enabled) may not match the first element that
+    // shows the text, so the settle before it gets no text to end on.
+    let mut d = FakeDevice::new();
+    d.add_screen("pad", FakeScreen::new(vec![node("Pad", [0, 0, 1080, 100]), node("Done", [0, 100, 1080, 200])]));
+    d.show("pad");
+    passes(
+        &mut d,
+        r#"- tapOn: Pad
+- assertVisible:
+    text: Done
+    enabled: true
+"#,
+    );
+    assert_eq!(d.expects, vec![None::<String>, None]);
+}
+
+#[test]
+fn a_step_is_told_the_id_the_next_step_waits_to_see() {
+    // Every speedrun app flow's guest tap waits for `id: tab-home` next: on iOS its settle took
+    // ~2.35 s, almost all of it waiting for the home screen to stop changing, with tab-home long
+    // there. The settle may end once an element with the id shows; the step's own lookup still
+    // checks the rest (its text, its state). An id that is a pattern or a variable tells nothing,
+    // and nor does a tap or an `assertNotVisible`.
+    let mut d = FakeDevice::new();
+    d.add_screen(
+        "home",
+        FakeScreen::new(vec![
+            node("Guest", [0, 100, 1080, 200]).id("guest"),
+            node("Home", [0, 300, 540, 400]).id("tab-home"),
+            node("Alex", [0, 500, 1080, 600]).id("profile-name"),
+            node("Total (3)", [0, 700, 1080, 800]).id("cart(3)"),
+        ]),
+    );
+    d.show("home");
+    passes(
+        &mut d,
+        r#"- tapOn:
+    id: guest
+- extendedWaitUntil:
+    visible:
+      id: tab-home
+    timeout: 10000
+- tapOn:
+    id: guest
+- assertVisible:
+    id: profile-name
+    text: Alex
+- assertVisible:
+    id: profile-.*
+- assertVisible:
+    id: profile-name
+    enabled: true
+- assertVisible:
+    id: 'cart\(3\)'
+- assertNotVisible:
+    id: gone
+- tapOn:
+    id: guest
+"#,
+    );
+    let want: Vec<Option<String>> = vec![
+        Some("tab-home".into()),
+        None,
+        Some("profile-name".into()),
+        None,
+        Some("profile-name".into()),
+        Some("cart(3)".into()),
+        None,
+        None,
+        None,
+    ];
+    assert_eq!(d.expected_ids, want);
+    // The text hint is as it was: only for a plain text.
+    assert!(d.expects.iter().all(Option::is_none), "{:?}", d.expects);
+}
+
+#[test]
 fn an_ios_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet_too() {
     // As on Android: it moves only the caret (Tester Army's onboarding taps its focused fields
     // three times, 0.2 s each of waiting for a change that never comes).
@@ -1549,4 +1828,373 @@ fn an_ios_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet_too() {
 - tapOn: Phone
 ");
     assert_eq!(d.quiets, [Duration::from_millis(100), Duration::from_millis(300)]);
+}
+
+/// Home's tree has "Sign in" only; `drawn` is the text recognition finds in its pixels.
+fn drawn_app(drawn: &[(&str, [i32; 4])]) -> FakeDevice {
+    let mut d = app();
+    d.drawn = Some(drawn.iter().map(|(t, b)| line(t, *b)).collect());
+    d
+}
+
+fn line(text: &str, b: [i32; 4]) -> virtuoso::recognize::Line {
+    virtuoso::recognize::Line { text: text.into(), bounds: virtuoso::screen::Rect { left: b[0], top: b[1], right: b[2], bottom: b[3] } }
+}
+
+#[test]
+fn a_text_drawn_only_in_pixels_is_tapped_at_its_centre_once_the_tree_lookup_has_timed_out() {
+    let mut d = drawn_app(&[("Coupon", [100, 200, 300, 240])]);
+    let start = std::time::Instant::now();
+    passes(&mut d, "- tapOn: Coupon\n");
+    assert!(start.elapsed() >= opts().lookup_timeout, "the tree had the step's whole wait first");
+    assert_eq!(d.log, ["recognize", "tap 200,220"], "one recognition, then a tap at the text's centre");
+}
+
+#[test]
+fn a_text_the_tree_has_is_never_looked_for_in_the_pixels() {
+    // Drawn elsewhere too: the tree's element is the one tapped, with no recognition.
+    let mut d = drawn_app(&[("Sign in", [0, 1000, 100, 1040])]);
+    passes(&mut d, "- tapOn: Sign in\n- assertVisible: Welcome\n");
+    assert_eq!(d.log, ["tap 200,130"]);
+}
+
+#[test]
+fn recognised_text_matches_with_the_selectors_own_rules() {
+    let mut d = drawn_app(&[("Sequence Complete", [100, 900, 500, 960])]);
+    passes(&mut d, "- assertVisible: sequence complete\n- assertVisible: \"Sequence (Done|Complete)\"\n");
+    let err = fails(&mut d, "- assertVisible: Sequence\n");
+    assert!(err.contains("Element not found: \"Sequence\""), "a part of a line is not the whole text: {err}");
+    assert!(err.contains("recognised on screen: \"Sequence Complete\""), "{err}");
+}
+
+#[test]
+fn a_part_of_a_merged_label_is_tapped_where_it_is_drawn_inside_that_element() {
+    // As the flattened login: the tree has the form as one element; "SIGN IN" is drawn in it,
+    // and once more above it.
+    let mut d = FakeDevice::new();
+    d.add_screen("form", FakeScreen::new(vec![node("Use tester, Email, Password, SIGN IN", [0, 400, 1080, 1400])]));
+    d.show("form");
+    d.drawn = Some(vec![line("SIGN IN", [100, 100, 300, 140]), line("SIGN IN", [400, 1200, 600, 1260])]);
+    passes(&mut d, "- tapOn: SIGN IN\n");
+    assert_eq!(d.log, ["recognize", "tap 500,1230"]);
+}
+
+/// `cmds` run with a lookup's wait of `wait`: long enough for a merged label to hold still
+/// (the runner's MERGED_QUIET) well before its end.
+fn run_waiting(d: &mut FakeDevice, cmds: &str, wait: Duration) -> virtuoso::runner::FlowResult {
+    let flow = parse_flow(&format!("appId: com.app\n---\n{cmds}"), None).unwrap();
+    Runner::new(d, RunOptions { lookup_timeout: wait, ..opts() }).run_flow(&flow)
+}
+
+#[test]
+fn a_part_of_a_merged_label_is_recognised_once_it_holds_still_not_after_the_whole_wait() {
+    // The tree shows "SIGN IN" as a whole part of the form's one label, and holds still: the
+    // text is drawn and merged, not still loading, so the pixels are read well before the wait
+    // ends. In the flattened login each such step waited the whole 17 s first.
+    let mut d = FakeDevice::new();
+    d.add_screen("form", FakeScreen::new(vec![node("Use tester, Email, Password, SIGN IN", [0, 400, 1080, 1400])]));
+    d.show("form");
+    d.drawn = Some(vec![line("SIGN IN", [400, 1200, 600, 1260])]);
+    let wait = Duration::from_secs(3);
+    let start = std::time::Instant::now();
+    let r = run_waiting(&mut d, "- tapOn: SIGN IN\n", wait);
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    assert!(start.elapsed() < wait / 2, "recognised early: {:?}", start.elapsed());
+    assert_eq!(d.log, ["recognize", "tap 500,1230"]);
+}
+
+#[test]
+fn a_merged_part_the_pixels_do_not_show_yet_is_waited_for_and_looked_for_again_at_the_end() {
+    // Merged in the tree but not recognised (drawn later, or Vision misses it): the early look
+    // does not end the wait; the tree has its whole wait, and the pixels one more look at its end.
+    let mut d = FakeDevice::new();
+    d.add_screen("form", FakeScreen::new(vec![node("Use tester, Email, Password, SIGN IN", [0, 400, 1080, 1400])]));
+    d.show("form");
+    d.drawn = Some(vec![line("Email", [400, 600, 600, 660])]);
+    let wait = Duration::from_secs(1);
+    let start = std::time::Instant::now();
+    let r = run_waiting(&mut d, "- tapOn: SIGN IN\n", wait);
+    assert_eq!(r.status, FlowStatus::Failed);
+    let err = r.error.unwrap();
+    assert!(start.elapsed() >= wait, "{:?}", start.elapsed());
+    assert!(err.contains("recognised on screen: \"Email\""), "{err}");
+    assert_eq!(d.log, ["recognize", "recognize"], "once early, once at the end");
+}
+
+#[test]
+fn a_merged_label_the_tree_splits_a_moment_later_costs_no_recognition() {
+    // iOS 26's Settings as it starts: a read shows "General" only inside a merged label, and
+    // the next reads show it as a row of its own. The early look in the pixels waits for the
+    // merged label to hold still, so the tree finds it first and no recognition is paid for
+    // (each costs a screenshot and a Vision pass, ~0.5 s on CI).
+    let mut d = FakeDevice::new();
+    d.add_screen("starting", FakeScreen::new(vec![node("General, Accessibility, Camera", [0, 400, 1080, 1400])]));
+    d.add_screen("rows", FakeScreen::new(vec![node("General", [0, 400, 1080, 500]), node("Accessibility", [0, 500, 1080, 600])]));
+    d.show("starting");
+    d.show_after_reads("rows", 3);
+    d.drawn = Some(vec![line("General", [40, 420, 300, 480])]);
+    passes(&mut d, "- assertVisible: General\n");
+    assert!(d.log.is_empty(), "the tree found it; no recognition: {:?}", d.log);
+}
+
+#[test]
+fn a_merged_label_that_keeps_changing_is_looked_for_in_the_pixels_only_at_the_end_of_the_wait() {
+    // The tree never holds still with the text merged: no early look, the tree has its whole
+    // wait, then the pixels their one look as before.
+    let mut d = FakeDevice::new();
+    d.add_screen("a", FakeScreen::new(vec![node("Use tester, Email, Password, SIGN IN", [0, 400, 1080, 1400])]));
+    d.add_screen("b", FakeScreen::new(vec![node("Use tester, Email, Password, SIGN IN", [0, 401, 1080, 1401])]));
+    d.flicker("a", "b");
+    d.drawn = Some(vec![line("SIGN IN", [400, 1200, 600, 1260])]);
+    let start = std::time::Instant::now();
+    passes(&mut d, "- assertVisible: SIGN IN\n");
+    assert!(start.elapsed() >= opts().lookup_timeout, "not before the wait's end: {:?}", start.elapsed());
+    assert_eq!(d.log, ["recognize"], "one look, at the end");
+}
+
+#[test]
+fn a_recognised_text_can_be_copied() {
+    let mut d = drawn_app(&[("TA-BENCH-50", [100, 200, 300, 240])]);
+    passes(&mut d, "- copyTextFrom: \"TA-BENCH-[0-9]+\"\n- inputText: ${maestro.copiedText}\n");
+    assert_eq!(d.log, ["recognize", "text TA-BENCH-50"]);
+}
+
+#[test]
+fn an_absence_check_looks_only_in_the_tree_never_in_the_pixels() {
+    // The tree has no "pad: none" but the screen draws it: an absence check agrees it is gone,
+    // as Maestro's (which reads the tree alone) does, with no recognition. Recognition is for
+    // positive lookups only; on a negative check it cost each assertNotVisible a screenshot.
+    let mut d = drawn_app(&[("pad: none", [100, 200, 300, 240])]);
+    passes(&mut d, "- assertNotVisible: \"pad: none\"\n- extendedWaitUntil:\n    notVisible: \"pad: none\"\n    timeout: 200\n- runFlow:\n    when:\n      notVisible: \"pad: none\"\n    commands:\n      - back\n");
+    assert_eq!(d.log, ["key Back"], "no recognition for any absence check");
+}
+
+#[test]
+fn an_element_still_in_the_tree_fails_assert_not_visible_without_a_recognition() {
+    let mut d = drawn_app(&[]);
+    let err = fails(&mut d, "- assertNotVisible: Sign in\n");
+    assert!(err.contains("\"Sign in\" is still visible"), "{err}");
+    assert!(d.log.is_empty(), "{:?}", d.log);
+}
+
+#[test]
+fn a_condition_looks_only_in_the_tree() {
+    // A `when:` waits for popups that mostly never show: no recognition for each.
+    let mut d = drawn_app(&[("Allow", [100, 200, 300, 240])]);
+    passes(&mut d, "- runFlow:\n    when:\n      visible: Allow\n    commands:\n      - tapOn: Sign in\n- runFlow:\n    when:\n      notVisible: Allow\n    commands:\n      - back\n");
+    assert_eq!(d.log, ["key Back"]);
+}
+
+#[test]
+fn a_selector_recognition_cannot_see_fails_as_before() {
+    let mut d = drawn_app(&[("Coupon", [100, 200, 300, 240])]);
+    let err = fails(&mut d, "- tapOn:\n    id: coupon\n");
+    assert!(!err.contains("recognised"), "{err}");
+    fails(&mut d, "- tapOn:\n    text: Coupon\n    enabled: true\n");
+    fails(&mut d, "- tapOn:\n    text: Coupon\n    below: Sign in\n");
+    assert!(d.log.is_empty(), "{:?}", d.log);
+}
+
+#[test]
+fn text_recognition_turned_off_leaves_lookups_to_the_tree() {
+    let mut d = drawn_app(&[("Coupon", [100, 200, 300, 240])]);
+    let off = || RunOptions { text_recognition: false, ..opts() };
+    let r = Runner::new(&mut d, off()).run_flow(&parse_flow("appId: com.app\n---\n- tapOn: Coupon\n", None).unwrap());
+    assert_eq!(r.status, FlowStatus::Failed);
+    let r = Runner::new(&mut d, off()).run_flow(&parse_flow("appId: com.app\n---\n- assertNotVisible: Coupon\n", None).unwrap());
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    assert!(d.log.is_empty(), "{:?}", d.log);
+}
+
+#[test]
+fn a_device_that_cannot_recognise_text_fails_the_lookup_as_before() {
+    let mut d = app();
+    let err = fails(&mut d, "- tapOn: Coupon\n");
+    assert!(err.contains("Element not found: \"Coupon\"") && !err.contains("recognised"), "{err}");
+    passes(&mut d, "- assertNotVisible: Coupon\n");
+}
+
+#[test]
+fn after_a_wheel_step_went_past_rows_the_steps_go_as_far_as_the_longest_that_landed() {
+    // On the Pixel 7 emulator a scroll stepped 645, 824 and 860 px, went back once, and then
+    // took 337 steps of the box alone (440 px): the steps go as far as 824 px, the longest that
+    // landed with rows in common.
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    assert_eq!(w.step(860, 440), 860, "nothing went past yet: the box and the rows kept");
+    w.landed(645);
+    w.landed(824);
+    w.went_past(860, 440);
+    assert_eq!(w.step(860, 440), 824);
+    assert_eq!(w.step(700, 440), 700, "a shorter full step is taken as it is");
+    // Straight after, before any step landed, a step that long went past rows too: two in a row,
+    // the box alone from then on.
+    w.went_past(824, 440);
+    assert_eq!(w.step(860, 440), 440);
+}
+
+#[test]
+fn a_capped_wheel_step_that_went_past_rows_after_others_landed_halves_toward_the_box() {
+    // The emulator's list kept 60 rows at one landing and 62 at the next: 824 px landed 11 times,
+    // then went past rows once, and the box alone (440 px) took the other 318 steps. Halfway
+    // between instead; the box alone only after two in a row.
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    w.landed(824);
+    w.went_past(860, 440);
+    for _ in 0..11 {
+        w.landed(824);
+    }
+    w.went_past(824, 440);
+    assert_eq!(w.step(860, 440), 632);
+    w.landed(632);
+    w.went_past(632, 440);
+    assert_eq!(w.step(860, 440), 536, "after a landing, halfway again");
+    w.went_past(536, 440);
+    assert_eq!(w.step(860, 440), 440, "two in a row: the box alone");
+}
+
+/// A browser on a 1080 x 1300 screen whose wheel steps go as far as asked (`reach`: each a finger
+/// drag that far at most), over a 500 px box (y 400..900, middle 650) of 40 px rows from its top
+/// to `rows_end`, which the page keeps below the box: a step of the box and the rows below it,
+/// less the tallest row and 4 px; never less than the box alone (456 px). It scrolls to "past",
+/// rows none of which it had. The swipes of a scroll to a row it never finds.
+fn wheel_swipes(reach: Option<i32>, rows_end: i32) -> Vec<String> {
+    use virtuoso::screen::{ENABLED, SCROLLABLE, VISIBLE};
+    let mut d = FakeDevice::new();
+    d.platform = "web";
+    d.height = 1300;
+    d.any_distance = true;
+    d.drag_reach = reach;
+    let rows = |name: &str| {
+        let mut nodes = vec![node("", [0, 400, 1080, 900]).flags(VISIBLE | ENABLED | SCROLLABLE)];
+        nodes.extend((0..(rows_end - 400) / 40).map(|i| node(&format!("{name} {i}"), [0, 400 + i * 40, 1080, 440 + i * 40]).depth(2)));
+        nodes
+    };
+    d.add_screen("table", FakeScreen::new(rows("Row")).scrolls_to("past"));
+    d.add_screen("past", FakeScreen::new(rows("Past")));
+    d.show("table");
+    let r = run(&mut d, "appId: a
+---
+- scrollUntilVisible:
+    element: Nowhere
+    timeout: 50
+");
+    assert_eq!(r.status, FlowStatus::Failed);
+    d.log.iter().filter(|l| l.starts_with("swipe")).take(2).cloned().collect()
+}
+
+#[test]
+fn a_device_that_drags_its_wheel_steps_takes_each_in_whole_drags_when_the_step_allows_it() {
+    // Chrome on a phone drags a wheel step from the box's middle, each drag as far as the room to
+    // the screen's edge: 956 px at 400 a drag is two whole drags and a part. 800 px is two, and
+    // still more than the box alone, so no row goes by unseen.
+    let swipes = wheel_swipes(Some(400), 1400);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,-150 50ms cancel");
+}
+
+#[test]
+fn a_wheel_step_shortened_to_whole_drags_is_the_step_a_scroll_goes_back_half_of() {
+    // The step taken (800 px, not 956) is the one a landing with no row in common goes back
+    // half of, and the one later steps are measured against.
+    let swipes = wheel_swipes(Some(400), 1400);
+    assert_eq!(swipes[1], "swipe 540,650 -> 540,1050 50ms cancel");
+}
+
+#[test]
+fn a_wheel_step_is_never_shortened_to_whole_drags_below_the_box_alone() {
+    // 476 px at 300 a drag: one whole drag (300 px) is less than the box alone (456 px), and a
+    // step that short could go past a row: the step stays as it is.
+    let swipes = wheel_swipes(Some(300), 920);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,174 50ms cancel");
+}
+
+#[test]
+fn a_device_without_a_drag_reach_keeps_its_wheel_steps_as_they_are() {
+    let swipes = wheel_swipes(None, 1400);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,-306 50ms cancel");
+    assert_eq!(swipes[1], "swipe 540,650 -> 540,1128 50ms cancel");
+}
+
+#[test]
+fn a_wheel_step_within_one_drag_is_taken_as_it_is() {
+    let swipes = wheel_swipes(Some(1000), 1400);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,-306 50ms cancel");
+}
+
+#[test]
+fn a_wheel_step_already_in_whole_drags_is_taken_as_it_is() {
+    // 956 px at 478 a drag: two whole drags, none of them a part.
+    let swipes = wheel_swipes(Some(478), 1400);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,-306 50ms cancel");
+}
+
+#[test]
+fn a_device_whose_drag_has_no_room_keeps_its_wheel_steps_as_they_are() {
+    let swipes = wheel_swipes(Some(0), 1400);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,-306 50ms cancel");
+}
+
+#[test]
+fn a_first_wheel_step_that_went_past_rows_leaves_the_box_alone() {
+    use virtuoso::runner::WheelSteps;
+    let mut w = WheelSteps::default();
+    w.went_past(860, 440);
+    assert_eq!(w.step(860, 440), 440, "no step landed: the box alone");
+}
+
+#[test]
+fn a_swipe_from_an_element_is_traced_with_its_frame_points_and_screen() {
+    // tam/control_inventory: a RIGHT swipe from the swipe pad left the example list on screen
+    // in every iOS run, and nothing said where the touch started or ended. The trace names the
+    // element's frame, the start and end points, the screen and the length.
+    use virtuoso::screen::Rect;
+    let pad = Rect { left: 16, top: 700, right: 386, bottom: 780 };
+    let screen = Rect { left: 0, top: 0, right: 402, bottom: 874 };
+    let line = virtuoso::runner::swipe_trace("RIGHT", Some(&pad), &screen, (201, 740), (402, 740), 400);
+    assert_eq!(line, "swipe RIGHT from [16,700][386,780] (201,740) -> (402,740) on 402x874, 400 ms (ends on the right edge)");
+    let line = virtuoso::runner::swipe_trace("UP", None, &screen, (201, 437), (201, 87), 400);
+    assert_eq!(line, "swipe UP (201,437) -> (201,87) on 402x874, 400 ms");
+    let ends = |to| virtuoso::runner::swipe_trace("x", Some(&pad), &screen, (201, 740), to, 400);
+    assert!(ends((0, 740)).ends_with("(ends on the left edge)"));
+    assert!(ends((201, 0)).ends_with("(ends on the top edge)"));
+    assert!(ends((201, 874)).ends_with("(ends on the bottom edge)"));
+}
+
+/// How long a check for an absent popup takes when `between` runs after a first check that
+/// used up the whole condition timeout (300 ms), and the flow's result.
+fn the_check_after(between: &str) -> (FlowStatus, std::time::Duration) {
+    let mut d = app();
+    let flow = parse_flow(
+        &format!("appId: a\n---\n- runFlow:\n    when:\n      visible: Cookies\n    commands:\n      - back\n{between}- runFlow:\n    when:\n      visible: Promo\n    commands:\n      - back\n"),
+        None,
+    )
+    .unwrap();
+    let r = Runner::new(&mut d, with_condition_timeout(300)).run_flow(&flow);
+    // The last top-level step is the second check.
+    (r.status, r.steps.iter().rev().find(|s| s.depth == 1).unwrap().duration)
+}
+
+#[test]
+fn a_command_skipped_by_its_when_does_not_restart_the_window() {
+    // Maestro (Orchestra.kt, executeCommand) sets timeMsOfLastInteraction only when a command's
+    // handler returns; a skipped command throws CommandSkipped first.
+    let (status, took) = the_check_after("- runScript:\n    file: never.js\n    when:\n      true: ${false}\n");
+    assert_eq!(status, FlowStatus::Passed);
+    assert!(took < std::time::Duration::from_millis(150), "the check took {took:?}");
+}
+
+#[test]
+fn an_optional_command_that_fails_does_not_restart_the_window() {
+    // A failed command throws before Maestro sets timeMsOfLastInteraction, optional or not.
+    let (status, took) = the_check_after("- tapOn:\n    text: Missing\n    optional: true\n");
+    assert_eq!(status, FlowStatus::Passed);
+    assert!(took < std::time::Duration::from_millis(150), "the check took {took:?}");
+}
+
+#[test]
+fn a_mutating_command_that_completes_restarts_the_window() {
+    let (status, took) = the_check_after("- back\n");
+    assert_eq!(status, FlowStatus::Passed);
+    assert!(took >= std::time::Duration::from_millis(250), "only {took:?}");
 }

@@ -187,6 +187,11 @@ pub trait Device {
     /// The text the next step waits to see (a plain `assertVisible` or `extendedWaitUntil`): a
     /// settle may end once the screen shows it.
     fn next_step_expects(&mut self, _text: Option<&str>) {}
+    /// The id the next step waits to see (an `assertVisible` or `extendedWaitUntil` naming a
+    /// literal id, whatever else it asks for): a settle may end once an element with that id
+    /// shows, and the step's own lookup checks the rest. A device whose settle cannot look for
+    /// an id leaves it.
+    fn next_step_expects_id(&mut self, _id: Option<&str>) {}
     /// `tap_if_unchanged`, and once tapped the settle after it: `Ok` with the settle's outcome,
     /// else `Err` with the screen as it is now, untapped. A device that can send the check, the
     /// tap and the settle as one request does.
@@ -257,8 +262,21 @@ pub trait Device {
     fn scrolls_any_distance(&self) -> bool {
         false
     }
+    /// On a device that takes a scroll's wheel step as finger drags from one point (Chrome on a
+    /// phone), how far one of them from `from` moves the page (`down`: the content scrolls
+    /// down): a longer step is that many drags, the last one partial. `None`: a step goes any
+    /// distance at once (a desktop browser's scroll), or the device does not wheel.
+    fn wheel_drag_reach(&self, _from: (i32, i32), _down: bool) -> Option<i32> {
+        None
+    }
     fn scroll_quiet(&self) -> Duration {
         Duration::from_millis(300)
+    }
+    /// After a scroll's drags, before what was found is acted on: back once the page has stopped
+    /// moving, and whether it moved after the screen was last read (what was found is then
+    /// somewhere else). A device whose scrolls end with the drag answers at once.
+    fn scroll_still(&mut self) -> Result<bool> {
+        Ok(false)
     }
     fn launch_app(&mut self, app: &str, opts: &LaunchOptions) -> Result<()>;
     fn stop_app(&mut self, app: &str) -> Result<()>;
@@ -294,6 +312,11 @@ pub trait Device {
     }
     fn screenshot(&mut self) -> Result<Vec<u8>> {
         unsupported("screenshots")
+    }
+    /// The lines of text drawn on the screen, recognised in one screenshot (iOS: Vision, in the
+    /// agent), with their frames in screen units. `None`: the device cannot recognise text.
+    fn recognize_text(&mut self) -> Result<Option<Vec<crate::recognize::Line>>> {
+        Ok(None)
     }
     fn set_orientation(&mut self, _o: Orientation) -> Result<()> {
         unsupported("setOrientation")

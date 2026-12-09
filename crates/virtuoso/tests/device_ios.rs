@@ -192,6 +192,26 @@ fn a_settle_ends_once_the_text_the_next_step_waits_for_shows() {
 }
 
 #[test]
+fn a_settle_before_a_step_waiting_for_an_id_ends_once_an_element_with_it_shows() {
+    // As for a text, by id (the guest tap before `extendedWaitUntil: id: tab-home`): rows keep
+    // coming for two seconds after the element with id `started` shows, and the settle ends with
+    // it on screen, not once the rows stop.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Loading");
+    let (x, y) = wait_for(&mut d, "Start", 10).expect("the loading screen");
+    settled(&mut d);
+    d.next_step_expects_id(Some("started"));
+    let start = std::time::Instant::now();
+    let s = d.act_and_settle(virtuoso::device::Act::Tap(x, y), Duration::from_millis(300), Duration::from_secs(10));
+    let took = start.elapsed();
+    d.next_step_expects_id(None);
+    let s = s.unwrap();
+    assert!(!s.timed_out && took < Duration::from_millis(1200), "settled in {took:?}: {s:?}");
+    assert!(d.screen().unwrap().elements.iter().any(|e| e.id == "started"), "{}", seen(&mut d, "started-id"));
+}
+
+#[test]
 fn a_screenshot_is_a_png() {
     let Some(mut d) = device() else { return };
     let png = d.screenshot().unwrap();
@@ -246,9 +266,13 @@ fn the_home_key_leaves_the_app() {
     fresh(&mut d, SETTINGS);
     wait_for(&mut d, "General", 10).expect("Settings");
     d.press_key(virtuoso::device::Key::Home).unwrap();
-    settled(&mut d);
+    // Settings' front-app lookup is slow, so a settle keeps it (r4 M014); in the background
+    // Settings still answers snapshots, the same each time, and the settle ended on its screen
+    // with no change seen. The settle sees the home screen come in.
+    let s = d.settle(Duration::from_millis(300), Duration::from_secs(5)).unwrap();
     let gone = find(&d.screen().unwrap(), "General").is_none();
-    assert!(gone, "Settings is gone; on screen: {}", seen(&mut d, "home"));
+    assert!(gone, "Settings is gone ({s:?}); on screen: {}", seen(&mut d, "home"));
+    assert!(s.changed && !s.timed_out, "{s:?}");
 }
 
 #[test]
@@ -313,7 +337,7 @@ fn email_keyboard(d: &mut IosDevice, screen: &str) -> impl Fn(&mut IosDevice) ->
     tap_on(d, screen);
     settled(d);
     let s = d.screen().unwrap();
-    let (x, y) = s.elements.iter().find(|e| e.id == "wizard-email").expect("the email field").bounds.center();
+    let (x, y) = s.elements.iter().find(|e| e.id == "wizard-email" || e.id == "stubborn-email").expect("the email field").bounds.center();
     d.tap(x, y).unwrap();
     settled(d);
     let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
@@ -332,6 +356,22 @@ fn hide_keyboard_closes_one_only_a_touch_beside_the_field_closes() {
     d.hide_keyboard().unwrap();
     std::thread::sleep(Duration::from_secs(1));
     assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "wizard"));
+}
+
+#[test]
+fn hide_keyboard_closes_a_keyboard_a_touch_beside_closes_at_once_with_a_plain_tap() {
+    // The Wizard's keyboard closes on a touch beside the field that barely moves (React
+    // Native's keyboardShouldPersistTaps="never"); a plain tap there through testmanagerd is
+    // that touch, tried first: no drag before it (~1 s), no XCTest press (~0.9 s).
+    let Some(mut d) = device() else { return };
+    let keyboard = email_keyboard(&mut d, "Wizard");
+    let start = std::time::Instant::now();
+    d.hide_keyboard().unwrap();
+    let took = start.elapsed();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "wizard-tap"));
+    eprintln!("hideKeyboard (first, Wizard) took {took:?}");
+    assert!(took < Duration::from_millis(1200), "the first hide took {took:?}");
 }
 
 #[test]
@@ -387,6 +427,30 @@ fn what_closed_one_field_s_keyboard_is_not_tried_first_for_another() {
 }
 
 #[test]
+#[ignore = "known gap: a keyboard with no free spot above it, only a button beside the field, is not put away (fails on every base tried, before #131 and before #164)"]
+fn hide_keyboard_puts_away_a_keyboard_only_a_drag_closes() {
+    // The Middle screen's keyboard has no free spot above it: beside the field there is only
+    // the Middle button. hideKeyboard does not put it away (nor must it press the button).
+    let Some(mut d) = device() else { return };
+    let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Middle");
+    let s = d.screen().unwrap();
+    let (x, y) = s.elements.iter().find(|e| e.id == "middle-field").expect("the middle field").bounds.center();
+    d.tap(x, y).unwrap();
+    settled(&mut d);
+    let end = std::time::Instant::now() + Duration::from_secs(3);
+    while !keyboard(&mut d) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(keyboard(&mut d), "the keyboard is up; on screen: {}", seen(&mut d, "drag-only-up"));
+    d.hide_keyboard().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "drag-only-away"));
+    assert!(find(&d.screen().unwrap(), "Pressed 0").is_some(), "the middle button was pressed: {}", seen(&mut d, "drag-only-pressed"));
+}
+
+#[test]
 fn the_touch_beside_a_field_presses_nothing() {
     // Only a touch beside the field (or its Return, which submits) closes this keyboard, and a
     // button fills the screen's middle: the touch goes where nothing is pressed, before the
@@ -410,6 +474,40 @@ fn the_touch_beside_a_field_presses_nothing() {
     // Nor the field's Return, which submits (the keys come after the touch).
     assert!(find(&d.screen().unwrap(), "Submitted 0").is_some(), "the field was submitted: {}", seen(&mut d, "middle-touch-submitted"));
     assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "middle-touch-hidden"));
+}
+
+#[test]
+fn the_touch_beside_a_field_leaves_its_scroll_view_where_it_was() {
+    // speedrun's Inputs screen: the field at the top of a scroll view, under "Keyboard: hidden".
+    // A touch beside it that went up 3% of the screen scrolled the view (a flick, from XCTest's
+    // drag), and the line the flow looks for next was carried off the screen. The touch closes
+    // the keyboard without moving the view.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Scroll touch");
+    let line = |d: &mut IosDevice| d.screen().unwrap().elements.iter().find(|e| e.id == "scroll-touch-state").map(|e| (e.label().to_string(), e.bounds));
+    let (_, before) = line(&mut d).expect("the keyboard line");
+    let s = d.screen().unwrap();
+    let (x, y) = s.elements.iter().find(|e| e.id == "scroll-touch-field").expect("the field").bounds.center();
+    d.tap(x, y).unwrap();
+    settled(&mut d);
+    let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
+    let end = std::time::Instant::now() + Duration::from_secs(3);
+    while !keyboard(&mut d) && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(keyboard(&mut d), "the keyboard is up; on screen: {}", seen(&mut d, "scroll-touch"));
+    d.hide_keyboard().unwrap();
+    settled(&mut d);
+    assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "scroll-touch-hidden"));
+    let after = line(&mut d);
+    assert!(
+        matches!(&after, Some((label, b)) if label == "Keyboard: hidden" && (b.top - before.top).abs() <= 2),
+        "the view moved: the line was at {before}, now {after:?}; on screen: {}",
+        seen(&mut d, "scroll-touch-moved")
+    );
+    // Nor did the field's Return go (it submits).
+    assert!(find(&d.screen().unwrap(), "Submitted 0").is_some(), "the field was submitted: {}", seen(&mut d, "scroll-touch-submitted"));
 }
 
 #[test]
@@ -1288,6 +1386,407 @@ fn prototype_fling_and_catch_the_benchmark_huge_list() {
     println!("PROTOTYPE B fling-and-catch to row 512: {b:?} {:?}; {flings} flings, {reads} reads, mounted at {seen_at:?}, stopped at {caught:?}, the last of the way {:?}", r.status, b - caught);
 }
 
+/// How long a lookup waits on the tree in the text recognition tests: the fallback comes after.
+const DRAWN_WAIT: Duration = Duration::from_secs(2);
+
+/// Runs `steps` on the fixture as it is (no launch), each lookup waiting DRAWN_WAIT on the tree.
+fn run_steps(d: &mut IosDevice, steps: &str) -> virtuoso::runner::FlowResult {
+    use virtuoso::runner::{RunOptions, Runner};
+    let flow = virtuoso::flow::parse_flow(&format!("appId: {FIXTURE}\n---\n{steps}"), None).unwrap();
+    let opts = RunOptions { lookup_timeout: DRAWN_WAIT, optional_lookup_timeout: DRAWN_WAIT, ..RunOptions::default() };
+    Runner::new(d, opts).run_flow(&flow)
+}
+
+/// What each step past its tree wait took (the recognition's cost, one screenshot and one Vision
+/// pass, plus the tap or nothing): printed, and each under `limit`.
+fn recognition_costs(r: &virtuoso::runner::FlowResult, limit: Duration) {
+    for s in &r.steps {
+        let past = s.duration.saturating_sub(DRAWN_WAIT);
+        println!("{}: {:?} ({past:?} past the tree's wait)", s.name, s.duration);
+        assert!(past < limit, "{} took {past:?} past its wait", s.name);
+    }
+}
+
+#[test]
+fn a_text_drawn_only_in_pixels_is_tapped_after_the_tree_lookup_fails() {
+    // M004: words drawn on a canvas hidden from accessibility. The lookup waits its time on the
+    // tree, then looks in the text Vision reads in a screenshot, and taps the word's centre.
+    use virtuoso::runner::FlowStatus;
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Drawn");
+    assert!(wait_for(&mut d, "Last drawn tap: none", 10).is_some(), "the Drawn screen; on screen: {}", seen(&mut d, "drawn"));
+    let tree = d.screen().unwrap();
+    assert!(tree.elements.iter().all(|e| !e.label().contains("word") && !e.label().contains("pixels")), "the tree has no drawn text: {}", seen(&mut d, "drawn-tree"));
+    let r = run_steps(&mut d, "- tapOn: Right word\n- assertVisible: \"Last drawn tap: right\"\n- tapOn: left WORD\n- assertVisible: \"Last drawn tap: left\"\n- assertVisible: Drawn only in pixels\n- assertVisible: \".*only in.*\"\n");
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}; on screen: {}", r.error, seen(&mut d, "drawn-tap"));
+    recognition_costs(&r, Duration::from_secs(5));
+    // A part of a drawn line is no match, as a part of an element's text is none.
+    let r = run_steps(&mut d, "- assertVisible: Drawn only\n");
+    assert_eq!(r.status, FlowStatus::Failed, "a part of the line matched");
+    assert!(r.error.as_deref().unwrap_or("").contains("recognised on screen"), "{:?}", r.error);
+}
+
+#[test]
+fn assert_not_visible_looks_only_in_the_tree() {
+    // The tree has no "Drawn only in pixels", though the screen draws it: an absence check reads
+    // the tree alone (as Maestro's does), so it passes at once, with no recognition.
+    use virtuoso::runner::FlowStatus;
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Drawn");
+    assert!(wait_for(&mut d, "Last drawn tap: none", 10).is_some(), "the Drawn screen; on screen: {}", seen(&mut d, "drawn"));
+    let r = run_steps(&mut d, "- assertNotVisible: Drawn only in pixels\n- assertNotVisible: Never drawn anywhere\n");
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    for s in &r.steps {
+        println!("{}: {:?} (tree only)", s.name, s.duration);
+        assert!(s.duration < Duration::from_secs(1), "{} took {:?}", s.name, s.duration);
+    }
+}
+
+#[test]
+fn text_recognition_turned_off_leaves_the_lookup_to_the_tree() {
+    use virtuoso::runner::FlowStatus;
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Drawn");
+    assert!(wait_for(&mut d, "Last drawn tap: none", 10).is_some(), "the Drawn screen; on screen: {}", seen(&mut d, "drawn"));
+    std::env::set_var("VIRTUOSO_TEXT_RECOGNITION", "0");
+    let off = run_steps(&mut d, "- assertVisible: Drawn only in pixels\n");
+    std::env::remove_var("VIRTUOSO_TEXT_RECOGNITION");
+    assert_eq!(off.status, FlowStatus::Failed, "found with recognition off");
+    let on = run_steps(&mut d, "- assertVisible: Drawn only in pixels\n");
+    assert_eq!(on.status, FlowStatus::Passed, "{:?}", on.error);
+}
+
+#[test]
+fn a_part_of_a_merged_label_is_tapped_where_it_is_drawn() {
+    // M011: the form is one accessibility element, "SIGN IN" a part of its label; it is drawn
+    // inside the form (the button) and once above it (a decoy). The tap lands on the button.
+    use virtuoso::runner::FlowStatus;
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Merged");
+    assert!(wait_for(&mut d, "Nothing tapped", 10).is_some(), "the Merged screen; on screen: {}", seen(&mut d, "merged"));
+    let tree = d.screen().unwrap();
+    assert!(tree.elements.iter().any(|e| e.label().contains(", SIGN IN") || e.label().contains(",SIGN IN")), "one element's label has SIGN IN as a part: {}", seen(&mut d, "merged-tree"));
+    assert!(find(&tree, "SIGN IN").is_none(), "no element of its own for SIGN IN: {}", seen(&mut d, "merged-tree"));
+    let r = run_steps(&mut d, "- tapOn: SIGN IN\n- assertVisible: Signed in\n");
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}; on screen: {}", r.error, seen(&mut d, "merged-tap"));
+    recognition_costs(&r, Duration::from_secs(5));
+}
+
+#[test]
+fn a_tap_returns_soon_after_its_lift() {
+    // r4 M040: a tap came back 100 ms after its lift; the settle after it cannot end before
+    // testmanagerd confirms the touch (~250 ms after the lift) anyway, and a settle with no
+    // change counts its quiet time from its own start. 30 ms after the lift now: a tap's round
+    // trip well under 100 ms.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Form");
+    let (x, y) = wait_for(&mut d, "Name length: 0", 10).expect("the form");
+    let mut took = Vec::new();
+    for _ in 0..5 {
+        settled(&mut d);
+        let start = std::time::Instant::now();
+        d.tap(x, y).unwrap();
+        took.push(start.elapsed().as_millis());
+    }
+    took.sort();
+    assert!(took[2] < 100, "taps took {took:?} ms");
+}
+
+#[test]
+fn a_checked_tap_reads_the_screen_even_right_after_its_settle() {
+    // r4 M078 dropped: a checked tap within 150 ms of the agent's own settle went in without
+    // reading the screen again, and in A/B run 46312227616 a keypad tap on app/profile's PIN
+    // screen (a screen each tap changes) never reached the app ("3 of 4 digits"). A checked tap
+    // always compares the screen as it is now with the one the host looked the element up on,
+    // right after a settle as after a read of the host's own.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Form");
+    let (x, y) = wait_for(&mut d, "Name length: 0", 10).expect("the form");
+    settled(&mut d);
+    let kept = d.screen().unwrap();
+    d.tap_if_unchanged_and_settle(&kept, x, y, Duration::from_millis(300), Duration::from_secs(5)).unwrap().expect("tapped");
+    let right_after = d.agent_trace().to_string();
+    std::thread::sleep(Duration::from_millis(300));
+    let read = d.fresh_screen().unwrap();
+    d.tap_if_unchanged_and_settle(&read, x, y, Duration::from_millis(300), Duration::from_secs(5)).unwrap().expect("tapped");
+    let after_read = d.agent_trace().to_string();
+    assert!(right_after.contains("1 tap check read"), "right after its settle: {right_after}");
+    assert!(after_read.contains("1 tap check read"), "after a read of its own: {after_read}");
+}
+
+#[test]
+fn confetti_does_not_hold_a_tap_settle() {
+    // r4 M015: app/timing's confetti tap took 24-26 snapshots and 2.8 s to settle, three times
+    // a run (round 3's traced run 45546137048): pieces with no id or label, thrown anew on
+    // every read, changed most of the screen's marks, so they were never restless. Such
+    // decoration is left out of settle signatures: the settle ends on the counter's change.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Confetti");
+    let (x, y) = wait_for(&mut d, "Throw", 10).expect("the confetti screen");
+    settled(&mut d);
+    let mut took = Vec::new();
+    for n in 1..=3 {
+        let start = std::time::Instant::now();
+        let s = d.act_and_settle(virtuoso::device::Act::Tap(x, y), Duration::from_millis(300), Duration::from_secs(10)).unwrap();
+        took.push(start.elapsed().as_millis());
+        assert!(s.changed && !s.timed_out, "{s:?}");
+        assert!(wait_for(&mut d, &format!("Thrown: {n}"), 2).is_some(), "{}", seen(&mut d, "confetti"));
+        // The pieces stop before the next throw.
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    took.sort();
+    assert!(took[1] < 1000, "settles took {took:?} ms");
+}
+
+/// iOS 26's Settings adds rows a moment after a cleared launch (the "Ready for Apple
+/// Intelligence" follow-up, above General; the Apple Account row): on macos-26 the Settings
+/// flows failed at random (taps 0/5: tapOn General opened Apple Intelligence & Siri; scroll's
+/// scrollUntilVisible ended on the launch's read, and the row then sat below the screen).
+/// Each flow clears Settings' data first, as the benchmark does, five times over.
+#[test]
+fn settings_after_a_cleared_launch_is_read_once_its_rows_stop_changing() {
+    use virtuoso::flow::parse_flow;
+    use virtuoso::runner::{FlowStatus, RunOptions, Runner};
+    let Some(mut d) = device() else { return };
+    let tap = parse_flow(&format!("appId: {SETTINGS}\n---\n- launchApp:\n    clearState: true\n- tapOn: General\n- assertVisible: About\n"), None).unwrap();
+    let scroll = parse_flow(
+        &format!("appId: {SETTINGS}\n---\n- launchApp:\n    clearState: true\n- scrollUntilVisible:\n    element: Privacy & Security\n    direction: DOWN\n- tapOn: Privacy & Security\n- assertVisible: Location Services\n"),
+        None,
+    )
+    .unwrap();
+    let mut failed = Vec::new();
+    for n in 0..5 {
+        for (name, flow) in [("tap", &tap), ("scroll", &scroll)] {
+            dismiss_prompts(&mut d);
+            let r = Runner::new(&mut *d, RunOptions::default()).run_flow(flow);
+            if r.status != FlowStatus::Passed {
+                failed.push(format!("{name} {n}: {:?}", r.error));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}; on screen: {}", seen(&mut d, "settings-rows"));
+}
+
+#[test]
+fn a_second_hide_keyboard_on_a_field_nothing_closes_returns_at_once() {
+    // r4 M012: Settings' search keyboard never goes, and every hideKeyboard tried the drag, two
+    // touches beside the field and the keys first (5.1 s a run in round 3's trace, 45546137048).
+    // Once nothing closed a field's keyboard, the next hideKeyboard on that field leaves it at
+    // once: the same end state, the keyboard still up.
+    let Some(mut d) = device() else { return };
+    let keyboard = email_keyboard(&mut d, "Stubborn");
+    let first = std::time::Instant::now();
+    d.hide_keyboard().unwrap();
+    let first = first.elapsed();
+    assert!(keyboard(&mut d), "nothing closes the Stubborn keyboard; on screen: {}", seen(&mut d, "stubborn-first"));
+    let again = std::time::Instant::now();
+    d.hide_keyboard().unwrap();
+    let again = again.elapsed();
+    println!("hideKeyboard on the Stubborn field: first {first:?}, again {again:?}");
+    assert!(keyboard(&mut d), "the keyboard is still up");
+    assert!(again < Duration::from_millis(400), "the second hide took {again:?} (the first {first:?})");
+}
+
+#[test]
+fn the_settle_after_hide_keyboard_starts_from_gones_last_read() {
+    // r4 M114: the settle after hideKeyboard compared its first snapshot with the screen read
+    // before the keyboard went, always saw a change, and held it 200 ms more. It starts from
+    // the read that saw the keyboard gone: a screen still from then settles on its quiet time.
+    let Some(mut d) = device() else { return };
+    let keyboard = |d: &mut IosDevice| d.screen().unwrap().elements.iter().any(|e| e.has(virtuoso::screen::KEYBOARD) && e.bounds.area() > 0);
+    let mut seen_change = Vec::new();
+    // (The Form screen's field, whose keyboard hideKeyboard puts away on every base; the Middle
+    // screen's has no free spot above it, a known gap.)
+    for _ in 0..3 {
+        fresh(&mut d, FIXTURE);
+        tap_on(&mut d, "Form");
+        let s = d.screen().unwrap();
+        let (x, y) = s.elements.iter().find(|e| e.id == "name-field").expect("the name field").bounds.center();
+        d.tap(x, y).unwrap();
+        settled(&mut d);
+        let end = std::time::Instant::now() + Duration::from_secs(3);
+        while !keyboard(&mut d) && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert!(keyboard(&mut d), "the keyboard is up; on screen: {}", seen(&mut d, "form-gone"));
+        d.hide_keyboard().unwrap();
+        let start = std::time::Instant::now();
+        let r = d.settle(Duration::from_millis(100), Duration::from_secs(5)).unwrap();
+        let took = start.elapsed();
+        assert!(!keyboard(&mut d), "the keyboard is away; on screen: {}", seen(&mut d, "form-gone-away"));
+        seen_change.push((r.changed, took));
+    }
+    println!("settles after hideKeyboard (changed, took): {seen_change:?}");
+    assert!(seen_change.iter().filter(|(changed, _)| !changed).count() >= 2, "the settle saw the keyboard going as a change: {seen_change:?}");
+}
+
+#[test]
+fn the_first_read_after_a_launch_is_trimmed() {
+    // r4 M001: in P01's traced run (46045568454) 53 of 58 reads right after a launch were
+    // XCTest's whole snapshot (1.6-5.7 s): the trimmed request failed with the app's
+    // accessibility server not up yet (kAXErrorServerNotFound), asked a median of 22 ms after
+    // it came to the front, and the read fell back. The launch's wait now asks again every
+    // 25 ms while it fails that way (up to 2 s), so the read after it is a trimmed one.
+    let Some(mut d) = device() else { return };
+    let mut full = Vec::new();
+    for (k, app) in [FIXTURE, SETTINGS, FIXTURE, SETTINGS, FIXTURE].into_iter().enumerate() {
+        fresh(&mut d, app);
+        d.screen().unwrap();
+        if !d.trimmed() {
+            full.push(format!("launch {k} of {app}"));
+        }
+    }
+    assert!(full.is_empty(), "the first read after these launches was XCTest's whole snapshot: {full:?}");
+}
+
+#[test]
+fn three_failed_trimmed_reads_at_launch_do_not_turn_trimmed_reads_off() {
+    // r4 M002: three trimmed reads failing in a row turned trimmed reads off for the agent's
+    // life (one count across apps and launches): every read after was XCTest's whole snapshot,
+    // ~10x slower. Relaunched and read at once, five times over (the read right after a launch
+    // is the one that failed most), the reads after still fetch only what a screen uses.
+    // On an agent without the fix this can leave trimmed reads off for the tests after it.
+    let Some(mut d) = device() else { return };
+    for _ in 0..5 {
+        fresh(&mut d, SETTINGS);
+        d.screen().unwrap();
+    }
+    wait_for(&mut d, "General", 10).expect("Settings");
+    settled(&mut d);
+    d.fresh_screen().unwrap();
+    assert!(d.trimmed(), "trimmed reads are off after relaunches");
+}
+
+#[test]
+fn the_first_read_after_launch_makes_no_springboard_alert_query() {
+    // r4 M083: with no word from the accessibility client on what is in front (an app still
+    // registering), a read looked for a system alert with XCTest's query of SpringBoard's whole
+    // tree. Right after a launch whose wait saw the app answer, it is not looked for.
+    let Some(mut d) = device() else { return };
+    let mut queried = Vec::new();
+    for k in 0..5 {
+        fresh(&mut d, FIXTURE);
+        d.fresh_screen().unwrap();
+        let t = d.agent_trace().to_string();
+        if t.contains("alert quer") {
+            queried.push(format!("launch {k}: {t}"));
+        }
+    }
+    assert!(queried.is_empty(), "{queried:?}");
+}
+
+/// From an agent trace: the front lookups' ms and how many there were (`front N ms, ... k front
+/// lookups`).
+fn front_lookups(trace: &str) -> Option<(u64, u64)> {
+    let ms = trace.split("front ").nth(1)?.split(" ms").next()?.parse().ok()?;
+    let n = trace.split(" front lookup").next()?.rsplit(", ").next()?.parse().ok()?;
+    Some((ms, n))
+}
+
+#[test]
+fn a_settle_on_a_slow_front_app_looks_it_up_once() {
+    // r4 M014: in round 3's traced run Settings' front-app lookup took 113 ms a call in Text
+    // input's settles (11 lookups, 1.4 s, in the Search tap's alone), the React Native apps'
+    // 10 ms. A lookup slower than 40 ms is kept for the rest of its settle. Settings' Text
+    // input steps, as the benchmark's flow takes them: every settle whose lookups ran slow
+    // looked the app up at most twice.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, SETTINGS);
+    wait_for(&mut d, "General", 10).expect("Settings");
+    settled(&mut d);
+    let mut traces = Vec::new();
+    let s = d.screen().unwrap();
+    let search: Vec<_> = s.elements.iter().enumerate().filter(|(i, e)| e.label() == "Search" && s.matchable(*i)).map(|(_, e)| e.bounds.center()).collect();
+    let (x, y) = *search.get(1).or(search.first()).expect("Settings' search field");
+    d.act_and_settle(virtuoso::device::Act::Tap(x, y), Duration::from_millis(300), Duration::from_secs(10)).unwrap();
+    traces.push(d.agent_trace().to_string());
+    for text in ["brightness level", "dark mode"] {
+        d.input_text(text).unwrap();
+        settled(&mut d);
+        traces.push(d.agent_trace().to_string());
+        d.erase_text(20).unwrap();
+        settled(&mut d);
+        traces.push(d.agent_trace().to_string());
+    }
+    let mut slow = 0;
+    let mut many = Vec::new();
+    for t in &traces {
+        let (ms, n) = front_lookups(t).unwrap_or_else(|| panic!("no front lookups in {t:?}"));
+        if n > 0 && ms / n > 40 {
+            slow += 1;
+            if n > 2 {
+                many.push(t.clone());
+            }
+        }
+    }
+    println!("M014: {slow} of {} settles had slow lookups: {traces:?}", traces.len());
+    assert!(many.is_empty(), "slow lookups repeated within a settle: {many:?}");
+}
+
+#[test]
+fn probe_settings_snapshot_shape() {
+    // r4 P10 probe, the evidence for M029, M042 and M064 (no code until it reports): the
+    // accessibility client's default snapshot parameters (bounded already? an onscreen-only
+    // key?), Settings' tree (elements, deepest depth, elements per depth) on its first screen
+    // and after a push into General (is the list it was pushed from still read?).
+    let Some(mut d) = device() else { return };
+    let params = d.probe(serde_json::json!({"op": "axParameters"})).unwrap();
+    println!("PROBE axParameters: {params}");
+    fresh(&mut d, SETTINGS);
+    wait_for(&mut d, "General", 10).expect("Settings");
+    settled(&mut d);
+    let shape = |s: &ScreenTree| {
+        let mut per = std::collections::BTreeMap::new();
+        for e in s.elements.iter() {
+            *per.entry(e.depth).or_insert(0) += 1;
+        }
+        format!("{} elements, deepest {}, per depth {per:?}", s.elements.len(), s.elements.iter().map(|e| e.depth).max().unwrap_or(0))
+    };
+    let top = d.fresh_screen().unwrap();
+    println!("PROBE Settings: {}; {}", shape(&top), d.agent_trace());
+    let rows: Vec<String> = top.elements.iter().filter(|e| &*e.class == "Cell" || &*e.class == "Button").map(|e| e.label().to_string()).filter(|l| !l.is_empty()).collect();
+    tap_on(&mut d, "General");
+    wait_for(&mut d, "About", 10).expect("General");
+    settled(&mut d);
+    let general = d.fresh_screen().unwrap();
+    let left: Vec<&String> = rows.iter().filter(|r| r.as_str() != "General" && find(&general, r).is_some()).collect();
+    println!("PROBE General: {}; rows of the list it was pushed from still read: {left:?}; {}", shape(&general), d.agent_trace());
+}
+
+#[test]
+fn clearing_a_stopped_apps_data_starts_no_simctl() {
+    // clearState stops the app first. For an app with no process (a flow's first launch, the
+    // app stopped before it) `simctl terminate` was a process and a CoreSimulator round trip
+    // for nothing: the Mac's process table says the app does not run.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    // The first clear remembers where the app's data and its bundle are.
+    d.clear_state(FIXTURE).unwrap();
+    let n = virtuoso::ios::simctl_runs();
+    d.clear_state(FIXTURE).unwrap();
+    assert_eq!(virtuoso::ios::simctl_runs(), n, "a stopped app is not stopped again");
+}
+
+#[test]
+fn a_running_app_is_still_stopped_before_its_data_is_cleared() {
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    d.clear_state(FIXTURE).unwrap();
+    fresh(&mut d, FIXTURE);
+    // The launch waited for: the app has a process.
+    assert!(!d.screen().unwrap().elements.is_empty());
+    let n = virtuoso::ios::simctl_runs();
+    d.clear_state(FIXTURE).unwrap();
+    assert_eq!(virtuoso::ios::simctl_runs(), n + 1, "the running app is stopped by simctl");
+}
+
 #[test]
 #[ignore = "r4 M030: the fix is built once probe_webview_html_ids shows where WebKit gives the id"]
 fn a_webview_element_is_found_by_its_html_id() {
@@ -1315,7 +1814,7 @@ fn probe_webview_html_ids() {
     fresh(&mut d, FIXTURE);
     tap_on(&mut d, "Web page");
     assert!(wait_for(&mut d, "TA-BENCH-50", 15).is_some(), "the page rendered; on screen: {}", seen(&mut d, "webview-probe"));
-    let lines = d.probe("webview").unwrap();
+    let lines = d.probe_lines("webview").unwrap();
     for l in &lines {
         println!("PROBE webview: {l}");
     }

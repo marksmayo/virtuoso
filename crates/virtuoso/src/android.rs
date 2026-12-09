@@ -18,11 +18,15 @@ pub const AGENT_HASH: &str = env!("VIRTUOSO_AGENT_HASH");
 
 const AGENT_PORT: u16 = 7999;
 /// How long the agent may take to say it is listening: on a slow emulator the system can take
-/// a while to grant it the UiAutomation (the agent waits up to 20 s for it).
-const AGENT_START_TIMEOUT: Duration = Duration::from_secs(30);
+/// a while to grant it the UiAutomation. The agent waits up to Pace.CONNECT_TIMEOUT_MS (60 s)
+/// for it, after asking again for up to Pace.HELD_WAIT_MS (10 s) while an old one is let go, and
+/// its JVM's start comes before both.
+pub const AGENT_START_TIMEOUT: Duration = Duration::from_secs(80);
 const AGENT_NAME: &str = "virtuoso-agent";
-/// Stops a running agent and waits (up to 2 s) for it to exit, so its UiAutomation and port are free.
-const STOP_AGENT: &str = "p=$(pidof virtuoso-agent) && kill $p && for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do pidof virtuoso-agent >/dev/null || break; sleep 0.1; done;";
+/// Stops a running agent and waits for it to exit, so its UiAutomation and port are free: a
+/// SIGTERM, 2 s for it to act, then a SIGKILL, and 5 s in all. A new agent started beside the old
+/// one is refused the UiAutomation. With no agent running it is one pidof.
+const STOP_AGENT: &str = "p=$(pidof virtuoso-agent) && { kill $p; i=0; while pidof virtuoso-agent >/dev/null; do [ $i = 20 ] && kill -9 $p; [ $i = 50 ] && break; i=$((i+1)); sleep 0.1; done; };";
 
 #[derive(Clone, Debug)]
 pub struct Adb {
@@ -133,11 +137,24 @@ impl Adb {
     /// Runs adb with `args`; fails with adb's output when it exits non-zero.
     pub fn run(&self, args: &[&str]) -> Result<String> {
         let out = self.command().args(args).output().context("running adb")?;
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
-        if !out.status.success() {
-            bail!("adb {} failed: {}{}", args.join(" "), text, String::from_utf8_lossy(&out.stderr));
+        adb_result(args, out.status.success(), &out.stdout, &out.stderr)
+    }
+
+    /// `run`, through the adb server's socket when it answers (no `adb` started) for the
+    /// commands it speaks there (see `AdbWire::adb`), else through `adb`: the same result and
+    /// the same error either way.
+    pub fn call(&self, args: &[&str]) -> Result<String> {
+        self.call_via(&crate::adb_wire::AdbWire::local(), args, &|a| self.run(a))
+    }
+
+    /// `call` through the server `wire`, with `spawn` (`run`) when the server can't serve it:
+    /// not listening, refusing, or a command it doesn't speak there. adb then reports its own
+    /// result.
+    pub fn call_via(&self, wire: &crate::adb_wire::AdbWire, args: &[&str], spawn: &dyn Fn(&[&str]) -> Result<String>) -> Result<String> {
+        match wire.adb(&self.serial, args) {
+            Some(Ok(out)) => adb_result(args, out.success, &out.stdout, &out.stderr),
+            _ => spawn(args),
         }
-        Ok(text)
     }
 
     pub fn shell(&self, cmd: &str) -> Result<String> {
@@ -154,12 +171,24 @@ impl Adb {
     }
 }
 
+/// What adb with `args` gave, as `Adb::run` reports it: its stdout, else an error with its
+/// output when it did not exit 0 (`success`).
+fn adb_result(args: &[&str], success: bool, stdout: &[u8], stderr: &[u8]) -> Result<String> {
+    let text = String::from_utf8_lossy(stdout).to_string();
+    if !success {
+        bail!("adb {} failed: {}{}", args.join(" "), text, String::from_utf8_lossy(stderr));
+    }
+    Ok(text)
+}
+
 /// The adb shell the agent runs in: a socket to the adb server, or an `adb` process.
 enum AgentShell {
     Wire(std::net::TcpStream),
     Process(Child),
     /// A stand-in agent (tests): nothing of its own to stop.
     Nothing,
+    /// A stand-in agent (tests) whose restart is the one listening at this address, with this token.
+    Again(SocketAddr, String),
 }
 
 impl AgentShell {
@@ -171,7 +200,7 @@ impl AgentShell {
             AgentShell::Process(c) => {
                 let _ = c.kill();
             }
-            AgentShell::Nothing => {}
+            AgentShell::Nothing | AgentShell::Again(..) => {}
         }
     }
 }
@@ -270,6 +299,12 @@ impl AndroidAgent {
     /// turn animations off (`animations_off`), start this build (pushed first when missing). The
     /// port forward is set up while the agent boots.
     pub fn start_with(adb: &Adb, animations_off: bool) -> Result<Self> {
+        Self::start_traced(adb, animations_off, crate::phases::Steps::off())
+    }
+
+    /// `start_with`, its steps marked on `steps` (the trace of a launch's start).
+    pub fn start_traced(adb: &Adb, animations_off: bool, steps: crate::phases::Steps) -> Result<Self> {
+        steps.mark("agent start began");
         if AGENT_JAR.is_empty() {
             bail!("this build of virtuoso has no Android agent (built without a JDK or Android SDK)");
         }
@@ -307,6 +342,7 @@ impl AndroidAgent {
             }
             Launched::Running(child, display) => (child, display),
         };
+        steps.mark("agent listening (app_process up)");
 
         if let Some(mut side) = side {
             // Its output to its end: the shell has exited, the settings are written.
@@ -322,6 +358,7 @@ impl AndroidAgent {
         };
         let addr: SocketAddr = ([127, 0, 0, 1], local_port).into();
         let mut client = AgentClient::connect(addr, &token)?;
+        steps.mark("agent socket connected");
         client.set_timeout(Some(Duration::from_secs(60)))?;
         let mut agent = AndroidAgent { adb: adb.clone(), child, client, display, stopped: false };
         if agent.display == Display::default() {
@@ -343,6 +380,14 @@ impl AndroidAgent {
         AndroidAgent { adb: Adb::new("stand-in"), child: AgentShell::Nothing, client, display, stopped: false }
     }
 
+    /// `stand_in`, restarted as the stand-in listening at `again`.
+    #[doc(hidden)]
+    pub fn stand_in_restarting(client: AgentClient, display: Display, again: SocketAddr, token: &str) -> Self {
+        let mut agent = Self::stand_in(client, display);
+        agent.child = AgentShell::Again(again, token.to_string());
+        agent
+    }
+
     pub fn client(&mut self) -> &mut AgentClient {
         &mut self.client
     }
@@ -350,7 +395,10 @@ impl AndroidAgent {
     /// Replaces a lost agent with a fresh one.
     pub fn restart(&mut self) -> Result<()> {
         self.child.kill();
-        let fresh = AndroidAgent::start(&self.adb)?;
+        let fresh = match &self.child {
+            AgentShell::Again(addr, token) => AndroidAgent::stand_in(AgentClient::connect(*addr, token)?, self.display),
+            _ => AndroidAgent::start(&self.adb)?,
+        };
         let mut old = std::mem::replace(self, fresh);
         old.stopped = true;
         Ok(())
