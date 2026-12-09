@@ -88,16 +88,8 @@ fn a_stopped_firefox_leaves_none_of_its_processes_behind() {
         let profile = b.profile().expect("a launched Firefox's profile").to_path_buf();
         assert!(profile.exists());
         drop(b);
-        if cfg!(windows) {
-            // Windows leaves the profile for the sweep after the run (as Chrome's): its files let go
-            // once every process has ended, which removing it here shows.
-            assert!(profile.is_dir(), "{} removed at the stop", profile.display());
-            let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
-            while std::fs::remove_dir_all(&profile).is_err() && std::time::Instant::now() < end {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-        }
-        assert!(!profile.exists(), "the profile is still held after the stop: {}", profile.display());
+        // Windows too: every process waited for and the profile removed inside the stop.
+        assert!(!profile.exists(), "the profile is left after the stop: {}", profile.display());
     }
 }
 
