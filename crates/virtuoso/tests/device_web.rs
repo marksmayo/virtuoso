@@ -557,15 +557,15 @@ fn gone(p: &std::path::Path) -> bool {
 
 #[test]
 #[cfg(windows)]
-fn a_stopped_chromes_profile_is_left_at_the_stop() {
-    // Windows: removing it took longer than anything else in the stop (Chrome's files are let go
-    // a while after its processes end). The run is over without waiting for that: it is left
-    // for the sweep after the run.
+fn a_stopped_chromes_profile_is_gone_when_the_stop_returns() {
+    // Windows, as elsewhere: Chrome's processes waited for and its profile removed inside the
+    // run, not left to a sweep after it (which fell in whatever ran next: in a benchmark, the
+    // next tool's timed run).
     let Some(path) = chrome() else { return };
     let b = Browser::launch(&path, true).unwrap();
     let profile = b.profile().expect("a profile of its own").to_path_buf();
     drop(b);
-    assert!(profile.is_dir(), "{} removed at the stop", profile.display());
+    assert!(!profile.exists(), "{} left at the stop", profile.display());
 }
 
 #[test]
@@ -695,8 +695,8 @@ fn a_launched_chrome_tells_how_its_start_and_stop_went_when_closed() {
     let l = p.launch;
     assert!(l.began <= l.spawned && l.spawned <= l.listening && l.listening <= l.connected && l.connected <= ready, "{l:?}");
     assert!(l.profile_tries >= 1);
-    // Windows leaves the profile for the sweep after the run.
-    assert_eq!(p.close.profile_removed.is_none(), cfg!(windows), "{:?}", p.close);
+    // Removed inside the stop on every system, Windows included.
+    assert!(p.close.profile_removed.is_some(), "{:?}", p.close);
     let lines = p.lines(None, ready, std::time::Duration::from_millis(1));
     assert!(lines.starts_with("phases: spawn ") && lines.contains("chrome listening"), "{lines}");
     assert!(d.close().is_none(), "closed once");
