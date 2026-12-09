@@ -521,17 +521,53 @@ final class Handler {
         lines.append("\(webs.count) web views in \(bundleId(app))")
         let names = ["AXDOMIdentifier", "XC_kAXXCAttributeDOMIdentifier", "AXDOMClassList", "AXIdentifier"]
         var n = 0
+        // Each element walked: a short name for it, every value it answered (identifier,
+        // additional attributes, the client's answers), and its texts (label and value).
+        var walked: [(name: String, answers: [String], texts: [String])] = []
         func each(_ s: XCUIElementSnapshot, depth: Int) {
             guard n < 60 else { return }
             n += 1
             let o = s as AnyObject as? NSObject
             let extraSel = NSSelectorFromString("additionalAttributes")
-            let extra = o.flatMap { $0.responds(to: extraSel) ? $0.value(forKey: "additionalAttributes") : nil }.map { "\($0)" } ?? "-"
-            let asked = Snap.element(of: s).map { Snap.describeAttributes(of: $0, names: names) } ?? "no element"
-            lines.append("\(depth) \(Handler.typeName(s.elementType)) id=\(s.identifier) label=\(s.label) value=\(s.value.map { "\($0)" } ?? "nil") extra=\(extra) asked=\(asked)")
+            let extraObject = o.flatMap { $0.responds(to: extraSel) ? $0.value(forKey: "additionalAttributes") : nil }
+            let extra = extraObject.map { "\($0)" } ?? "-"
+            var answers = [s.identifier]
+            if let d = extraObject as? NSDictionary { answers += d.allValues.map { "\($0)" } }
+            var asked = "no element"
+            if let element = Snap.element(of: s) {
+                asked = Snap.describeAttributes(of: element, names: names, said: &answers)
+            }
+            let value = s.value.map { "\($0)" }
+            let type = Handler.typeName(s.elementType)
+            lines.append("\(depth) \(type) id=\(s.identifier) label=\(s.label) value=\(value ?? "nil") extra=\(extra) asked=\(asked)")
+            walked.append((name: "\(depth) \(type) '\(s.label.prefix(40))'", answers: answers, texts: [s.label, value ?? ""]))
             for c in s.children { each(c, depth: depth + 1) }
         }
         for w in webs { each(w, depth: 0) }
+        // The page's cases, a line each: which elements answer its HTML id (as a whole value,
+        // under any attribute), and which carry its text. The benchmark's page has `coupon` on a
+        // <strong>, which WebKit may leave out of the tree, its text then only in its
+        // paragraph's; the <span> beside it is the case to compare.
+        let cases: [(what: String, id: String, text: String?)] = [
+            ("strong#coupon", "coupon", "TA-BENCH-50"),
+            ("span#coupon-span", "coupon-span", "SPAN-BENCH-50"),
+            ("input#coupon-input", "coupon-input", nil),
+            ("button#apply", "apply", "Apply coupon"),
+        ]
+        for c in cases {
+            let byId: [String] = walked.filter { $0.answers.contains(c.id) }.map { $0.name }
+            var line = "case \(c.what): id given by "
+            line += byId.isEmpty ? "no element" : byId.joined(separator: ", ")
+            if let text = c.text {
+                let inTexts: [String] = walked.filter { e in e.texts.contains { $0.contains(text) } }.map { $0.name }
+                let own: [String] = walked.filter { e in e.texts.contains(text) }.map { $0.name }
+                line += "; its text \(text) is the whole text of "
+                line += own.isEmpty ? "no element" : own.joined(separator: ", ")
+                line += "; in the texts of "
+                line += inTexts.isEmpty ? "no element" : inTexts.joined(separator: ", ")
+            }
+            lines.append(line)
+        }
         // Each line cut short: a probe's reply is a few kilobytes.
         return lines.map { String($0.prefix(800)) }
     }
@@ -1840,8 +1876,9 @@ enum Snap {
     }
 
     /// For a probe: what the accessibility client answers (attributesForElement:attributes:error:,
-    /// as WebDriverAgent asks it) for the mapped identifier attribute and for each of `names`.
-    static func describeAttributes(of element: NSObject, names: [String]) -> String {
+    /// as WebDriverAgent asks it) for the mapped identifier attribute and for each of `names`;
+    /// every value it gives is added to `said`.
+    static func describeAttributes(of element: NSObject, names: [String], said: inout [String]) -> String {
         let sel = NSSelectorFromString("attributesForElement:attributes:error:")
         guard let client = Handler.axClient(), client.responds(to: sel) else { return "no attributesForElement:attributes:error:" }
         typealias Ask = @convention(c) (NSObject, Selector, NSObject, NSArray, AutoreleasingUnsafeMutablePointer<NSError?>?) -> NSDictionary?
@@ -1849,12 +1886,16 @@ enum Snap {
         var asks: [(String, NSArray)] = []
         if let id = axAttributes(["identifier"]) { asks.append(("mapped identifier", id)) }
         for name in names { asks.append((name, [name] as NSArray)) }
-        return asks.map { (what, attrs) -> String in
+        var parts: [String] = []
+        for (what, attrs) in asks {
             var error: NSError?
             let d = ask(client, sel, element, attrs, &error)
-            let said = d.map { $0.allValues.map { "\($0)" }.joined(separator: "|") } ?? "nil"
-            return "\(what)=\(said)" + (error.map { " (error \($0.domain) \($0.code))" } ?? "")
-        }.joined(separator: "; ")
+            let values: [String] = d.map { $0.allValues.map { "\($0)" } } ?? []
+            said += values
+            let answer = d == nil ? "nil" : values.joined(separator: "|")
+            parts.append("\(what)=\(answer)" + (error.map { " (error \($0.domain) \($0.code))" } ?? ""))
+        }
+        return parts.joined(separator: "; ")
     }
 
     /// What an element (a field, from a snapshot of it) says now, from a snapshot of its value
