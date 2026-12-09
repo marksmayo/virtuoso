@@ -29,7 +29,7 @@ final class Handler {
     /// (a scroll indicator fading) is not waited for.
     private var lastWasSwipe = false
 
-    private static let reads: Set<String> = ["ping", "info", "screen", "screenshot", "settle", "front", "recognize"]
+    private static let reads: Set<String> = ["ping", "info", "screen", "screenshot", "settle", "front", "recognize", "glyph"]
 
     /// Small replies that never change, written and framed once (Agent.swift sends `framed` as
     /// it is, no JSONSerialization); `ok` stays beside it for the check of an issue the request
@@ -150,6 +150,8 @@ final class Handler {
             return (["ok": true, "blob": png.count], png)
         case "recognize":
             return (try TextRecognition.lines(), nil)
+        case "glyph":
+            return (GlyphRendering.render(r["text"] as? String ?? "", sizes: r["sizes"] as? [Int] ?? []), nil)
         case "settle":
             return (settle(noChange: int(r, "nochange"), timeout: int(r, "timeout"), ifNot: seq(r, "ifNot"), focus: r["focus"] as? Bool ?? false, until: r["until"] as? String, untilId: r["untilId"] as? String), nil)
         case "openURL":
@@ -2152,5 +2154,46 @@ enum TextRecognition {
             lines.append(["t": best.string, "b": frame])
         }
         return ["ok": true, "lines": lines, "shot_ms": shotMs, "vision_ms": visionMs]
+    }
+}
+
+/// A symbol drawn in the system font (a React Native Text's default) at each size asked for:
+/// what the host matches against a screenshot for a lone symbol merged into a container's label
+/// that Vision returns no line for (tam/broken_accessibility's "→"). Each rendering is its ink
+/// white on black, gray bytes row by row (base64) at the screen's scale; the host averages them
+/// to points and cuts them to their ink. This only draws: the host decides when.
+enum GlyphRendering {
+    static func render(_ text: String, sizes: [Int]) -> [String: Any] {
+        let scale = UIScreen.main.scale > 0 ? UIScreen.main.scale : 1
+        var glyphs: [[String: Any]] = []
+        for pt in sizes where pt > 0 && !text.isEmpty {
+            let s = NSAttributedString(string: text, attributes: [
+                .font: UIFont.systemFont(ofSize: CGFloat(pt)),
+                .foregroundColor: UIColor.white,
+            ])
+            let size = s.size()
+            let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
+            guard w > 0, h > 0,
+                  let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { continue }
+            ctx.setFillColor(gray: 0, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            // UIKit draws from the top left, in points.
+            ctx.translateBy(x: 0, y: CGFloat(h))
+            ctx.scaleBy(x: scale, y: -scale)
+            UIGraphicsPushContext(ctx)
+            s.draw(at: .zero)
+            UIGraphicsPopContext()
+            guard let data = ctx.data else { continue }
+            let row = ctx.bytesPerRow
+            let base = data.assumingMemoryBound(to: UInt8.self)
+            var bytes = [UInt8](repeating: 0, count: w * h)
+            for y in 0..<h {
+                for x in 0..<w { bytes[y * w + x] = base[y * row + x] }
+            }
+            glyphs.append(["pt": pt, "w": w, "h": h, "a": Data(bytes).base64EncodedString()])
+        }
+        return ["ok": true, "scale": Double(scale), "glyphs": glyphs]
     }
 }

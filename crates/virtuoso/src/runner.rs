@@ -958,13 +958,30 @@ impl<'a> Runner<'a> {
     /// screenshot), when the tree (`screen`) has no match: `Ok` with a screen of that text alone
     /// (element 1, its frame the text's), else `Err` with what was recognised. `None` when it is
     /// not looked for: `recognize` false, recognition turned off, a selector that is not text
-    /// alone, or a device that cannot recognise text.
+    /// alone, or a device that cannot recognise text. A lone symbol merged into a label, that no
+    /// line is, is looked for where the device's rendering of it is drawn (`drawn_glyph`).
     fn recognized(&mut self, sel: &Selector, screen: &ScreenTree, recognize: bool) -> Result<Option<std::result::Result<ScreenTree, String>>> {
         if !recognize || !self.opts.text_recognition || !crate::recognize::applies(sel) {
             return Ok(None);
         }
         let Some(lines) = self.dev.recognize_text()? else { return Ok(None) };
-        Ok(Some(crate::recognize::find(&lines, screen, sel).map_err(|e| anyhow!(e))?.ok_or_else(|| crate::recognize::describe(&lines))))
+        if let Some(found) = crate::recognize::find(&lines, screen, sel).map_err(|e| anyhow!(e))? {
+            return Ok(Some(Ok(found)));
+        }
+        Ok(Some(self.drawn_glyph(sel, screen).ok_or_else(|| crate::recognize::describe(&lines))))
+    }
+
+    /// The lone symbol `sel` finds as a whole part of a merged label on `screen` (tam/
+    /// broken_accessibility's "→", which Vision never reads), looked for inside that element's
+    /// frame where the device's renderings of it are drawn (one request and one screenshot): a
+    /// screen of it alone (element 1), or None (another selector, a device that cannot render
+    /// it, or no clear match: `crate::glyph`).
+    fn drawn_glyph(&mut self, sel: &Selector, screen: &ScreenTree) -> Option<ScreenTree> {
+        let (element, symbol) = crate::glyph::target(screen, sel)?;
+        let glyphs = self.dev.render_glyph(&symbol, &crate::glyph::SIZES).ok()??;
+        let shot = crate::image_util::decode(&self.dev.screenshot().ok()?).ok()?;
+        let bounds = crate::glyph::locate(&shot, screen, element, &glyphs)?;
+        Some(crate::recognize::lines_tree(&[crate::recognize::Line { text: symbol, bounds }], screen.width, screen.height))
     }
 
     /// A wait's next read: once the screen changes (or CHANGE_WAIT passes). A wait on a state

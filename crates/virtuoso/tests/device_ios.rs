@@ -1477,6 +1477,24 @@ fn a_part_of_a_merged_label_is_tapped_where_it_is_drawn() {
 }
 
 #[test]
+fn a_lone_symbol_merged_into_a_label_is_tapped_where_it_is_drawn() {
+    // tam/broken_accessibility: the form is one element, "→" a part of its label, drawn white
+    // on a green round button with no element of its own. Vision reads the words, never the
+    // arrow: the agent renders "→" in the system font and the host finds it in the form.
+    use virtuoso::runner::FlowStatus;
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Glyph");
+    assert!(wait_for(&mut d, "Locked", 10).is_some(), "the Glyph screen; on screen: {}", seen(&mut d, "glyph"));
+    let tree = d.screen().unwrap();
+    assert!(tree.elements.iter().any(|e| e.label().ends_with(", →")), "one element's label has → as a part: {}", seen(&mut d, "glyph-tree"));
+    assert!(find(&tree, "→").is_none(), "no element of its own for →: {}", seen(&mut d, "glyph-tree"));
+    let r = run_steps(&mut d, "- tapOn: →\n- assertVisible: Access granted\n");
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}; on screen: {}", r.error, seen(&mut d, "glyph-tap"));
+    recognition_costs(&r, Duration::from_secs(5));
+}
+
+#[test]
 fn a_tap_returns_soon_after_its_lift() {
     // r4 M040: a tap came back 100 ms after its lift; the settle after it cannot end before
     // testmanagerd confirms the touch (~250 ms after the lift) anyway, and a settle with no

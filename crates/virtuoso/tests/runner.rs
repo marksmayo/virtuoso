@@ -2061,6 +2061,72 @@ fn a_merged_label_that_keeps_changing_is_looked_for_in_the_pixels_only_at_the_en
     assert_eq!(d.log, ["recognize"], "one look, at the end");
 }
 
+/// tam/broken_accessibility's code screen, 200x400 points: one element for the whole form, its
+/// label "Enter the code 7291 and press the arrow, →". Vision reads the words, never the arrow;
+/// the device renders the arrow as `arrow(20, 2)`. With `drawn_at`, the screenshot (1x) has that
+/// arrow white on a green button centred there.
+fn code_screen(drawn_at: Option<(usize, usize)>) -> FakeDevice {
+    use virtuoso::testing::{arrow, draw_glyph, fill_rect, filled};
+    let mut d = FakeDevice::new();
+    (d.width, d.height) = (200, 400);
+    d.add_screen("code", FakeScreen::new(vec![node("Enter the code 7291 and press the arrow, →", [0, 100, 200, 300])]));
+    d.show("code");
+    d.drawn = Some(vec![line("Enter the code 7291 and press the arrow", [10, 110, 190, 130])]);
+    let a = arrow(20, 2);
+    let mut img = filled(200, 400, [255, 255, 255]);
+    fill_rect(&mut img, virtuoso::screen::Rect { left: 10, top: 118, right: 190, bottom: 126 }, [30, 30, 30]);
+    fill_rect(&mut img, virtuoso::screen::Rect { left: 120, top: 170, right: 176, bottom: 226 }, [42, 157, 42]);
+    if let Some((x, y)) = drawn_at {
+        draw_glyph(&mut img, &a, x - a.width / 2, y - a.height / 2, 1, [255, 255, 255]);
+    }
+    d.shot = Some(virtuoso::image_util::encode(&img));
+    d.glyphs = Some(vec![arrow(14, 1), a, arrow(26, 2)]);
+    d
+}
+
+#[test]
+fn a_lone_symbol_vision_cannot_read_is_tapped_where_its_rendering_is_drawn() {
+    // Recognition first (it misses the arrow), then the arrow's renderings, one screenshot, and
+    // a tap where the arrow is drawn: early, once the merged label has held still.
+    let mut d = code_screen(Some((148, 198)));
+    let wait = Duration::from_secs(3);
+    let start = std::time::Instant::now();
+    let r = run_waiting(&mut d, "- tapOn: →\n", wait);
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    assert!(start.elapsed() < wait / 2, "found early: {:?}", start.elapsed());
+    assert_eq!(d.log[..3], ["recognize", "glyph →", "screenshot"]);
+    let tap: Vec<i32> = d.log[3].strip_prefix("tap ").expect("a tap").split(',').map(|n| n.parse().unwrap()).collect();
+    assert!((tap[0] - 148).abs() <= 1 && (tap[1] - 198).abs() <= 1, "tapped at {tap:?}");
+    assert_eq!(d.log.len(), 4, "{:?}", d.log);
+}
+
+#[test]
+fn a_lone_symbol_not_drawn_fails_the_step_as_before() {
+    let mut d = code_screen(None);
+    let r = run_waiting(&mut d, "- tapOn: →\n", Duration::from_secs(1));
+    assert_eq!(r.status, FlowStatus::Failed);
+    let err = r.error.unwrap();
+    assert!(err.contains("Element not found: \"→\""), "{err}");
+    assert!(err.contains("recognised on screen: \"Enter the code 7291 and press the arrow\""), "{err}");
+    assert_eq!(d.log, ["recognize", "glyph →", "screenshot", "recognize", "glyph →", "screenshot"], "once early, once at the end");
+}
+
+#[test]
+fn a_device_that_cannot_render_a_symbol_takes_no_screenshot_for_it() {
+    let mut d = code_screen(Some((148, 198)));
+    d.glyphs = None;
+    fails(&mut d, "- tapOn: →\n");
+    assert_eq!(d.log, ["recognize", "recognize"]);
+}
+
+#[test]
+fn a_word_vision_cannot_read_is_never_looked_for_as_a_symbol() {
+    let mut d = code_screen(Some((148, 198)));
+    d.add_screen("code", FakeScreen::new(vec![node("Enter the code 7291 and press the arrow, Go", [0, 100, 200, 300])]));
+    fails(&mut d, "- tapOn: Go\n");
+    assert_eq!(d.log, ["recognize", "recognize"]);
+}
+
 #[test]
 fn a_recognised_text_can_be_copied() {
     let mut d = drawn_app(&[("TA-BENCH-50", [100, 200, 300, 240])]);

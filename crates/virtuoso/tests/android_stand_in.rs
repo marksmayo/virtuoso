@@ -58,6 +58,14 @@ fn android_recognises_no_text_so_a_lookup_stays_with_the_tree() {
 }
 
 #[test]
+fn android_renders_no_symbol_so_a_lookup_stays_with_the_tree() {
+    // Rendering a symbol to find in the pixels is iOS's (its agent): Android's is not asked.
+    let (mut d, seen) = device(|_| screen(1));
+    assert_eq!(d.render_glyph("→", &virtuoso::glyph::SIZES).unwrap(), None);
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[test]
 fn an_android_apps_scroll_ends_with_its_drag_and_is_not_waited_for_still() {
     // The agent's drag lands its list before it answers: nothing moves on after, and the
     // agent is not asked.
