@@ -1869,3 +1869,37 @@ fn a_running_app_is_still_stopped_before_its_data_is_cleared() {
     d.clear_state(FIXTURE).unwrap();
     assert_eq!(virtuoso::ios::simctl_runs(), n + 1, "the running app is stopped by simctl");
 }
+
+#[test]
+fn typing_into_an_empty_field_waits_for_its_echo_not_half_a_second() {
+    // R15-I-01 (r4 M054): a field that starts empty shows no value (React Native's TextInput:
+    // app/profile's phone, code and bio). It got its first key, a blind half second, then the
+    // rest at 30 a second: in run 48160930974 those steps took 1400-1600 ms against speedrun's
+    // 717-991, while a field with a value, watched for its first key's echo, took 599. An empty
+    // field is watched for its value appearing too, and every key still lands.
+    let Some(mut d) = device() else { return };
+    fresh(&mut d, FIXTURE);
+    tap_on(&mut d, "Code");
+    let s = d.screen().unwrap();
+    let (x, y) = s.elements.iter().find(|e| e.id == "code-field").expect("the code field").bounds.center();
+    d.tap(x, y).unwrap();
+    settled(&mut d);
+    let mut took = Vec::new();
+    for round in 0..5 {
+        let start = std::time::Instant::now();
+        d.input_text("123456").unwrap();
+        took.push(start.elapsed().as_millis());
+        settled(&mut d);
+        if wait_for(&mut d, "Code: 123456", 5).is_none() {
+            panic!("round {round}: the full value was not typed (typing took {took:?} ms); on screen: {}", seen(&mut d, "code-typed"));
+        }
+        d.erase_text(6).unwrap();
+        settled(&mut d);
+        assert!(wait_for(&mut d, "No code", 5).is_some(), "round {round}: the code was not erased; on screen: {}", seen(&mut d, "code-erased"));
+    }
+    eprintln!("typing 6 digits into an empty field took {took:?} ms");
+    took.sort();
+    // The blind half second alone was 500 ms (with the first key and the rest at 30 a second,
+    // ~700); a first key's echo comes in ~100-200 ms.
+    assert!(took[2] < 450, "typing took {took:?} ms");
+}
