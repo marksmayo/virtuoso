@@ -1737,6 +1737,8 @@ fn a_link_whose_next_runflow_starts_with_anything_else_is_still_settled() {
         "- runFlow: start.yaml\n",
         "- runFlow:\n    commands:\n      - assertVisible: Sign in\n",
         "- runFlow:\n    commands: []\n",
+        // Nested past the look-ahead's depth (a file that runs itself would never end).
+        "- runFlow:\n    commands:\n    - runFlow:\n        commands:\n        - runFlow:\n            commands:\n            - runFlow:\n                commands:\n                - runFlow:\n                    commands:\n                    - runFlow:\n                        when:\n                          visible: Open in\n                        commands:\n                        - tapOn: Open in\n",
     ] {
         let mut d = app();
         d.platform = "android";
