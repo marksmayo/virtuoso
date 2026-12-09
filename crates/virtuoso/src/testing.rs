@@ -144,6 +144,11 @@ pub struct FakeDevice {
     pub drawn: Option<Vec<crate::recognize::Line>>,
     /// Where the page a scroll reached is still moving to (its screen's `coasts_to`).
     coasting: Option<String>,
+    /// Whether a scroll's drag goes any distance, as a browser's wheel step does.
+    pub any_distance: bool,
+    /// How far one of a wheel step's finger drags goes, wherever it starts (`None`: a step goes
+    /// any distance at once).
+    pub drag_reach: Option<i32>,
 }
 
 impl Default for FakeDevice {
@@ -184,6 +189,8 @@ impl FakeDevice {
             flicker: None,
             drawn: None,
             coasting: None,
+            any_distance: false,
+            drag_reach: None,
         }
     }
 
@@ -321,6 +328,14 @@ impl Device for FakeDevice {
         self.go(next);
         self.coasting = self.screens.get(&self.current).and_then(|s| s.coasts_to.clone());
         Ok(())
+    }
+
+    fn scrolls_any_distance(&self) -> bool {
+        self.any_distance
+    }
+
+    fn wheel_drag_reach(&self, _from: (i32, i32), _down: bool) -> Option<i32> {
+        self.drag_reach
     }
 
     fn scroll_still(&mut self) -> Result<bool> {

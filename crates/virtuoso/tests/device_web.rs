@@ -2389,6 +2389,16 @@ fn a_scroll_step_is_the_pages_own_scroll_not_a_wheel_or_a_finger() {
 }
 
 #[test]
+fn a_scroll_step_off_a_device_goes_any_distance_at_once_not_in_finger_drags() {
+    // Only Chrome on a device drags a wheel step, so only there is a step rounded to whole drags.
+    for phone in [None, Some("pixel-7")] {
+        let Some(d) = scrolled_to_row_as(phone, "?overscan=5", 30) else { return };
+        assert_eq!(d.wheel_drag_reach((200, 300), true), None, "{phone:?}");
+        assert_eq!(d.wheel_drag_reach((200, 300), false), None, "{phone:?}");
+    }
+}
+
+#[test]
 fn a_scroll_to_a_row_the_list_keeps_below_its_box_goes_straight_to_it() {
     // A row in the page but below the box is one exact step away, not a full one past it.
     let Some(mut d) = scrolled_to_row("?overscan=40", 30) else { return };
