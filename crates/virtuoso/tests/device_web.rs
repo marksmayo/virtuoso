@@ -1615,12 +1615,26 @@ fn a_tap_on_a_page_that_takes_input_is_one_click_with_or_without_the_check() {
     }
 }
 
-/// The settle page, opened and marked, with `button` tapped: how long a settle took and what it said.
+/// Has the page note, on its own clock, each time its settle's wait (the tracker's `until`) is
+/// asked (`askedAt`, and the quiet it was asked for, `askedQuiet`) and each time it answers still
+/// (`stillAt`): a test can time a settle in the page, where a loaded machine's slow round trips
+/// to the browser do not count.
+const WATCH_UNTIL: &str = "{ const u = __virtuoso.until; __virtuoso.until = (...a) => { window.askedAt = performance.now(); window.askedQuiet = a[0]; return u(...a).then((r) => { if (r[1]) window.stillAt = performance.now(); return r; }); }; } 0";
+
+/// How long after the ticker the tapped button started (`tickerFrom`) its settle's wait in the
+/// page answered still (`stillAt`), on the page's clock: NaN if it never did.
+fn still_after_ticker(d: &mut WebDevice) -> f64 {
+    num(d, "window.stillAt - window.tickerFrom")
+}
+
+/// The settle page, opened and marked, with `button` tapped: how long a settle took and what it
+/// said. The page notes its settle's wait (WATCH_UNTIL).
 fn settle_after(button: &str, no_change_ms: u64, timeout_ms: u64) -> Option<(WebDevice, std::time::Duration, virtuoso::device::Settled)> {
     let mut d = device()?;
     let url = serve_fixtures();
     launch(&mut d, &format!("{url}/settle.html"), false);
     let (x, y) = centre(&mut d, button);
+    d.evaluate(WATCH_UNTIL).unwrap();
     d.mark().unwrap();
     d.tap(x, y).unwrap();
     let t = std::time::Instant::now();
@@ -1724,17 +1738,27 @@ fn a_page_that_never_stops_changing_times_out() {
 fn an_interval_an_action_started_holds_a_settle_between_its_ticks() {
     // It changes the page every 120 ms, longer than the quiet: between ticks the page only
     // looks still. (On a slow runner a 50 ms ticker's late tick looked still the same way.)
-    let Some((_, took, s)) = settle_after("ticker", 200, 1200) else { return };
-    assert!(s.timed_out, "{s:?} after {took:?}");
+    // The tracker holds the ticker for 1.5 s from when it began: a settle that ends before
+    // then was not held. Timed on the page's clock, from the ticker's start: the 1.2 s settle
+    // can outlast the hold when a loaded machine's tap comes back late (as the lateticker test
+    // below did on the CI Mac), and the page may then rightly look still between late ticks.
+    let Some((mut d, took, s)) = settle_after("ticker", 200, 1200) else { return };
+    let held = still_after_ticker(&mut d);
+    assert!(s.timed_out || held >= 1500.0, "{s:?} after {took:?}: still {held:.0} ms after the ticker began, inside its 1.5 s");
 }
 
 #[test]
 fn an_interval_whose_tick_comes_late_still_holds_the_settle() {
     // A busy runner (or a throttled page) runs a tick well after it was due. The first tick
     // here takes 300 ms and changes nothing, so the next comes late, with the page quiet for
-    // longer than the settle asks: the ticker is still the action's work.
-    let Some((_, took, s)) = settle_after("lateticker", 200, 1200) else { return };
-    assert!(s.timed_out, "{s:?} after {took:?}");
+    // longer than the settle asks: the ticker is still the action's work, for the tracker's
+    // 1.5 s from its start. Timed on the page's clock, from the ticker's start: on the CI Mac
+    // under load Safari's tap and its looks after took ~450 ms to come back, the 1.5 s were up
+    // ~1.05 s into the settle, and it rightly ended at the next quiet (runs 48173289268,
+    // 48210250579). A tracker that did not hold the ticker ends it ~310 ms from the start.
+    let Some((mut d, took, s)) = settle_after("lateticker", 200, 1200) else { return };
+    let held = still_after_ticker(&mut d);
+    assert!(s.timed_out || held >= 1500.0, "{s:?} after {took:?}: still {held:.0} ms after the ticker began, inside its 1.5 s");
 }
 
 #[test]
@@ -1866,24 +1890,42 @@ fn a_settle_straight_after_a_launch_never_ends_on_the_next_steps_text() {
 fn a_scrolls_drag_is_not_an_action_whose_timers_hold_its_settle() {
     // scrollUntilVisible looks again after each drag: a load the scroll set going (a feed's
     // next page) is not waited for, as a tap's work is.
+    //
+    // Timed on the page's clock: the feed loads 1 s after its last scroll, and every read of the
+    // tracker's state is noted with the time and what the page showed then. The first read
+    // after the scroll (the drag's landing) has to come before the load is due, or the run
+    // cannot tell (Safari's drag on a loaded CI Mac took ~950 ms, past a 500 ms load: run
+    // 48210250579); the settle's last read, the one it ended on, has to have come before the
+    // load. Not longer than 1 s: the tracker counts no timer longer, and a drag that was an
+    // action would then not be held by it either.
     use virtuoso::device::Lift;
+    const LOAD_MS: f64 = 1000.0;
     let Some(mut d) = device() else { return };
     let url = serve_fixtures();
-    launch(&mut d, &format!("{url}/loadmore.html"), false);
-    std::thread::sleep(std::time::Duration::from_millis(1600));
-    let swiped = std::time::Instant::now();
-    d.swipe((200, 250), (200, 50), 50, Lift::Cancel).unwrap();
-    let t = std::time::Instant::now();
-    let s = d.settle(std::time::Duration::ZERO, std::time::Duration::from_secs(5)).unwrap();
-    let settled = t.elapsed();
-    assert!(!s.timed_out);
-    // (Safari: each of its WebDriver round trips is a few ms more than a CDP one.)
-    let most = if on_safari() { 700 } else { 300 };
-    assert!(settled < std::time::Duration::from_millis(most), "took {settled:?}");
-    let shown = out(&mut d);
-    // When the page's last action began (its tracker's mark), for a failure to say.
-    let since_mark = num(&mut d, "performance.now() - __virtuoso.marked");
-    assert_eq!(shown, "Nothing yet", "back before the load (swipe {:?} before the read, its settle {settled:?}; the action began {since_mark:.0} ms ago)", swiped.elapsed());
+    for attempt in 1..=2 {
+        launch(&mut d, &format!("{url}/loadmore.html?ms={LOAD_MS}&attempt={attempt}"), false);
+        d.evaluate("{ const st = __virtuoso.state, out = document.getElementById('out'); window.reads = []; __virtuoso.state = function () { window.reads.push([performance.now(), out.textContent]); return st.apply(this, arguments); }; } 0").unwrap();
+        // The page's own mark (its load) long enough ago that nothing marks the drag but the
+        // drag itself.
+        std::thread::sleep(std::time::Duration::from_millis(1600));
+        d.swipe((200, 250), (200, 50), 50, Lift::Cancel).unwrap();
+        let s = d.settle(std::time::Duration::ZERO, std::time::Duration::from_secs(5)).unwrap();
+        assert!(!s.timed_out);
+        let v = d.evaluate("[window.lastScrollAt ?? null, window.reads, performance.now() - __virtuoso.marked]").unwrap();
+        let last_scroll = v[0].as_f64().expect("the drag scrolled the feed");
+        let since_mark = v[2].as_f64().unwrap_or(f64::NAN);
+        let reads: Vec<(f64, String)> = v[1].as_array().unwrap().iter().map(|r| (r[0].as_f64().unwrap(), r[1].as_str().unwrap_or_default().to_string())).filter(|(t, _)| *t >= last_scroll).collect();
+        let (first, _) = reads.first().cloned().expect("the tracker's state read after the drag");
+        let (end, shown) = reads.last().cloned().unwrap();
+        let first = first - last_scroll;
+        if first >= LOAD_MS {
+            assert!(attempt < 2, "inconclusive twice: the drag's landing read the page {first:.0} ms after its last scroll, the load already due ({LOAD_MS} ms)");
+            continue;
+        }
+        // (When the page's last action began, its tracker's mark, for a failure to say.)
+        assert_eq!(shown, "Nothing yet", "the settle waited for the load: it ended {:.0} ms after the last scroll (the landing read {first:.0} ms after it; the action began {since_mark:.0} ms ago)", end - last_scroll);
+        return;
+    }
 }
 
 /// A tall page that goes on moving after a scroll reaches it, as Chrome on a phone kept a page
@@ -2005,9 +2047,14 @@ fn an_interval_a_tap_starts_holds_its_settle_with_no_mark_but_the_tap() {
     launch(&mut d, &format!("{url}/settle.html"), false);
     std::thread::sleep(std::time::Duration::from_millis(1700));
     let (x, y) = centre(&mut d, "ticker");
+    d.evaluate(WATCH_UNTIL).unwrap();
     d.tap(x, y).unwrap();
     let s = d.settle(std::time::Duration::from_millis(200), std::time::Duration::from_millis(1200)).unwrap();
-    assert!(s.timed_out, "{s:?}");
+    // Held for the tracker's 1.5 s from the ticker's start, on the page's clock (see
+    // an_interval_whose_tick_comes_late_still_holds_the_settle): a slow tap can leave less of
+    // them than the settle's 1.2 s.
+    let held = still_after_ticker(&mut d);
+    assert!(s.timed_out || held >= 1500.0, "{s:?}: still {held:.0} ms after the ticker began, inside its 1.5 s");
 }
 
 #[test]
@@ -2071,19 +2118,26 @@ fn a_key_with_a_lookup_next_settles_without_waiting_for_quiet() {
     launch(&mut d, &serve(INPUT), false);
     let (x, y) = centre(&mut d, "name");
     d.tap(x, y).unwrap();
-    let quiet = virtuoso::web::web_quiet(false);
+    // Seen in the page: the quiet its wait was asked for, and how long that wait took, on the
+    // page's clock. Timed on the host, a settle is a round trip to the browser at the least, and
+    // one Safari round trip on a loaded CI Mac came to more than the 10 ms quiet (11.6 ms, the
+    // quickest of five: run 48156160286). So does any page-side time counted from the key: the
+    // key's answer and the settle's ask are a round trip apart.
+    let quiet = virtuoso::web::web_quiet(false).as_secs_f64() * 1000.0;
+    d.evaluate(WATCH_UNTIL).unwrap();
     let took = (0..5)
         .map(|_| {
             d.next_step_types(false);
             d.next_step_reads(true);
             d.press_key(Key::Tab).unwrap();
-            let t = std::time::Instant::now();
             d.settle(std::time::Duration::from_millis(300), std::time::Duration::from_secs(5)).unwrap();
-            t.elapsed()
+            let v = d.evaluate("(() => { const r = [window.askedQuiet ?? null, window.stillAt - window.askedAt]; window.askedQuiet = window.askedAt = window.stillAt = undefined; return r; })()").unwrap();
+            assert_eq!(v[0], json!(0), "the page was asked to wait out a quiet");
+            v[1].as_f64().unwrap_or(f64::NAN)
         })
-        .min()
-        .unwrap();
-    assert!(took < quiet, "took {took:?}");
+        .fold(f64::INFINITY, f64::min);
+    // The quickest of five: a busy machine can slow a page's wait, never speed one up.
+    assert!(took < quiet, "the page's wait took {took:.1} ms");
 }
 
 #[test]
