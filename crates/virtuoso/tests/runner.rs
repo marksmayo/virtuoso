@@ -2054,6 +2054,87 @@ fn a_capped_wheel_step_that_went_past_rows_after_others_landed_halves_toward_the
     assert_eq!(w.step(860, 440), 440, "two in a row: the box alone");
 }
 
+/// A browser on a 1080 x 1300 screen whose wheel steps go as far as asked (`reach`: each a finger
+/// drag that far at most), over a 500 px box (y 400..900, middle 650) of 40 px rows from its top
+/// to `rows_end`, which the page keeps below the box: a step of the box and the rows below it,
+/// less the tallest row and 4 px; never less than the box alone (456 px). It scrolls to "past",
+/// rows none of which it had. The swipes of a scroll to a row it never finds.
+fn wheel_swipes(reach: Option<i32>, rows_end: i32) -> Vec<String> {
+    use virtuoso::screen::{ENABLED, SCROLLABLE, VISIBLE};
+    let mut d = FakeDevice::new();
+    d.platform = "web";
+    d.height = 1300;
+    d.any_distance = true;
+    d.drag_reach = reach;
+    let rows = |name: &str| {
+        let mut nodes = vec![node("", [0, 400, 1080, 900]).flags(VISIBLE | ENABLED | SCROLLABLE)];
+        nodes.extend((0..(rows_end - 400) / 40).map(|i| node(&format!("{name} {i}"), [0, 400 + i * 40, 1080, 440 + i * 40]).depth(2)));
+        nodes
+    };
+    d.add_screen("table", FakeScreen::new(rows("Row")).scrolls_to("past"));
+    d.add_screen("past", FakeScreen::new(rows("Past")));
+    d.show("table");
+    let r = run(&mut d, "appId: a
+---
+- scrollUntilVisible:
+    element: Nowhere
+    timeout: 50
+");
+    assert_eq!(r.status, FlowStatus::Failed);
+    d.log.iter().filter(|l| l.starts_with("swipe")).take(2).cloned().collect()
+}
+
+#[test]
+fn a_device_that_drags_its_wheel_steps_takes_each_in_whole_drags_when_the_step_allows_it() {
+    // Chrome on a phone drags a wheel step from the box's middle, each drag as far as the room to
+    // the screen's edge: 956 px at 400 a drag is two whole drags and a part. 800 px is two, and
+    // still more than the box alone, so no row goes by unseen.
+    let swipes = wheel_swipes(Some(400), 1400);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,-150 50ms cancel");
+}
+
+#[test]
+fn a_wheel_step_shortened_to_whole_drags_is_the_step_a_scroll_goes_back_half_of() {
+    // The step taken (800 px, not 956) is the one a landing with no row in common goes back
+    // half of, and the one later steps are measured against.
+    let swipes = wheel_swipes(Some(400), 1400);
+    assert_eq!(swipes[1], "swipe 540,650 -> 540,1050 50ms cancel");
+}
+
+#[test]
+fn a_wheel_step_is_never_shortened_to_whole_drags_below_the_box_alone() {
+    // 476 px at 300 a drag: one whole drag (300 px) is less than the box alone (456 px), and a
+    // step that short could go past a row: the step stays as it is.
+    let swipes = wheel_swipes(Some(300), 920);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,174 50ms cancel");
+}
+
+#[test]
+fn a_device_without_a_drag_reach_keeps_its_wheel_steps_as_they_are() {
+    let swipes = wheel_swipes(None, 1400);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,-306 50ms cancel");
+    assert_eq!(swipes[1], "swipe 540,650 -> 540,1128 50ms cancel");
+}
+
+#[test]
+fn a_wheel_step_within_one_drag_is_taken_as_it_is() {
+    let swipes = wheel_swipes(Some(1000), 1400);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,-306 50ms cancel");
+}
+
+#[test]
+fn a_wheel_step_already_in_whole_drags_is_taken_as_it_is() {
+    // 956 px at 478 a drag: two whole drags, none of them a part.
+    let swipes = wheel_swipes(Some(478), 1400);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,-306 50ms cancel");
+}
+
+#[test]
+fn a_device_whose_drag_has_no_room_keeps_its_wheel_steps_as_they_are() {
+    let swipes = wheel_swipes(Some(0), 1400);
+    assert_eq!(swipes[0], "swipe 540,650 -> 540,-306 50ms cancel");
+}
+
 #[test]
 fn a_first_wheel_step_that_went_past_rows_leaves_the_box_alone() {
     use virtuoso::runner::WheelSteps;

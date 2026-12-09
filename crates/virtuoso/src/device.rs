@@ -262,6 +262,13 @@ pub trait Device {
     fn scrolls_any_distance(&self) -> bool {
         false
     }
+    /// On a device that takes a scroll's wheel step as finger drags from one point (Chrome on a
+    /// phone), how far one of them from `from` moves the page (`down`: the content scrolls
+    /// down): a longer step is that many drags, the last one partial. `None`: a step goes any
+    /// distance at once (a desktop browser's scroll), or the device does not wheel.
+    fn wheel_drag_reach(&self, _from: (i32, i32), _down: bool) -> Option<i32> {
+        None
+    }
     fn scroll_quiet(&self) -> Duration {
         Duration::from_millis(300)
     }

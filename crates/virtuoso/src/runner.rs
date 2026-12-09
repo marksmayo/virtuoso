@@ -1521,10 +1521,25 @@ impl<'a> Runner<'a> {
         let below = rows.iter().map(|&j| screen.elements[j].bounds.bottom).max().unwrap_or(b.bottom).max(b.bottom) - b.bottom;
         let above = b.top - rows.iter().map(|&j| screen.elements[j].bounds.top).min().unwrap_or(b.top).min(b.top);
         let step = w.step((b.height() + below + above - tallest - 4).max(b.height() / 2), floor);
+        // On a device that drags its wheel steps (Chrome on a phone), a step whose last drag
+        // would be a part of one goes as far as its whole drags, when that is still the box alone
+        // or more: a drag fewer, and every row still passes through the box (see `floor`).
+        let step = self.dev.wheel_drag_reach(at, down).map_or(step, |reach| whole_drags(step, reach, floor));
         let step = if down { step } else { -step };
         w.last = Some((texts, step, true));
         Some((at, step))
     }
+}
+
+/// A wheel step `step` long, taken as finger drags of `reach` at most: as far as its whole drags
+/// when its last would be a part of one and they go `floor` (the box alone) or more, else as it
+/// is. Only ever shorter.
+fn whole_drags(step: i32, reach: i32, floor: i32) -> i32 {
+    if reach <= 0 {
+        return step;
+    }
+    let whole = step / reach * reach;
+    if whole >= floor && whole < step { whole } else { step }
 }
 
 /// What a scroll's wheel steps learned: the last landing's rows and step (and whether that step

@@ -1195,6 +1195,36 @@ const CLEAR_OPENED: &str = "window.__virtuoso && (window.__virtuoso.opened = 0),
 /// emulated phone's list 285 px).
 const TOUCH_SLOP: i32 = 15;
 
+/// Where each of the finger drags from `from` ends that together scroll a page on a `size`
+/// screen as far as one drag to `to` would: a drag has to fit on the screen, so a longer one is
+/// several from the same point, each as long (to 4 px from the edge at most), and each goes on
+/// by the slop Chrome keeps of its first pixels, or the page moves that much short. An end is
+/// held a pixel inside the screen.
+pub fn finger_drag_ends(from: (i32, i32), to: (i32, i32), size: (i32, i32)) -> Vec<(i32, i32)> {
+    let (w, h) = size;
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let room = |p: i32, d: i32, size: i32| if d < 0 { p - 4 } else { size - 4 - p };
+    let fits = (room(from.0, dx, w).max(1), room(from.1, dy, h).max(1));
+    let n = ((dx.abs() + fits.0 - 1) / fits.0).max((dy.abs() + fits.1 - 1) / fits.1).max(1);
+    (0..n)
+        .map(|i| {
+            let part = |d: i32| d * (i + 1) / n - d * i / n;
+            let (px, py) = (part(dx), part(dy));
+            let slop = |d: i32| if d == 0 { 0 } else { d.signum() * TOUCH_SLOP };
+            let end = (from.0 + px + slop(px), from.1 + py + slop(py));
+            (end.0.clamp(1, w.saturating_sub(1).max(1)), end.1.clamp(1, h.saturating_sub(1).max(1)))
+        })
+        .collect()
+}
+
+/// How far one of `finger_drag_ends`' drags from `p` moves a page along an axis `size` long,
+/// toward its start (`d` below 0, the finger moving up or left) or its end: as far as the drag's
+/// end can go before it is held a pixel inside the screen, less the slop. `None`: no room.
+pub fn drag_reach(p: i32, d: i32, size: i32) -> Option<i32> {
+    let reach = if d < 0 { p - 1 } else { size - 1 - p } - TOUCH_SLOP;
+    (reach > 0).then_some(reach)
+}
+
 /// How long after a read a look with nothing sent to Chrome since is still that read: the time
 /// one step takes to follow another, not a wait's.
 const SAME_LOOK: Duration = Duration::from_millis(30);
@@ -2097,17 +2127,8 @@ impl Device for WebDevice {
                 // the same point, all in one send, landed once. Each drag goes on by the slop
                 // Chrome keeps of its first pixels, or the list moves that much short.
                 let (w, h) = self.last.as_ref().map(|t| (t.width, t.height)).unwrap_or((i32::MAX, i32::MAX));
-                let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-                let room = |p: i32, d: i32, size: i32| if d < 0 { p - 4 } else { size - 4 - p };
-                let fits = (room(from.0, dx, w).max(1), room(from.1, dy, h).max(1));
-                let n = ((dx.abs() + fits.0 - 1) / fits.0).max((dy.abs() + fits.1 - 1) / fits.1).max(1);
                 let mut calls = Vec::new();
-                for i in 0..n {
-                    let part = |d: i32| d * (i + 1) / n - d * i / n;
-                    let (px, py) = (part(dx), part(dy));
-                    let slop = |d: i32| if d == 0 { 0 } else { d.signum() * TOUCH_SLOP };
-                    let end = (from.0 + px + slop(px), from.1 + py + slop(py));
-                    let end = (end.0.clamp(1, w.saturating_sub(1).max(1)), end.1.clamp(1, h.saturating_sub(1).max(1)));
+                for end in finger_drag_ends(from, to, (w, h)) {
                     calls.extend([(t, touch("touchStart", Some(from))), (t, touch("touchMove", Some(end))), (t, touch("touchCancel", None))]);
                 }
                 self.page_calls(&calls)?;
@@ -2384,6 +2405,12 @@ impl Device for WebDevice {
     /// scroll's drags need no quiet of their own (a virtualized list re-renders at each).
     fn scrolls_any_distance(&self) -> bool {
         true
+    }
+
+    /// Chrome on a device takes a step as finger drags from its start (see `finger_drag_ends`),
+    /// each moving the page `drag_reach` at most; elsewhere the page's own scroll goes any distance.
+    fn wheel_drag_reach(&self, from: (i32, i32), down: bool) -> Option<i32> {
+        self.android.as_ref().and(self.last.as_ref()).and_then(|t| drag_reach(from.1, if down { -1 } else { 1 }, t.height))
     }
 
     fn scroll_quiet(&self) -> Duration {
@@ -2933,6 +2960,39 @@ mod tests {
         // After one that had (and not to what the wait is for): no sooner than 30 ms on.
         assert_eq!(call(200, Some((7, true))), (false, "30, was, 30".to_string()));
         assert_eq!(call(12, Some((7, true))), (false, "12, was, 12".to_string()));
+    }
+
+    #[test]
+    fn a_long_finger_drag_is_several_from_the_same_point_each_going_on_by_the_slop() {
+        // virtualized_table on a Pixel 7: an 824 px step from the box's middle (y 391) is three
+        // drags, each as long and 15 px more.
+        assert_eq!(finger_drag_ends((206, 391), (206, 391 - 824), (412, 839)), [(206, 102), (206, 101), (206, 101)]);
+        assert_eq!(finger_drag_ends((206, 391), (206, 491), (412, 839)), [(206, 506)]);
+        // A drag past the screen's edge is held a pixel inside it.
+        assert_eq!(finger_drag_ends((206, 391), (206, 4), (412, 839)), [(206, 1)]);
+    }
+
+    #[test]
+    fn a_finger_drag_reaches_as_far_as_its_end_can_go_less_the_slop() {
+        assert_eq!(drag_reach(391, -1, 839), Some(375), "up from y 391: to y 1, less 15");
+        assert_eq!(drag_reach(391, 1, 839), Some(432), "down: to y 838, less 15");
+        assert_eq!(drag_reach(16, -1, 839), None, "no room");
+    }
+
+    #[test]
+    fn a_step_of_whole_reaches_is_that_many_drags_each_moving_the_page_its_reach() {
+        // What the runner rounds a wheel step to: k drags, none held at the edge, so the page
+        // moves the whole step.
+        for (from, d) in [(391, -1), (391, 1), (600, -1), (120, 1)] {
+            let reach = drag_reach(from, d, 839).unwrap();
+            for k in 1..=4 {
+                let ends = finger_drag_ends((206, from), (206, from + d * k * reach), (412, 839));
+                assert_eq!(ends.len() as i32, k, "{k} reaches from {from}");
+                for end in ends {
+                    assert_eq!((end.1 - from).abs() - TOUCH_SLOP, reach, "{k} reaches from {from}: {end:?}");
+                }
+            }
+        }
     }
 
     #[test]
