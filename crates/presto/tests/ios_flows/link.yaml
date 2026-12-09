@@ -1,0 +1,5 @@
+appId: dev.presto.fixture
+---
+- launchApp
+- openLink: presto-fixture://flow
+- assertVisible: Opened presto-fixture://flow

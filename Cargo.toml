@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/virtuoso", "crates/virtuoso-bench", "crates/virtuoso-benches"]
+members = ["crates/presto", "crates/presto-bench", "crates/presto-benches"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,7 +21,7 @@ panic = "abort"
 opt-level = "s"
 
 # The benchmark harness only starts and times processes: built quickly, without LTO, so a CI
-# run does not spend minutes on it. (virtuoso, which is measured, stays on release.)
+# run does not spend minutes on it. (presto, which is measured, stays on release.)
 [profile.harness]
 inherits = "release"
 opt-level = 2
