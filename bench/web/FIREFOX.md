@@ -20,10 +20,10 @@ Cypress. Playwright and e2e drive Playwright's own Firefox build (below).
 
 | Tool | In Firefox? | How | As a Pixel 7 |
 |---|---|---|---|
-| virtuoso | yes (#68, #78) | `--device firefox`: Firefox over WebDriver BiDi, `VIRTUOSO_FIREFOX` | its own `--emulate pixel-7` (`VIRTUOSO_EMULATE`): screen, scale, user agent, and touch through Firefox's profile prefs (Firefox 161 has no BiDi touch override) |
+| virtuoso | yes (#68, #78) | `--device firefox`: Firefox over WebDriver BiDi, `VIRTUOSO_FIREFOX` | its own `--emulate pixel-7` (`VIRTUOSO_EMULATE`): screen, scale, user agent, and touch through Firefox's profile prefs (Firefox 162 has no BiDi touch override) |
 | Playwright | yes, **its own Firefox build** | `firefox.launch()` on the build `playwright install firefox` fetches (Juggler); the pinned stock Firefox over WebDriver BiDi with `VIRTUOSO_BENCH_PLAYWRIGHT_FIREFOX=stock` | viewport, scale, user agent and touch (its build has a touch override) |
-| Puppeteer | yes | `puppeteer.launch({ browser: 'firefox', executablePath })`: stock Firefox over WebDriver BiDi | `page.emulate`: viewport, scale and user agent; its touch override is BiDi's `emulation.setTouchOverride`, which Firefox 161 does not have yet (Puppeteer skips it); `isMobile` has no BiDi counterpart |
-| Selenium | yes | geckodriver, stock Firefox; BiDi on to size the page | geckodriver has no mobile emulation: the viewport and scale over BiDi (`browsingContext.setViewport`), the user agent by Firefox's `general.useragent.override` preference; touch as Puppeteer's (none in 161) |
+| Puppeteer | yes | `puppeteer.launch({ browser: 'firefox', executablePath })`: stock Firefox over WebDriver BiDi | `page.emulate`: viewport, scale and user agent; its touch override is BiDi's `emulation.setTouchOverride`, which Firefox 162 does not have yet (Puppeteer skips it); `isMobile` has no BiDi counterpart |
+| Selenium | yes | geckodriver, stock Firefox; BiDi on to size the page | geckodriver has no mobile emulation: the viewport and scale over BiDi (`browsingContext.setViewport`), the user agent by Firefox's `general.useragent.override` preference; touch as Puppeteer's (none in 162) |
 | Cypress | yes | `cypress run --browser <VIRTUOSO_FIREFOX>` (Cypress drives Firefox over BiDi) | viewport and user agent, as in Chrome (Cypress emulates no touch or scale in either) |
 | e2e | yes, **Playwright's Firefox** | its web engine with `browser: 'firefox'`: it launches Playwright's Firefox itself (in Chrome it attaches over CDP to the pinned Chrome; Firefox has no CDP) | viewport and user agent, as in Chrome (no touch or scale setting) |
 | Maestro | **no**: sits the Firefox fields out | its web mode is chromedriver and CDP only (`CdpWebDriver`, `ChromeDriverService` in maestro-client 2.11.0) | |
@@ -32,8 +32,10 @@ The README notes Maestro's absence under each Firefox field (`VIRTUOSO_BENCH_NOT
 
 **Firefox as a Pixel 7.** Firefox has no device emulation of Chrome's kind (one switch for screen,
 scale, touch, mobile viewport and user agent). What each tool sets is in the table: every tool
-gets the 412 × 839 page and the Pixel 7's user agent (`bench/web/phones.json`); the scale (2.625)
-all but Cypress and e2e; touch only Playwright, through its patched build. Stock Firefox 161 has
+gets the 412 × 839 page and a Pixel 7 user agent: the other tools send `bench/web/phones.json`'s
+(Chrome's), virtuoso sends Firefox for Android's (`firefox_user_agent` in `web.rs`); the
+benchmark app reads neither, so every tool gets the same pages. The scale (2.625) goes to
+all but Cypress and e2e; touch only to Playwright, through its patched build. Stock Firefox 162 has
 no BiDi touch override, so Puppeteer, Selenium (and virtuoso, through BiDi) run the phone fields
 with a mouse's pointer: a page that asks `ontouchstart` or `(pointer: coarse)` sees a desktop.
 

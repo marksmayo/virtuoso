@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      FIREFOX_ANDROID: "161.0"
-      APK_SIZE: "142701270"
+      FIREFOX_ANDROID: "162.0"
+      APK_SIZE: "144478303"
       # Mozilla Release Engineering's signing certificate (apksigner --print-certs).
       MOZILLA_CERT_SHA256: a78b62a5165b4494b2fead9e76a280d22d937fee6251aece599446b2ea319b04
     steps:
