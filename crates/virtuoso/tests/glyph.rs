@@ -3,7 +3,7 @@
 
 use serde_json::json;
 use virtuoso::flow::Selector;
-use virtuoso::glyph::{locate, parse, target, Gray, PAD};
+use virtuoso::glyph::{locate, locate_counted, parse, target, Gray, PAD, SIZES};
 use virtuoso::image_util::Rgba;
 use virtuoso::screen::{Element, Rect, ScreenTree, ENABLED, VISIBLE};
 use virtuoso::testing::{arrow, draw_glyph, fill_rect, filled};
@@ -137,7 +137,7 @@ fn nothing_is_found_with_nothing_to_match() {
     // A rendering larger than the frame, and one of a single level: no match to weigh.
     let flat = Gray { width: 8, height: 8, px: vec![255.0; 64] };
     let huge = Gray { width: 300, height: 10, px: arrow(20, 2).px.repeat(20)[..3000].to_vec() };
-    assert_eq!(locate(&img, &screen, 1, &[flat, huge]), None);
+    assert_eq!(locate(&img, &screen, 1, &[huge, flat]), None);
     assert_eq!(locate(&img, &screen, 1, &[]), None);
     assert_eq!(locate(&img, &screen, 2, &renderings()), None, "a frame off the screen");
     assert_eq!(locate(&img, &screen, 9, &renderings()), None, "no such element");
@@ -176,4 +176,63 @@ fn the_agents_renderings_are_averaged_to_points_and_cut_to_their_ink() {
     want[PAD * side + PAD] = 255.0;
     assert_eq!(glyphs, vec![Gray { width: side, height: side, px: want }], "no ink, too few bytes, and no bytes are left out");
     assert_eq!(parse(&json!({"ok": true})), vec![]);
+}
+
+/// tam/broken_accessibility's code step as an iPhone 11 Pro Max shows it: 414x896 points at 3x,
+/// the form's one element [0,102][414,896], the keyboard over its lower part, the words, the code
+/// field, and a green button at [245,490][301,546] with a white arrow about 17 points long on it
+/// (not one of the renderings exactly). With `twin`, a second such button at [60,300][116,356].
+fn phone(twin: bool) -> (Rgba, ScreenTree) {
+    let keyboard = r(0, 578, 414, 896);
+    let root = Element { bounds: r(0, 0, 414, 896), flags: VISIBLE | ENABLED, ..Default::default() };
+    let els = [("", r(0, 48, 414, 102)), (LABEL, r(0, 102, 414, 896)), ("", keyboard)];
+    let all = std::iter::once(root).chain(els.iter().map(|(t, b)| Element { depth: 1, text: t.to_string(), bounds: *b, flags: VISIBLE | ENABLED, ..Default::default() }));
+    let screen = ScreenTree::new(all.collect(), 414, 896);
+    let mut img = filled(1242, 2688, WHITE);
+    let px = |r: Rect| Rect { left: r.left * 3, top: r.top * 3, right: r.right * 3, bottom: r.bottom * 3 };
+    for (l, rt) in [(40, 90), (96, 130), (136, 190), (196, 240), (246, 290), (296, 374)] {
+        fill_rect(&mut img, px(r(l, 440, rt, 452)), [30, 30, 30]);
+    }
+    for side in [r(113, 494, 233, 495), r(113, 541, 233, 542), r(113, 494, 114, 542), r(232, 494, 233, 542)] {
+        fill_rect(&mut img, px(side), [204, 204, 204]);
+    }
+    fill_rect(&mut img, px(keyboard), [210, 212, 218]);
+    let a = arrow(50, 5);
+    let mut button = |cx: usize, cy: usize| {
+        fill_rect(&mut img, px(r(cx as i32 - 28, cy as i32 - 28, cx as i32 + 28, cy as i32 + 28)), GREEN);
+        draw_glyph(&mut img, &a, cx * 3 - a.width / 2, cy * 3 - a.height / 2, 1, WHITE);
+    };
+    button(273, 518);
+    if twin {
+        button(88, 328);
+    }
+    (img, screen)
+}
+
+/// The arrow's renderings at each size the agent is asked for.
+fn phone_renderings() -> Vec<Gray> {
+    SIZES.iter().map(|&s| arrow(s as usize * 7 / 10, (s as usize / 12).max(1))).collect()
+}
+
+#[test]
+fn a_phone_sized_form_is_searched_coarse_then_fine() {
+    // Every rendering over every point of the form summed 168.8M products here (the device
+    // test's tap took 7.7 s past its wait in a debug build on CI). A search at half the points
+    // over every other size, then at full points only around its best few places, is under a
+    // twentieth of that, and finds the same arrow.
+    let (img, screen) = phone(false);
+    let glyphs = phone_renderings();
+    let start = std::time::Instant::now();
+    let (found, work) = locate_counted(&img, &screen, 2, &glyphs);
+    println!("locate: {work} products in {:?}", start.elapsed());
+    let found = found.expect("the arrow on the button");
+    let (x, y) = centre(found);
+    assert!((x - 273).abs() <= 1 && (y - 518).abs() <= 1, "found at {found}");
+    assert!(work < 168_800_000 / 20, "{work} products");
+}
+
+#[test]
+fn a_twin_found_in_the_coarse_search_is_weighed_in_the_fine_one() {
+    let (img, screen) = phone(true);
+    assert_eq!(locate(&img, &screen, 2, &phone_renderings()), None, "which arrow is not clear");
 }
