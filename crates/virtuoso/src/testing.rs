@@ -142,6 +142,11 @@ pub struct FakeDevice {
     /// The text drawn on the screen, as recognition finds it in a screenshot; `None`: the device
     /// cannot recognise text (each ask is then not logged).
     pub drawn: Option<Vec<crate::recognize::Line>>,
+    /// A symbol as the device renders it, at each size asked for; `None`: it cannot (each ask
+    /// is then not logged).
+    pub glyphs: Option<Vec<crate::glyph::Gray>>,
+    /// The screenshot's PNG (a 4x8 gray one when `None`).
+    pub shot: Option<Vec<u8>>,
     /// Where the page a scroll reached is still moving to (its screen's `coasts_to`).
     coasting: Option<String>,
     /// Whether a scroll's drag goes any distance, as a browser's wheel step does.
@@ -188,6 +193,8 @@ impl FakeDevice {
             expected_ids: vec![],
             flicker: None,
             drawn: None,
+            glyphs: None,
+            shot: None,
             coasting: None,
             any_distance: false,
             drag_reach: None,
@@ -464,7 +471,14 @@ impl Device for FakeDevice {
 
     fn screenshot(&mut self) -> Result<Vec<u8>> {
         self.log.push("screenshot".into());
-        Ok(crate::image_util::solid_png(4, 8, [200, 200, 200]))
+        Ok(self.shot.clone().unwrap_or_else(|| crate::image_util::solid_png(4, 8, [200, 200, 200])))
+    }
+
+    fn render_glyph(&mut self, symbol: &str, _sizes: &[u32]) -> Result<Option<Vec<crate::glyph::Gray>>> {
+        if self.glyphs.is_some() {
+            self.log.push(format!("glyph {symbol}"));
+        }
+        Ok(self.glyphs.clone())
     }
 
     fn recognize_text(&mut self) -> Result<Option<Vec<crate::recognize::Line>>> {
@@ -544,5 +558,62 @@ impl Device for FakeDevice {
     }
     fn id(&self) -> String {
         "fake-1".into()
+    }
+}
+
+/// An arrow (→) as a rendering of it is: its ink (255) on black, `len` points long with strokes
+/// `thick` thick, and `crate::glyph::PAD` empty points around it.
+pub fn arrow(len: usize, thick: usize) -> crate::glyph::Gray {
+    let pad = crate::glyph::PAD;
+    let head = len * 2 / 5;
+    let (w, h) = (len + 2 * pad, 2 * head + thick + 2 * pad);
+    let mut px = vec![0f32; w * h];
+    let mid = pad + head;
+    let mut ink = |x: usize, y: usize| {
+        for dy in 0..thick {
+            for dx in 0..thick {
+                px[(y + dy) * w + x + dx] = 255.0;
+            }
+        }
+    };
+    for x in pad..pad + len - thick + 1 {
+        ink(x, mid);
+    }
+    // The head's two strokes, back from the tip.
+    for i in 0..=head {
+        ink(pad + len - thick - i, mid - i);
+        ink(pad + len - thick - i, mid + i);
+    }
+    crate::glyph::Gray { width: w, height: h, px }
+}
+
+/// `g` drawn on `img` with its top left at (`x`, `y`) in pixels, each pixel of it `scale` by
+/// `scale` pixels, its ink in `rgb` (blended by the ink's level).
+pub fn draw_glyph(img: &mut crate::image_util::Rgba, g: &crate::glyph::Gray, x: usize, y: usize, scale: usize, rgb: [u8; 3]) {
+    let w = img.width as usize;
+    for gy in 0..g.height * scale {
+        for gx in 0..g.width * scale {
+            let a = g.px[(gy / scale) * g.width + gx / scale] / 255.0;
+            let o = ((y + gy) * w + x + gx) * 4;
+            for (p, &c) in img.pixels[o..o + 3].iter_mut().zip(&rgb) {
+                *p = (*p as f32 * (1.0 - a) + c as f32 * a).round() as u8;
+            }
+        }
+    }
+}
+
+/// An image `width` by `height` pixels of `rgb`.
+pub fn filled(width: usize, height: usize, rgb: [u8; 3]) -> crate::image_util::Rgba {
+    crate::image_util::Rgba { width: width as u32, height: height as u32, pixels: [rgb[0], rgb[1], rgb[2], 255].repeat(width * height) }
+}
+
+/// A rectangle of `rgb` on `img`, in pixels.
+pub fn fill_rect(img: &mut crate::image_util::Rgba, r: Rect, rgb: [u8; 3]) {
+    let w = img.width as i32;
+    for y in r.top..r.bottom {
+        for x in r.left..r.right {
+            let o = ((y * w + x) * 4) as usize;
+            img.pixels[o..o + 3].copy_from_slice(&rgb);
+        }
     }
 }

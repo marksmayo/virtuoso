@@ -23,6 +23,7 @@ struct FixtureApp: App {
                     NavigationLink("Merged") { MergedScreen() }
                     NavigationLink("Confetti") { ConfettiScreen() }
                     NavigationLink("Scroll touch") { ScrollTouchScreen() }
+                    NavigationLink("Glyph") { GlyphScreen() }
                     AppearanceText()
                     if !link.isEmpty { Text("Opened \(link)") }
                     // A launch argument `-greeting X` is a user default, as on any iOS app.
@@ -340,6 +341,62 @@ struct MergedForm: UIViewRepresentable {
         init(signIn: @escaping () -> Void) { self.signIn = signIn }
         @objc func tapped() { signIn() }
     }
+}
+
+/// tam/broken_accessibility's code step: a form that is one accessibility element, labelled
+/// "Enter the code 7291 and press the arrow, →", with no element for its green round button,
+/// whose only text is a white "→" in the system font at 24 points. Vision reads the words and
+/// never the arrow.
+struct GlyphScreen: View {
+    @State private var status = "Locked"
+
+    var body: some View {
+        VStack(spacing: 32) {
+            ArrowForm { status = "Access granted" }
+                .frame(height: 180)
+            Text(status).accessibilityIdentifier("glyph-status")
+            Spacer()
+        }
+        .padding(24)
+        .navigationTitle("Glyph")
+    }
+}
+
+/// The Glyph screen's form: a UIKit view marked as one accessibility element (as MergedForm).
+struct ArrowForm: UIViewRepresentable {
+    let pressed: () -> Void
+
+    func makeCoordinator() -> MergedForm.Coordinator { MergedForm.Coordinator(signIn: pressed) }
+
+    func makeUIView(context: Context) -> UIView {
+        let label = UILabel()
+        label.text = "Enter the code 7291 and press the arrow"
+        let button = UIButton(type: .custom)
+        button.setTitle("→", for: .normal)
+        button.setTitleColor(.white, for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 24)
+        button.backgroundColor = UIColor(red: 0x2a / 255.0, green: 0x9d / 255.0, blue: 0x2a / 255.0, alpha: 1)
+        button.layer.cornerRadius = 28
+        button.addTarget(context.coordinator, action: #selector(MergedForm.Coordinator.tapped), for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [label, button])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let form = UIView()
+        form.addSubview(stack)
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 56),
+            button.heightAnchor.constraint(equalToConstant: 56),
+            stack.centerXAnchor.constraint(equalTo: form.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: form.centerYAnchor),
+        ])
+        form.isAccessibilityElement = true
+        form.accessibilityLabel = "Enter the code 7291 and press the arrow, →"
+        return form
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
 struct LongList: View {

@@ -179,6 +179,37 @@ fn an_agent_that_cannot_recognise_text_leaves_the_lookup_to_the_tree() {
 }
 
 #[test]
+fn the_agent_renders_a_symbol_at_each_size_in_one_request() {
+    // A read: the symbol and the sizes go in one request; its renderings come back in points.
+    let _one = serial();
+    let (mut d, log) = device("glyph", Duration::ZERO, |req| match req["op"].as_str() {
+        // 1x: a 3x1 rendering whose middle point is ink.
+        Some("glyph") => r#"{"ok":true,"scale":1,"glyphs":[{"pt":12,"w":3,"h":1,"a":"AP8A"}]}"#.to_string(),
+        Some("screen") => front("com.app", 1),
+        _ => ok(req),
+    });
+    d.screen().unwrap();
+    let glyphs = d.render_glyph("→", &[12]).unwrap().expect("the agent renders it");
+    assert_eq!(glyphs.len(), 1);
+    assert_eq!(glyphs[0].px.iter().filter(|&&v| v > 0.0).count(), 1, "{:?}", glyphs[0]);
+    let seen = log.lock().unwrap().iter().find(|s| s.req["op"] == "glyph").map(|s| s.req.clone()).expect("a glyph request");
+    assert_eq!(seen["text"], "→");
+    assert_eq!(seen["sizes"], serde_json::json!([12]));
+    d.screen().unwrap();
+    assert_eq!(ops(&log).iter().filter(|op| *op == "screen").count(), 1, "the screen just read is kept: {:?}", ops(&log));
+}
+
+#[test]
+fn an_agent_that_cannot_render_a_symbol_leaves_the_lookup_failed() {
+    let _one = serial();
+    let (mut d, _) = device("noglyph", Duration::ZERO, |req| match req["op"].as_str() {
+        Some("glyph") => r#"{"ok":false,"error":"unknown op glyph"}"#.to_string(),
+        _ => ok(req),
+    });
+    assert_eq!(d.render_glyph("→", &[12]).unwrap(), None);
+}
+
+#[test]
 fn a_link_that_opened_another_app_is_not_waited_on_for_a_prompt() {
     // A web link opens Safari with no "Open in" prompt: once another app is in front, the
     // prompt cannot come (SpringBoard asks before the switch), and the 8 s wait for it stops.

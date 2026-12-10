@@ -1527,6 +1527,16 @@ impl Device for IosDevice {
         Ok(Some(lines))
     }
 
+    /// `symbol` in the system font at each of `sizes`, rendered in the agent in one request; a
+    /// read. An agent that cannot (an older one) renders nothing: `None`, not an error.
+    fn render_glyph(&mut self, symbol: &str, sizes: &[u32]) -> Result<Option<Vec<crate::glyph::Gray>>> {
+        self.pay_due()?;
+        let start = Instant::now();
+        let r = self.agent.client.call(json!({"op": "glyph", "text": symbol, "sizes": sizes}));
+        trace("glyph", start);
+        Ok(r.ok().map(|r| crate::glyph::parse(&r)))
+    }
+
     fn set_orientation(&mut self, o: Orientation) -> Result<()> {
         let v = match o {
             Orientation::Portrait => "portrait",

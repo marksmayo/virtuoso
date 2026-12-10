@@ -318,6 +318,12 @@ pub trait Device {
     fn recognize_text(&mut self) -> Result<Option<Vec<crate::recognize::Line>>> {
         Ok(None)
     }
+    /// `symbol` rendered in the system font at each of `sizes` (points), as the device's own
+    /// text draws it, in screen points (`crate::glyph::parse`). `None`: the device cannot.
+    fn render_glyph(&mut self, symbol: &str, sizes: &[u32]) -> Result<Option<Vec<crate::glyph::Gray>>> {
+        let _ = (symbol, sizes);
+        Ok(None)
+    }
     fn set_orientation(&mut self, _o: Orientation) -> Result<()> {
         unsupported("setOrientation")
     }

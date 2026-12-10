@@ -71,7 +71,7 @@ pub fn merged_frames(screen: &ScreenTree, sel: &Selector) -> Vec<Rect> {
 }
 
 /// The screen of the recognised lines: the screen's frame, then a line each.
-fn lines_tree(lines: &[Line], width: i32, height: i32) -> ScreenTree {
+pub(crate) fn lines_tree(lines: &[Line], width: i32, height: i32) -> ScreenTree {
     let class: std::sync::Arc<str> = CLASS.into();
     let root = Element { bounds: Rect { left: 0, top: 0, right: width, bottom: height }, flags: VISIBLE | ENABLED, ..Default::default() };
     let els = std::iter::once(root).chain(lines.iter().map(|l| Element { depth: 1, text: l.text.clone(), bounds: l.bounds, class: class.clone(), flags: VISIBLE | ENABLED, ..Default::default() }));

@@ -10,6 +10,7 @@ pub mod bidi;
 pub mod classic;
 pub mod firefox;
 pub mod flow;
+pub mod glyph;
 pub mod image_util;
 pub mod ios;
 pub mod js;
