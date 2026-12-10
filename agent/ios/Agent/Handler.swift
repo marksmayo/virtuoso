@@ -128,13 +128,25 @@ final class Handler {
             }
             app = a
             appId = id
+            var reply: [String: Any] = ["ok": true, "foreground": up]
             if up && pid > 0 && Snap.canTrim {
                 // An app that once never answered (a cap reached) is not waited for as long again.
                 let cap = unanswered.contains(id) ? 1.0 : Handler.firstReadCap
-                if !awaitFirstRead(of: pid, until: min(deadline, Date(timeIntervalSinceNow: cap))) { unanswered.insert(id) }
+                let waited = Date()
+                let first = awaitFirstRead(of: pid, until: min(deadline, Date(timeIntervalSinceNow: cap)))
+                if first != .answered { unanswered.insert(id) }
+                // How the wait ended, for the host's trace (VIRTUOSO_IOS_TRACE).
+                let outcome: String
+                switch first {
+                case .answered: outcome = "answered"
+                case .failed: outcome = "failed"
+                case .notUpYet: outcome = "capped"
+                }
+                reply["firstRead"] = outcome
+                reply["waitMs"] = Int(Date().timeIntervalSince(waited) * 1000)
             }
             launchedAt = Date()
-            return (["ok": true, "foreground": up], nil)
+            return (reply, nil)
         case "terminate":
             XCUIApplication(bundleIdentifier: r["app"] as? String ?? "").terminate()
             return (ok, nil)
@@ -208,16 +220,16 @@ final class Handler {
     /// every 25 ms while the request fails with its accessibility server not up yet
     /// (kAXErrorServerNotFound), until `until`. Any other failure ends the wait at once, and the
     /// read falls back as before. The asks are not counted as failed reads (Snap.take's count
-    /// turns trimmed reads off). False when the app never answered.
-    private func awaitFirstRead(of launched: Int32, until: Date) -> Bool {
+    /// turns trimmed reads off). `.notUpYet` when `until` came first.
+    private func awaitFirstRead(of launched: Int32, until: Date) -> Snap.Answer {
         while Date() < until {
             switch autoreleasepool(invoking: { Snap.answer(pid: launched) }) {
-            case .answered: return true
-            case .failed: return false
+            case .answered: return .answered
+            case .failed: return .failed
             case .notUpYet: Thread.sleep(forTimeInterval: 0.025)
             }
         }
-        return false
+        return .notUpYet
     }
 
     /// Within 2 s of a launch's wait: the app answered it, and a system alert over it at once
