@@ -112,6 +112,9 @@ pub struct Runner<'a> {
     /// until the condition timeout has passed since then, so checks for popups that never
     /// show share one wait (as in speedrun) instead of taking the whole timeout each.
     last_change: Instant,
+    /// The step running is a link, and the one after it waits first for something to show
+    /// (`checks_visible`).
+    next_checks_visible: bool,
 }
 
 /// Subflows parsed, by path, with the text they were parsed from: one run's flows share them.
@@ -126,7 +129,7 @@ impl<'a> Runner<'a> {
 
     pub fn new(dev: &'a mut dyn Device, opts: RunOptions) -> Self {
         let js = Js::new(dev.platform());
-        Runner { dev, opts, js, app_id: None, flow_dir: PathBuf::from("."), steps: vec![], depth: 0, copied: None, secrets: vec![], parsed: Default::default(), on_step: None, last_change: Instant::now() }
+        Runner { dev, opts, js, app_id: None, flow_dir: PathBuf::from("."), steps: vec![], depth: 0, copied: None, secrets: vec![], parsed: Default::default(), on_step: None, last_change: Instant::now(), next_checks_visible: false }
     }
 
     pub fn run_flow(&mut self, flow: &Flow) -> FlowResult {
@@ -220,6 +223,9 @@ impl<'a> Runner<'a> {
             self.dev.next_step_types(next.is_some_and(types));
             self.dev.next_step_expects(next.and_then(expected_text).as_deref());
             self.dev.next_step_expects_id(next.and_then(expected_id).as_deref());
+            // Looked for only after a link (it may read a flow file).
+            let checks = matches!(step.cmd, Cmd::OpenLink { .. }) && next.is_some_and(|next| self.checks_visible(next, &self.flow_dir, 0));
+            self.next_checks_visible = checks;
             let outcome = self.exec(&step.cmd, step.optional);
             // As in Maestro, only a command that completes: one skipped by its condition, or
             // one that failed (optional or not), leaves the window where it was.
@@ -438,7 +444,15 @@ impl<'a> Runner<'a> {
             Cmd::OpenLink { link, browser, .. } => {
                 let link = self.js.expand(link)?;
                 let app = if *browser { None } else { self.app(&None).ok() };
-                self.dev.open_link_and_settle(&link, app.as_deref(), *browser, Duration::from_millis(300), self.opts.settle_timeout)?;
+                // On Android, a `when: visible:` check next (or first in the runFlow next, as
+                // speedrun's confirm-link.yaml) watches the screen for its whole window anyway:
+                // the link's settle (0.35-0.6 s a link on the emulator) only moved it later. Not
+                // on iOS, where the link and its settle go in one request.
+                if self.next_checks_visible && self.dev.platform() == "android" {
+                    self.dev.open_link(&link, app.as_deref(), *browser)?;
+                } else {
+                    self.dev.open_link_and_settle(&link, app.as_deref(), *browser, Duration::from_millis(300), self.opts.settle_timeout)?;
+                }
             }
             Cmd::PressKey { key } => {
                 let name = self.js.expand(key)?;
@@ -602,16 +616,7 @@ impl<'a> Runner<'a> {
     fn run_file(&mut self, file: &str) -> Result<()> {
         let file = self.js.expand(file)?;
         let path = self.flow_dir.join(&*file);
-        let text = std::fs::read_to_string(&path).map_err(|e| anyhow!("runFlow {}: {e}", path.display()))?;
-        let known = self.parsed.borrow().get(&path).filter(|(was, _)| *was == text).map(|(_, flow)| flow.clone());
-        let flow = match known {
-            Some(flow) => flow,
-            None => {
-                let flow = std::rc::Rc::new(crate::flow::parse_flow(&text, Some(&path))?);
-                self.parsed.borrow_mut().insert(path.clone(), (text, flow.clone()));
-                flow
-            }
-        };
+        let flow = self.subflow(&path)?;
         let saved_dir = std::mem::replace(&mut self.flow_dir, path.parent().map(|p| p.to_path_buf()).unwrap_or_default());
         self.js.set_module_dirs(vec![self.flow_dir.clone()]);
         let result = (|| {
@@ -627,6 +632,48 @@ impl<'a> Runner<'a> {
         self.flow_dir = saved_dir;
         self.js.set_module_dirs(vec![self.flow_dir.clone()]);
         result
+    }
+
+    /// The flow file at `path`, parsed: again only when its text changed since the last parse.
+    fn subflow(&self, path: &std::path::Path) -> Result<std::rc::Rc<Flow>> {
+        let text = std::fs::read_to_string(path).map_err(|e| anyhow!("runFlow {}: {e}", path.display()))?;
+        let known = self.parsed.borrow().get(path).filter(|(was, _)| *was == text).map(|(_, flow)| flow.clone());
+        if let Some(flow) = known {
+            return Ok(flow);
+        }
+        let flow = std::rc::Rc::new(crate::flow::parse_flow(&text, Some(path))?);
+        self.parsed.borrow_mut().insert(path.to_path_buf(), (text, flow.clone()));
+        Ok(flow)
+    }
+
+    /// Whether the command first waits for something to show: a `when:` that is a `visible:`
+    /// check alone (no `notVisible:`, platform or truth, any of which may be false at once), or
+    /// a runFlow with no `when:` whose first step does, inline or in its file (in `dir`). A file
+    /// named by a variable (not expanded ahead of its step), one with steps of its own to run
+    /// first, or one that cannot be read: no.
+    fn checks_visible(&self, cmd: &Cmd, dir: &std::path::Path, depth: usize) -> bool {
+        let when = match cmd {
+            Cmd::RunFlow(r) => r.when.as_ref(),
+            Cmd::RunScript { when, .. } => when.as_ref(),
+            _ => None,
+        };
+        if let Some(c) = when {
+            return c.visible.is_some() && c.not_visible.is_none() && c.platform.is_none() && c.true_.is_none();
+        }
+        let Cmd::RunFlow(r) = cmd else { return false };
+        if depth >= 4 {
+            return false;
+        }
+        match &r.file {
+            None => r.commands.first().is_some_and(|s| self.checks_visible(&s.cmd, dir, depth + 1)),
+            Some(file) if !file.contains("${") => {
+                let path = dir.join(file);
+                let Ok(flow) = self.subflow(&path) else { return false };
+                let inner = path.parent().unwrap_or(dir);
+                flow.config.on_flow_start.is_empty() && flow.commands.first().is_some_and(|s| self.checks_visible(&s.cmd, inner, depth + 1))
+            }
+            Some(_) => false,
+        }
     }
 
     /// Every part of a `when:` or `while:` must hold.

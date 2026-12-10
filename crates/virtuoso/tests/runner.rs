@@ -1676,6 +1676,115 @@ fn a_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet() {
     assert_eq!(d.quiets, [Duration::from_millis(100), Duration::from_millis(300)]);
 }
 
+/// A deep link, then a `when:` check for a dialog that may come up over it (app/deep_links:
+/// "Open in" when two apps take the link).
+fn link_then(next: &str) -> (FakeDevice, virtuoso::runner::FlowResult) {
+    let mut d = app();
+    d.platform = "android";
+    let r = run(&mut d, &format!("appId: com.app\n---\n- openLink: app://item/42\n{next}"));
+    (d, r)
+}
+
+#[test]
+fn on_android_a_link_with_a_when_visible_check_next_is_not_settled_first() {
+    // The check watches the screen for its whole window anyway: the link's settle (300 ms of
+    // quiet, 0.35-0.6 s a link on the emulator) only moved the window later.
+    let (d, r) = link_then("- runFlow:\n    when:\n      visible: Open in\n    commands:\n      - tapOn: Open in\n- assertVisible: Sign in\n");
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    assert!(d.log.iter().any(|l| l.starts_with("open app://item/42")), "{:?}", d.log);
+    assert_eq!(d.settles, 0, "the link was settled: {:?}", d.quiets);
+    // A runScript's `when: visible:` is the same check.
+    let (d, r) = link_then("- runScript:\n    file: absent.js\n    when:\n      visible: Open in\n");
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    assert_eq!(d.settles, 0, "the link was settled: {:?}", d.quiets);
+}
+
+#[test]
+fn a_link_whose_next_runflow_starts_with_a_when_visible_goes_straight_to_the_check() {
+    // speedrun's deep_links: each link is followed by `runFlow: _shared/confirm-link.yaml`,
+    // whose first step is the `when: visible: "Open in .*"` check (#145 looked only at the next
+    // step's own `when:`, so it never fired there). An inline runFlow is seen through the same way.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("_shared")).unwrap();
+    let confirm = "appId: com.app\n---\n- runFlow:\n    when:\n      visible: \"Open in .*\"\n    commands:\n      - tapOn: \"Open\"\n";
+    std::fs::write(dir.path().join("_shared/confirm-link.yaml"), confirm).unwrap();
+    // A file run from a file: its path is the inner file's own folder's.
+    std::fs::write(dir.path().join("_shared/outer.yaml"), "appId: com.app\n---\n- runFlow: confirm-link.yaml\n").unwrap();
+    for next in [
+        "- runFlow: _shared/confirm-link.yaml\n",
+        "- runFlow: _shared/outer.yaml\n",
+        "- runFlow:\n    commands:\n      - runFlow:\n          when:\n            visible: Open in\n          commands:\n            - tapOn: Open in\n",
+    ] {
+        let mut d = app();
+        d.platform = "android";
+        let r = run_file(&mut d, dir.path(), &format!("appId: com.app\n---\n- openLink: app://item/42\n{next}- assertVisible: Sign in\n"));
+        assert_eq!(r.status, FlowStatus::Passed, "{next}: {:?}", r.error);
+        assert_eq!(d.settles, 0, "{next}: the link was settled: {:?}", d.quiets);
+    }
+}
+
+#[test]
+fn a_link_whose_next_runflow_starts_with_anything_else_is_still_settled() {
+    // A file whose first step is no `when: visible:`, one that cannot be read, one named by a
+    // variable (not expanded ahead of its step), or one with steps of its own to run first.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("plain.yaml"), "appId: com.app\n---\n- assertVisible: Sign in\n").unwrap();
+    std::fs::write(dir.path().join("start.yaml"), "appId: com.app\nonFlowStart:\n  - assertVisible: Sign in\n---\n- runFlow:\n    when:\n      visible: Open in\n    commands:\n      - tapOn: Open in\n").unwrap();
+    for next in [
+        "- runFlow: plain.yaml\n",
+        "- runFlow:\n    file: missing.yaml\n    optional: true\n",
+        "- runFlow:\n    file: ${NAME}.yaml\n    env:\n      NAME: plain\n",
+        "- runFlow: start.yaml\n",
+        "- runFlow:\n    commands:\n      - assertVisible: Sign in\n",
+        "- runFlow:\n    commands: []\n",
+        // Nested past the look-ahead's depth (a file that runs itself would never end).
+        "- runFlow:\n    commands:\n    - runFlow:\n        commands:\n        - runFlow:\n            commands:\n            - runFlow:\n                commands:\n                - runFlow:\n                    commands:\n                    - runFlow:\n                        when:\n                          visible: Open in\n                        commands:\n                        - tapOn: Open in\n",
+    ] {
+        let mut d = app();
+        d.platform = "android";
+        let _ = run_file(&mut d, dir.path(), &format!("appId: com.app\n---\n- openLink: app://item/42\n{next}"));
+        assert_eq!(d.quiets.first(), Some(&Duration::from_millis(300)), "{next}: {:?}", d.quiets);
+    }
+}
+
+#[test]
+fn a_link_with_a_when_not_visible_check_next_is_still_settled() {
+    // Right after the link the old screen still shows: "not visible" would hold at once.
+    let (d, r) = link_then("- runFlow:\n    when:\n      notVisible: Open in\n    commands:\n      - assertVisible: Sign in\n");
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    assert_eq!(d.quiets.first(), Some(&Duration::from_millis(300)), "{:?}", d.quiets);
+}
+
+#[test]
+fn a_link_with_any_other_step_next_is_still_settled() {
+    // A `when:` that also asks for a platform or a truth may be false at once, with the screen
+    // not yet settled for the step after it.
+    for next in [
+        "- assertVisible: Sign in\n",
+        "- tapOn: Sign in\n",
+        "- runFlow:\n    when:\n      platform: android\n    commands:\n      - assertVisible: Sign in\n",
+        "- runFlow:\n    when:\n      platform: ios\n      visible: Open in\n    commands:\n      - tapOn: Open in\n",
+        "- runFlow:\n    when:\n      true: ${false}\n      visible: Open in\n    commands:\n      - tapOn: Open in\n",
+    ] {
+        let (d, r) = link_then(next);
+        assert_eq!(r.status, FlowStatus::Passed, "{next}: {:?}", r.error);
+        assert_eq!(d.quiets.first(), Some(&Duration::from_millis(300)), "{next}: {:?}", d.quiets);
+    }
+    // And a link that is the flow's last step.
+    let (d, _) = link_then("");
+    assert_eq!(d.quiets, [Duration::from_millis(300)]);
+}
+
+#[test]
+fn on_ios_a_link_with_a_when_visible_check_next_is_still_settled() {
+    // iOS sends the link and its settle in one request: nothing to skip there.
+    let mut d = app();
+    d.platform = "ios";
+    let r = run(&mut d, "appId: com.app\n---\n- openLink: app://item/42\n- runFlow:\n    when:\n      visible: Open in\n    commands:\n      - tapOn: Open in\n");
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    assert_eq!(d.quiets, [Duration::from_millis(300)]);
+}
+
 #[test]
 fn a_step_is_told_the_text_the_next_step_waits_to_see() {
     // A settle may end once the screen shows what the next step asserts, rather than waiting for
