@@ -1837,7 +1837,7 @@ const PHONES: &[Phone] = &[Phone {
     height: 839,
     scale: 2.625,
     user_agent: "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
-    firefox_user_agent: "Mozilla/5.0 (Android 14; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0",
+    firefox_user_agent: "Mozilla/5.0 (Android 14; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0",
 }];
 
 /// The phone named (`pixel-7`, or `Pixel 7` as it is written).
@@ -3114,10 +3114,13 @@ mod tests {
     #[test]
     fn a_phone_firefox_emulates_names_firefox_for_android_of_the_version_the_tests_pin() {
         // Firefox as a phone is Firefox for Android, not Chrome dressed as it: its own user agent,
-        // naming the Firefox the web tests run.
+        // naming the Firefox the web tests run, which is the one the benchmark drives.
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let workflow = std::fs::read_to_string(root.join(".github").join("workflows").join("web.yml")).unwrap();
-        let pinned = workflow.lines().find_map(|l| l.trim().strip_prefix("firefox-version: ")).expect("firefox-version").trim_matches('"').to_string();
+        let workflow = |name: &str| std::fs::read_to_string(root.join(".github").join("workflows").join(name)).unwrap();
+        let pin = |name: &str, key: &str| workflow(name).lines().find_map(|l| l.trim().strip_prefix(key).map(|v| v.trim_matches('"').to_string())).unwrap_or_else(|| panic!("{key} in {name}"));
+        let pinned = pin("web.yml", "firefox-version: ");
+        assert_eq!(pinned, pin("web-bench.yml", "FIREFOX_VERSION: "), "the web tests run the Firefox the benchmark drives");
+        assert_eq!(pinned, pin("coverage.yml", "firefox-version: "), "coverage runs the Firefox the web tests run");
         let major = pinned.split('.').next().unwrap();
         let ua = emulation("pixel-7").unwrap().firefox_user_agent;
         assert_eq!(ua, format!("Mozilla/5.0 (Android 14; Mobile; rv:{major}.0) Gecko/{major}.0 Firefox/{major}.0"));

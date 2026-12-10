@@ -43,7 +43,7 @@ env:
   CHROME_VERSION: "159.0.8154.59"
   # A Firefox field's: the Firefox release every tool that drives stock Firefox drives (the
   # latest), and Selenium's geckodriver. Playwright and e2e drive Playwright's own Firefox build.
-  FIREFOX_VERSION: "161.0"
+  FIREFOX_VERSION: "162.0"
   GECKODRIVER_VERSION: "0.37.1"
 
 jobs:
