@@ -710,3 +710,42 @@ fn an_actions_own_trace_is_the_line_the_host_prints() {
     assert_eq!(action_trace("hideKeyboard", &serde_json::json!({"ok": true}), true), "", "an action with nothing to say");
     assert_eq!(action_trace("hideKeyboard", &serde_json::json!({"ok": true, "trace": ""}), true), "");
 }
+
+#[test]
+fn a_launchs_wait_says_how_the_first_read_went() {
+    // R15-F-03: the agent's `launched` reply says whether the wait for the app's first trimmed
+    // read was answered, ran out (its cap) or failed, and how long it took.
+    use virtuoso::ios::LaunchWait;
+    let wait = |first: &str, ms: u64| Some(LaunchWait { first_read: first.into(), wait_ms: ms });
+    let r = serde_json::json!({"ok": true, "foreground": true, "firstRead": "answered", "waitMs": 14});
+    assert_eq!(LaunchWait::from_reply(&r), wait("answered", 14));
+    let r = serde_json::json!({"ok": true, "foreground": true, "firstRead": "capped", "waitMs": 1003});
+    assert_eq!(LaunchWait::from_reply(&r), wait("capped", 1003));
+    let r = serde_json::json!({"ok": true, "foreground": true, "firstRead": "failed", "waitMs": 40});
+    assert_eq!(LaunchWait::from_reply(&r), wait("failed", 40));
+}
+
+#[test]
+fn a_launch_wait_from_an_older_agent_or_with_no_wait_says_nothing() {
+    // An agent from before R15-F-03, or a launch with no wait (the app never came to the front,
+    // or this XCTest cannot trim): the reply as it was, no outcome.
+    use virtuoso::ios::LaunchWait;
+    assert_eq!(LaunchWait::from_reply(&serde_json::json!({"ok": true, "foreground": true})), None);
+    assert_eq!(LaunchWait::from_reply(&serde_json::json!({"ok": true, "foreground": false})), None);
+    assert_eq!(LaunchWait::from_reply(&serde_json::json!({"ok": true, "firstRead": 3, "waitMs": 14})), None, "not a word");
+    // A wait's time missing is no time.
+    let r = serde_json::json!({"ok": true, "firstRead": "capped"});
+    assert_eq!(LaunchWait::from_reply(&r), Some(LaunchWait { first_read: "capped".into(), wait_ms: 0 }));
+}
+
+#[test]
+fn a_launchs_trace_line_names_how_the_first_read_went() {
+    // VIRTUOSO_IOS_TRACE: `launched + read 973 ms` says next to it how the wait for the first
+    // read ended; an older agent's line is as before.
+    use virtuoso::ios::{launched_line, LaunchWait};
+    let answered = LaunchWait { first_read: "answered".into(), wait_ms: 14 };
+    assert_eq!(launched_line("launched + read", 973, Some(&answered)), "    [ios] launched + read 973 ms (first read answered, 14 ms)\n");
+    let capped = LaunchWait { first_read: "capped".into(), wait_ms: 1003 };
+    assert_eq!(launched_line("launched", 1290, Some(&capped)), "    [ios] launched 1290 ms (first read capped, 1003 ms)\n");
+    assert_eq!(launched_line("launched + read", 973, None), "    [ios] launched + read 973 ms\n");
+}

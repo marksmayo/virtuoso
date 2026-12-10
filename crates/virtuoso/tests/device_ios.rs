@@ -529,6 +529,50 @@ fn launch_arguments_reach_the_app() {
 }
 
 #[test]
+fn an_app_that_missed_one_launchs_wait_gets_the_whole_wait_once_it_has_answered() {
+    // R15-F-03 (traced run 48432334005): an app that missed the launch's 2.0 s wait for its
+    // first trimmed read once got 1.0 s at every launch after, for the agent's life; deep_links'
+    // first reads ran past it and fell back to XCTest's whole snapshot (2.2 s, 8.7 s). A trimmed
+    // read of the app clears the mark. The fixture's `-firstWindowDelay S` holds its start S
+    // seconds.
+    // Both slow launches run past any cap, so the test does not hang on when the app answers:
+    // the second's wait (the agent's `waitMs`) is the cap it was given, 2.0 s once the mark is
+    // cleared, 1.0 s while it is kept. Run 48524502859 put a delay between the caps instead: a
+    // 1.5 s start still missed 2.0 s (capped at 2029 ms), and the fixture's first launch, cold,
+    // had an ask held until the app was up (answered at 3558 ms after a 2.5 s start).
+    let Some(mut d) = device() else { return };
+    dismiss_prompts(&mut d);
+    let delayed = |s: &str| LaunchOptions { stop_app: true, arguments: vec![("firstWindowDelay".into(), s.into())], ..Default::default() };
+    let mut waits = Vec::new();
+    // Warm: not the fixture's first start since the agent began.
+    d.launch_app(FIXTURE, &LaunchOptions { stop_app: true, ..Default::default() }).unwrap();
+    d.screen().unwrap();
+    waits.push(("no delay", d.launch_wait().cloned()));
+    wait_for(&mut d, "Form", 10).expect("the fixture");
+    // Past the 2.0 s wait: the app is marked.
+    d.launch_app(FIXTURE, &delayed("4")).unwrap();
+    d.screen().unwrap();
+    let missed = d.launch_wait().cloned();
+    waits.push(("4 s", missed.clone()));
+    wait_for(&mut d, "Form", 15).expect("the fixture after a 4 s start");
+    // The app answers a trimmed read now: its mark goes.
+    d.fresh_screen().unwrap();
+    let answered = d.trimmed();
+    // Past any cap again: waited for the whole 2.0 s.
+    d.launch_app(FIXTURE, &delayed("4")).unwrap();
+    d.screen().unwrap();
+    let again = d.launch_wait().cloned();
+    waits.push(("4 s again", again.clone()));
+    wait_for(&mut d, "Form", 15).expect("the fixture after a second 4 s start");
+    println!("launch waits: {waits:?}");
+    assert_eq!(missed.map(|w| w.first_read), Some("capped".to_string()), "the first 4 s launch's wait was not capped, so nothing was marked: {waits:?}");
+    assert!(answered, "no trimmed read of the app after its slow start: {waits:?}");
+    let again = again.expect("the second 4 s launch's wait");
+    assert_eq!(again.first_read, "capped", "{waits:?}");
+    assert!((1800..2600).contains(&again.wait_ms), "the second 4 s launch was waited for {} ms, not the whole 2.0 s: {waits:?}", again.wait_ms);
+}
+
+#[test]
 fn a_drag_moves_the_content_under_it() {
     let Some(mut d) = device() else { return };
     fresh(&mut d, FIXTURE);

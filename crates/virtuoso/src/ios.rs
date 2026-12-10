@@ -889,6 +889,8 @@ pub struct IosDevice {
     rows_due: bool,
     /// The agent's trace of the last read or settle (`agent_trace`).
     agent_trace: String,
+    /// How the last launch's wait for the first read ended (`launch_wait`).
+    launch_wait: Option<LaunchWait>,
 }
 
 /// With VIRTUOSO_IOS_TRACE, one line at the end of the run: the simctl processes it started,
@@ -1036,6 +1038,12 @@ impl IosDevice {
         &self.agent_trace
     }
 
+    /// How the last launch's wait for the app's first trimmed read ended, once it is paid (none
+    /// from an agent that does not say).
+    pub fn launch_wait(&self) -> Option<&LaunchWait> {
+        self.launch_wait.as_ref()
+    }
+
     /// A diagnostic request to the agent, as it is, and its answer (the device tests' probes).
     pub fn probe(&mut self, req: Value) -> Result<Value> {
         self.pay_due()?;
@@ -1049,17 +1057,26 @@ impl IosDevice {
             None => agent.client.call(json!({"op": "info"}))?,
         };
         let (width, height) = (info["width"].as_i64().unwrap_or(0) as i32, info["height"].as_i64().unwrap_or(0) as i32);
-        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, expect_id_next: None, agent_trace: String::new(), rows_due: false })
+        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, expect_id_next: None, agent_trace: String::new(), rows_due: false, launch_wait: None })
     }
 
     /// The launched app's wait, if one is due.
     fn pay_due(&mut self) -> Result<()> {
         if let Some(req) = self.due.take() {
             let start = Instant::now();
-            self.agent.client.call(req)?;
-            trace("launched", start);
+            let launched = self.agent.client.call(req)?;
+            self.paid("launched", start, &launched);
         }
         Ok(())
+    }
+
+    /// A launch's wait paid (its reply `launched`): how its wait for the first read ended, kept
+    /// and traced.
+    fn paid(&mut self, what: &str, start: Instant, launched: &Value) {
+        self.launch_wait = LaunchWait::from_reply(launched);
+        if tracing() {
+            print!("{}", launched_line(what, start.elapsed().as_millis(), self.launch_wait.as_ref()));
+        }
     }
 
     /// A request to the agent; any but a settle may change the screen.
@@ -1088,8 +1105,8 @@ impl IosDevice {
             let due = self.due.take().unwrap_or_default();
             let start = Instant::now();
             let (launched, r) = self.agent.client.call_raw_pair(&due, req)?;
-            trace("launched + read", start);
             let launched: Value = serde_json::from_slice(&launched)?;
+            self.paid("launched + read", start, &launched);
             if launched["ok"] != true {
                 bail!("agent: {}", launched["error"].as_str().unwrap_or("request failed"));
             }
@@ -1487,6 +1504,7 @@ impl Device for IosDevice {
         // same bundle id, and a read of that is "Lost connection to the application".
         let pid = launched_pid(&out).unwrap_or(0);
         self.due = Some(json!({"op": "launched", "app": app, "pid": pid, "timeout": 10000}));
+        self.launch_wait = None;
         self.rows_due = rows_come_after_launch(app);
         Ok(())
     }
@@ -1850,6 +1868,34 @@ pub fn action_trace(op: &str, reply: &Value, on: bool) -> String {
     match reply["trace"].as_str() {
         Some(t) if on && !t.is_empty() => format!("    [ios]   {op}: {t}\n"),
         _ => String::new(),
+    }
+}
+
+/// How a launch's wait for the app's first trimmed read ended, as the agent's `launched` reply
+/// tells it (an older agent's reply says nothing of it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchWait {
+    /// `answered` (a trimmed read came back), `capped` (none before the wait's cap), `failed`
+    /// (the app's answer was an error other than its accessibility server not up yet).
+    pub first_read: String,
+    /// How long the wait took.
+    pub wait_ms: u64,
+}
+
+impl LaunchWait {
+    /// The wait's outcome in a `launched` reply, if the agent gave one.
+    pub fn from_reply(reply: &Value) -> Option<Self> {
+        let first_read = reply["firstRead"].as_str()?.to_string();
+        Some(LaunchWait { first_read, wait_ms: reply["waitMs"].as_u64().unwrap_or(0) })
+    }
+}
+
+/// The line VIRTUOSO_IOS_TRACE prints for a launch's wait (`what`: alone, or with the read
+/// that paid it), with how the wait for the first read ended when the agent said.
+pub fn launched_line(what: &str, ms: u128, wait: Option<&LaunchWait>) -> String {
+    match wait {
+        Some(w) => format!("    [ios] {what} {ms} ms (first read {}, {} ms)\n", w.first_read, w.wait_ms),
+        None => format!("    [ios] {what} {ms} ms\n"),
     }
 }
 
