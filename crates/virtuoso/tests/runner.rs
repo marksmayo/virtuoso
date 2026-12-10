@@ -2086,18 +2086,46 @@ fn code_screen(drawn_at: Option<(usize, usize)>) -> FakeDevice {
 
 #[test]
 fn a_lone_symbol_vision_cannot_read_is_tapped_where_its_rendering_is_drawn() {
-    // Recognition first (it misses the arrow), then the arrow's renderings, one screenshot, and
-    // a tap where the arrow is drawn: early, once the merged label has held still.
+    // The arrow's renderings, one screenshot, and a tap where the arrow is drawn: early, once the
+    // merged label has held still. No Vision pass: it returns no line for a lone arrow.
     let mut d = code_screen(Some((148, 198)));
     let wait = Duration::from_secs(3);
     let start = std::time::Instant::now();
     let r = run_waiting(&mut d, "- tapOn: →\n", wait);
     assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
     assert!(start.elapsed() < wait / 2, "found early: {:?}", start.elapsed());
-    assert_eq!(d.log[..3], ["recognize", "glyph →", "screenshot"]);
-    let tap: Vec<i32> = d.log[3].strip_prefix("tap ").expect("a tap").split(',').map(|n| n.parse().unwrap()).collect();
+    assert_eq!(d.log[..2], ["glyph →", "screenshot"]);
+    let tap: Vec<i32> = d.log[2].strip_prefix("tap ").expect("a tap").split(',').map(|n| n.parse().unwrap()).collect();
     assert!((tap[0] - 148).abs() <= 1 && (tap[1] - 198).abs() <= 1, "tapped at {tap:?}");
-    assert_eq!(d.log.len(), 4, "{:?}", d.log);
+    assert_eq!(d.log.len(), 3, "{:?}", d.log);
+}
+
+#[test]
+fn a_symbol_is_rendered_once_a_run() {
+    let mut d = code_screen(Some((148, 198)));
+    let r = run_waiting(&mut d, "- tapOn: →\n- tapOn: →\n", Duration::from_secs(3));
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    assert_eq!(d.log.iter().filter(|l| l.starts_with("glyph")).count(), 1, "{:?}", d.log);
+    assert_eq!(d.log.iter().filter(|l| *l == "screenshot").count(), 2, "{:?}", d.log);
+}
+
+#[test]
+fn a_lone_symbol_its_rendering_does_not_find_is_still_looked_for_in_the_recognised_text() {
+    // Not where a rendering finds it, but a line Vision reads: tapped there, as before.
+    let mut d = code_screen(None);
+    d.drawn = Some(vec![line("→", [140, 190, 156, 206])]);
+    passes(&mut d, "- tapOn: →\n");
+    assert_eq!(d.log.last().map(String::as_str), Some("tap 148,198"), "{:?}", d.log);
+    assert!(d.log.contains(&"recognize".to_string()), "{:?}", d.log);
+}
+
+#[test]
+fn a_lone_symbol_is_not_looked_for_in_the_pixels_with_recognition_off() {
+    let mut d = code_screen(Some((148, 198)));
+    let flow = parse_flow("appId: com.app\n---\n- tapOn: →\n", None).unwrap();
+    let r = Runner::new(&mut d, RunOptions { text_recognition: false, ..opts() }).run_flow(&flow);
+    assert_eq!(r.status, FlowStatus::Failed);
+    assert!(d.log.is_empty(), "{:?}", d.log);
 }
 
 #[test]
@@ -2108,7 +2136,8 @@ fn a_lone_symbol_not_drawn_fails_the_step_as_before() {
     let err = r.error.unwrap();
     assert!(err.contains("Element not found: \"→\""), "{err}");
     assert!(err.contains("recognised on screen: \"Enter the code 7291 and press the arrow\""), "{err}");
-    assert_eq!(d.log, ["recognize", "glyph →", "screenshot", "recognize", "glyph →", "screenshot"], "once early, once at the end");
+    // Rendered once; each look a screenshot for the renderings, then Vision's.
+    assert_eq!(d.log, ["glyph →", "screenshot", "recognize", "screenshot", "recognize"], "once early, once at the end");
 }
 
 #[test]

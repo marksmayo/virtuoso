@@ -115,6 +115,8 @@ pub struct Runner<'a> {
     /// The step running is a link, and the one after it waits first for something to show
     /// (`checks_visible`).
     next_checks_visible: bool,
+    /// Each lone symbol as the device renders it (`None`: it cannot), asked once a run.
+    glyphs: std::collections::HashMap<String, Option<Vec<crate::glyph::Gray>>>,
 }
 
 /// Subflows parsed, by path, with the text they were parsed from: one run's flows share them.
@@ -129,7 +131,7 @@ impl<'a> Runner<'a> {
 
     pub fn new(dev: &'a mut dyn Device, opts: RunOptions) -> Self {
         let js = Js::new(dev.platform());
-        Runner { dev, opts, js, app_id: None, flow_dir: PathBuf::from("."), steps: vec![], depth: 0, copied: None, secrets: vec![], parsed: Default::default(), on_step: None, last_change: Instant::now(), next_checks_visible: false }
+        Runner { dev, opts, js, app_id: None, flow_dir: PathBuf::from("."), steps: vec![], depth: 0, copied: None, secrets: vec![], parsed: Default::default(), on_step: None, last_change: Instant::now(), next_checks_visible: false, glyphs: Default::default() }
     }
 
     pub fn run_flow(&mut self, flow: &Flow) -> FlowResult {
@@ -958,30 +960,53 @@ impl<'a> Runner<'a> {
     /// screenshot), when the tree (`screen`) has no match: `Ok` with a screen of that text alone
     /// (element 1, its frame the text's), else `Err` with what was recognised. `None` when it is
     /// not looked for: `recognize` false, recognition turned off, a selector that is not text
-    /// alone, or a device that cannot recognise text. A lone symbol merged into a label, that no
-    /// line is, is looked for where the device's rendering of it is drawn (`drawn_glyph`).
+    /// alone, or a device that cannot recognise text. A lone symbol merged into a label is looked
+    /// for first where the device's rendering of it is drawn (`drawn_glyph`): Vision returns no
+    /// line for one ("→"), so its pass (~0.5 s or more) is paid only when that finds nothing.
     fn recognized(&mut self, sel: &Selector, screen: &ScreenTree, recognize: bool) -> Result<Option<std::result::Result<ScreenTree, String>>> {
         if !recognize || !self.opts.text_recognition || !crate::recognize::applies(sel) {
             return Ok(None);
         }
-        let Some(lines) = self.dev.recognize_text()? else { return Ok(None) };
-        if let Some(found) = crate::recognize::find(&lines, screen, sel).map_err(|e| anyhow!(e))? {
+        if let Some(found) = self.drawn_glyph(sel, screen) {
             return Ok(Some(Ok(found)));
         }
-        Ok(Some(self.drawn_glyph(sel, screen).ok_or_else(|| crate::recognize::describe(&lines))))
+        let Some(lines) = self.dev.recognize_text()? else { return Ok(None) };
+        Ok(Some(crate::recognize::find(&lines, screen, sel).map_err(|e| anyhow!(e))?.ok_or_else(|| crate::recognize::describe(&lines))))
     }
 
     /// The lone symbol `sel` finds as a whole part of a merged label on `screen` (tam/
     /// broken_accessibility's "→", which Vision never reads), looked for inside that element's
-    /// frame where the device's renderings of it are drawn (one request and one screenshot): a
-    /// screen of it alone (element 1), or None (another selector, a device that cannot render
-    /// it, or no clear match: `crate::glyph`).
+    /// frame where the device's renderings of it are drawn (rendered once a run, then one
+    /// screenshot a look): a screen of it alone (element 1), or None (another selector, a
+    /// device that cannot render it, or no clear match: `crate::glyph`). With
+    /// VIRTUOSO_IOS_TRACE, each part's time.
     fn drawn_glyph(&mut self, sel: &Selector, screen: &ScreenTree) -> Option<ScreenTree> {
         let (element, symbol) = crate::glyph::target(screen, sel)?;
-        let glyphs = self.dev.render_glyph(&symbol, &crate::glyph::SIZES).ok()??;
-        let shot = crate::image_util::decode(&self.dev.screenshot().ok()?).ok()?;
-        let bounds = crate::glyph::locate(&shot, screen, element, &glyphs)?;
-        Some(crate::recognize::lines_tree(&[crate::recognize::Line { text: symbol, bounds }], screen.width, screen.height))
+        let start = Instant::now();
+        if !self.glyphs.contains_key(&symbol) {
+            let rendered = self.dev.render_glyph(&symbol, &crate::glyph::SIZES).ok().flatten();
+            self.glyphs.insert(symbol.clone(), rendered);
+        }
+        let rendered = start.elapsed();
+        let glyphs = self.glyphs[&symbol].clone()?;
+        let png = self.dev.screenshot().ok()?;
+        let shot_at = Instant::now();
+        let shot = crate::image_util::decode(&png).ok()?;
+        let decoded_at = Instant::now();
+        let (bounds, work) = crate::glyph::locate_counted(&shot, screen, element, &glyphs);
+        if crate::ios::tracing() {
+            let ms = |d: Duration| d.as_millis();
+            let shot_ms = ms(shot_at - start - rendered);
+            println!(
+                "    [glyph] {symbol}: renderings {} ms, screenshot {shot_ms} ms ({} KB), decode {} ms, locate {} ms ({work} products), {}",
+                ms(rendered),
+                png.len() / 1024,
+                ms(decoded_at - shot_at),
+                ms(decoded_at.elapsed()),
+                if bounds.is_some() { "found" } else { "none" }
+            );
+        }
+        Some(crate::recognize::lines_tree(&[crate::recognize::Line { text: symbol, bounds: bounds? }], screen.width, screen.height))
     }
 
     /// A wait's next read: once the screen changes (or CHANGE_WAIT passes). A wait on a state
