@@ -749,3 +749,24 @@ fn a_launchs_trace_line_names_how_the_first_read_went() {
     assert_eq!(launched_line("launched", 1290, Some(&capped)), "    [ios] launched 1290 ms (first read capped, 1003 ms)\n");
     assert_eq!(launched_line("launched + read", 973, None), "    [ios] launched + read 973 ms\n");
 }
+
+#[test]
+fn an_open_urls_reply_says_how_long_xctests_open_took() {
+    // R15-I-02: the agent times XCUIApplication.open(url) itself; an agent from before it says
+    // nothing, and neither does any other action's reply.
+    use virtuoso::ios::open_ms;
+    assert_eq!(open_ms(&serde_json::json!({"ok": true, "openMs": 1050})), Some(1050));
+    assert_eq!(open_ms(&serde_json::json!({"ok": true, "openMs": 0})), Some(0));
+    assert_eq!(open_ms(&serde_json::json!({"ok": true})), None, "an older agent");
+    assert_eq!(open_ms(&serde_json::json!({"ok": true, "openMs": "1050"})), None, "not a number");
+}
+
+#[test]
+fn an_actions_settle_line_names_the_open_time_when_the_agent_gave_it() {
+    // VIRTUOSO_IOS_TRACE: `openURL + settle 1452 ms` says next to it how much of that was
+    // XCTest's open; an older agent's line, and every other action's, is as before.
+    use virtuoso::ios::act_settle_line;
+    assert_eq!(act_settle_line("openURL", 1452, Some(1050)), "    [ios] openURL + settle 1452 ms (open 1050 ms)\n");
+    assert_eq!(act_settle_line("openURL", 1452, None), "    [ios] openURL + settle 1452 ms\n");
+    assert_eq!(act_settle_line("hideKeyboard", 410, None), "    [ios] hideKeyboard + settle 410 ms\n");
+}

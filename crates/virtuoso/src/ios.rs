@@ -1044,6 +1044,12 @@ impl IosDevice {
         self.launch_wait.as_ref()
     }
 
+    /// How long XCTest's open(url) took in the agent on the last action with a settle, when it
+    /// was an openURL and the agent said (`open_ms`).
+    pub fn last_open_ms(&self) -> Option<u64> {
+        None
+    }
+
     /// A diagnostic request to the agent, as it is, and its answer (the device tests' probes).
     pub fn probe(&mut self, req: Value) -> Result<Value> {
         self.pay_due()?;
@@ -1897,6 +1903,18 @@ pub fn launched_line(what: &str, ms: u128, wait: Option<&LaunchWait>) -> String 
         Some(w) => format!("    [ios] {what} {ms} ms (first read {}, {} ms)\n", w.first_read, w.wait_ms),
         None => format!("    [ios] {what} {ms} ms\n"),
     }
+}
+
+/// How long XCTest's open(url) took, as the agent's openURL reply says (an older agent's, and
+/// every other action's, says nothing of it).
+pub fn open_ms(_reply: &Value) -> Option<u64> {
+    None
+}
+
+/// The line VIRTUOSO_IOS_TRACE prints for an action and the settle that went with it, with how
+/// long XCTest's open took when the agent said (`open_ms`).
+pub fn act_settle_line(op: &str, ms: u128, _open_ms: Option<u64>) -> String {
+    format!("    [ios] {op} + settle {ms} ms\n")
 }
 
 /// The quiet time of the settle sent with hideKeyboard.
