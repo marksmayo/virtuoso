@@ -68,7 +68,7 @@ jobs:
       - id: firefox
         uses: browser-actions/setup-firefox@v1
         with:
-          firefox-version: "161.0"
+          firefox-version: "162.0"
       - name: Web tests on Firefox
         env:
           VIRTUOSO_WEB: "1"

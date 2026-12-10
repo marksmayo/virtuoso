@@ -6,7 +6,7 @@ Pixel 7"), on the same GitHub runners (Linux, Windows, macOS), in Firefox. `web-
 
 ## The Firefox
 
-**Firefox 161.0**, the latest release (`FIREFOX_VERSION` in `web-bench.yml`; Mozilla's
+**Firefox 162.0**, the latest release (`FIREFOX_VERSION` in `web-bench.yml`; Mozilla's
 `LATEST_FIREFOX_VERSION` when it was pinned). Every runner installs it the same way:
 `browser-actions/setup-firefox@v1` with that version, from Mozilla's release archive, its path
 handed to the tools as `VIRTUOSO_FIREFOX` (as Chrome's is `VIRTUOSO_CHROME`). Selenium's
@@ -41,18 +41,18 @@ with a mouse's pointer: a page that asks `ontouchstart` or `(pointer: coarse)` s
 
 Playwright drives Firefox through Juggler, a protocol of its own patched into its own Firefox
 builds; stock Firefox does not have it. The newest Playwright (1.65.1, the one here) bundles
-Firefox **159.0** (build r1572), two releases behind the 161.0 the other tools drive; e2e's
+Firefox **159.0** (build r1572), three releases behind the 162.0 the other tools drive; e2e's
 playwright-core (1.65.0) bundles the same build. So in the Firefox fields Playwright and e2e
-drive a different binary from everyone else: a Gecko two releases older, with Playwright's
+drive a different binary from everyone else: a Gecko three releases older, with Playwright's
 patches (its own input, emulation and network hooks). Their times are still Playwright's and
 e2e's on Firefox, the way their users run Firefox, but not on the same binary; the README's
-"Device" line for each field says so ("Firefox 161.0 (Playwright and e2e on Playwright's own
+"Device" line for each field says so ("Firefox 162.0 (Playwright and e2e on Playwright's own
 Firefox build)").
 
 The option: Playwright 1.65 has an experimental, undocumented channel that drives stock Firefox
 over WebDriver BiDi (`firefox.launch({ channel: 'moz-firefox', executablePath })`).
-`VIRTUOSO_BENCH_PLAYWRIGHT_FIREFOX=stock` runs Playwright that way, on the pinned 161.0 (checked
-here: it launches, sizes and scales the page and sets the user agent; no touch, as for the other
+`VIRTUOSO_BENCH_PLAYWRIGHT_FIREFOX=stock` runs Playwright that way, on the pinned release (checked
+here on 161.0: it launches, sizes and scales the page and sets the user agent; no touch, as for the other
 BiDi tools). It is not how Playwright users run Firefox and Playwright does not support it yet,
 so it is off by default; e2e has no such option (its engine launches Playwright's Firefox with
 no channel).
