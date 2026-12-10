@@ -1789,34 +1789,56 @@ fn a_running_app_is_still_stopped_before_its_data_is_cleared() {
 
 #[test]
 fn typing_into_an_empty_field_waits_for_its_echo_not_half_a_second() {
-    // R15-I-01 (r4 M054): a field that starts empty shows no value (React Native's TextInput:
-    // app/profile's phone, code and bio). It got its first key, a blind half second, then the
-    // rest at 30 a second: in run 48160930974 those steps took 1400-1600 ms against speedrun's
-    // 717-991, while a field with a value, watched for its first key's echo, took 599. An empty
-    // field is watched for its value appearing too, and every key still lands.
+    // R15-I-01 (r4 M054): typing into a field that showed no value got the first key, a blind
+    // half second, then the rest at 30 a second; a field that showed one is watched for the first
+    // key's echo. In run 48160930974, app/profile's phone, code and bio steps took 1.2-2.3 s
+    // against speedrun's 0.7-1.1, while its email, a single-line field that starts empty too,
+    // took 595-736 ms with its settle: too quick for the blind path. So the Code screen has an
+    // empty field in each of those shapes (single-line, multiline, a phone number's with a
+    // placeholder formatted as it goes, a one-time code's hidden over digit boxes), each timed
+    // and printed with what the agent's read shows of it before typing, and every key must land.
     let Some(mut d) = device() else { return };
     fresh(&mut d, FIXTURE);
     tap_on(&mut d, "Code");
-    let s = d.screen().unwrap();
-    let (x, y) = s.elements.iter().find(|e| e.id == "code-field").expect("the code field").bounds.center();
-    d.tap(x, y).unwrap();
-    settled(&mut d);
-    let mut took = Vec::new();
-    for round in 0..5 {
-        let start = std::time::Instant::now();
-        d.input_text("123456").unwrap();
-        took.push(start.elapsed().as_millis());
-        settled(&mut d);
-        if wait_for(&mut d, "Code: 123456", 5).is_none() {
-            panic!("round {round}: the full value was not typed (typing took {took:?} ms); on screen: {}", seen(&mut d, "code-typed"));
+    // Each shape: its id, what is typed, what the screen shows then, and once it is cleared.
+    let shapes = [
+        ("code-field", "123456", "Code: 123456", "No code"),
+        ("bio-field", "Runner and coffee", "Bio: Runner and coffee", "No bio"),
+        ("phone-field", "5550101234", "Phone: 5550101234", "No phone"),
+        ("otp-field", "123456", "OTP: 123456", "No OTP"),
+    ];
+    let mut medians = Vec::new();
+    for (id, text, typed, cleared) in shapes {
+        let mut took = Vec::new();
+        for round in 0..3 {
+            let s = d.screen().unwrap();
+            let Some(field) = s.elements.iter().find(|e| e.id == id) else { panic!("no {id}; on screen: {}", seen(&mut d, "code-fields")) };
+            let (x, y) = field.bounds.center();
+            d.tap(x, y).unwrap();
+            settled(&mut d);
+            if round == 0 {
+                // What the agent reads of the field with focus before typing: its kind, its text
+                // (its value, unless that is its placeholder) and its placeholder. None with focus
+                // means typing has no field to watch.
+                let s = d.screen().unwrap();
+                let focused: Vec<String> = s.elements.iter().filter(|e| e.has(virtuoso::screen::FOCUSED)).map(|e| format!("{} id={} text={:?} hint={:?} desc={:?}", e.class, e.id, e.text, e.hint, e.desc)).collect();
+                println!("EMPTY FIELD {id}: focused before typing: {focused:?}");
+            }
+            let start = std::time::Instant::now();
+            d.input_text(text).unwrap();
+            took.push(start.elapsed().as_millis());
+            settled(&mut d);
+            if wait_for(&mut d, typed, 5).is_none() {
+                panic!("{id} round {round}: the full value was not typed (typing took {took:?} ms); on screen: {}", seen(&mut d, "code-typed"));
+            }
+            tap_on(&mut d, "Clear");
+            assert!(wait_for(&mut d, cleared, 5).is_some(), "{id} round {round}: not cleared; on screen: {}", seen(&mut d, "code-cleared"));
         }
-        d.erase_text(6).unwrap();
-        settled(&mut d);
-        assert!(wait_for(&mut d, "No code", 5).is_some(), "round {round}: the code was not erased; on screen: {}", seen(&mut d, "code-erased"));
+        println!("EMPTY FIELD {id}: typing {text:?} took {took:?} ms");
+        took.sort();
+        medians.push((id, took[1]));
     }
-    eprintln!("typing 6 digits into an empty field took {took:?} ms");
-    took.sort();
     // The blind half second alone was 500 ms (with the first key and the rest at 30 a second,
-    // ~700); a first key's echo comes in ~100-200 ms.
-    assert!(took[2] < 450, "typing took {took:?} ms");
+    // 700 ms and more); a first key's echo comes in ~100-200 ms.
+    assert!(medians.iter().all(|(_, ms)| *ms < 450), "median typing times (ms): {medians:?}");
 }

@@ -343,17 +343,168 @@ struct MergedForm: UIViewRepresentable {
     }
 }
 
-/// A code field as React Native's TextInput reads to XCTest while empty: no value (and no
-/// placeholder), the digits typed shown below it.
+/// Empty fields in the shapes React Native's TextInput gives them, to type into: a single-line
+/// one with no placeholder (app/profile's email), a multiline one (its bio: React Native's
+/// RCTUITextView is a UITextView), a phone number's with a placeholder, formatted as it goes
+/// (sign-in's), and a one-time code's, a transparent 1-point field over the digit boxes (sign-in's
+/// code). What each holds is shown at the top; Clear (in the bar) empties them all.
 struct CodeScreen: View {
     @State private var code = ""
+    @State private var bio = ""
+    @State private var phone = ""
+    @State private var otp = ""
 
     var body: some View {
         Form {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(code.isEmpty ? "No code" : "Code: \(code)")
+                Text(bio.isEmpty ? "No bio" : "Bio: \(bio)")
+                Text(phone.isEmpty ? "No phone" : "Phone: \(phone)")
+                Text(otp.isEmpty ? "No OTP" : "OTP: \(otp)")
+            }
+            .font(.caption)
             NoValueField(text: $code).frame(height: 44)
-            Text(code.isEmpty ? "No code" : "Code: \(code)")
+            MultilineField(text: $bio).frame(height: 88)
+            PhoneField(digits: $phone).frame(height: 44)
+            OneTimeCodeField(code: $otp).frame(height: 56)
         }
         .navigationTitle("Code")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button("Clear") {
+                code = ""
+                bio = ""
+                phone = ""
+                otp = ""
+            }
+        }
+    }
+}
+
+/// A multiline field as React Native's (RCTUITextView, a UITextView) with no placeholder.
+struct MultilineField: UIViewRepresentable {
+    @Binding var text: String
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        let text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+        func textViewDidChange(_ v: UITextView) { text.wrappedValue = v.text }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let v = UITextView()
+        v.font = .preferredFont(forTextStyle: .body)
+        v.autocorrectionType = .no
+        v.autocapitalizationType = .none
+        v.layer.borderWidth = 1
+        v.layer.borderColor = UIColor.separator.cgColor
+        v.accessibilityIdentifier = "bio-field"
+        v.delegate = context.coordinator
+        return v
+    }
+
+    func updateUIView(_ v: UITextView, context: Context) {
+        if v.text != text { v.text = text }
+    }
+}
+
+/// A phone number's field as sign-in's: a placeholder, the phone pad, and its text formatted from
+/// the digits typed on every change, as a controlled React Native field's value is.
+struct PhoneField: UIViewRepresentable {
+    @Binding var digits: String
+
+    static func format(_ digits: String) -> String {
+        var out = ""
+        for (i, c) in digits.enumerated() {
+            if i == 0 { out += "(" }
+            if i == 3 { out += ") " }
+            if i == 6 { out += "-" }
+            out.append(c)
+        }
+        return out
+    }
+
+    final class Coordinator: NSObject {
+        let digits: Binding<String>
+        init(digits: Binding<String>) { self.digits = digits }
+        @objc func changed(_ f: UITextField) {
+            let d = String((f.text ?? "").filter(\.isNumber).prefix(10))
+            digits.wrappedValue = d
+            f.text = PhoneField.format(d)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(digits: $digits) }
+
+    func makeUIView(context: Context) -> UITextField {
+        let f = UITextField()
+        f.borderStyle = .roundedRect
+        f.placeholder = "(555) 010-1234"
+        f.keyboardType = .phonePad
+        f.accessibilityIdentifier = "phone-field"
+        f.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        return f
+    }
+
+    func updateUIView(_ f: UITextField, context: Context) {
+        let shown = PhoneField.format(digits)
+        if f.text != shown { f.text = shown }
+    }
+}
+
+/// A one-time code's field as sign-in's: six digit boxes, and over them a transparent field in a
+/// 1-point font with no caret, the number pad, at most six digits, labelled "Code".
+struct OneTimeCodeField: View {
+    @Binding var code: String
+
+    var body: some View {
+        ZStack {
+            HStack(spacing: 8) {
+                ForEach(0..<6, id: \.self) { i in
+                    Text(i < code.count ? String(Array(code)[i]) : "")
+                        .frame(width: 36, height: 48)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary))
+                }
+            }
+            HiddenCodeField(code: $code)
+        }
+    }
+}
+
+struct HiddenCodeField: UIViewRepresentable {
+    @Binding var code: String
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        let code: Binding<String>
+        init(code: Binding<String>) { self.code = code }
+        @objc func changed(_ f: UITextField) { code.wrappedValue = f.text ?? "" }
+        func textField(_ f: UITextField, shouldChangeCharactersIn range: NSRange, replacementString s: String) -> Bool {
+            let now = (f.text ?? "") as NSString
+            return now.replacingCharacters(in: range, with: s).count <= 6
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(code: $code) }
+
+    func makeUIView(context: Context) -> UITextField {
+        let f = UITextField()
+        f.textColor = .clear
+        f.tintColor = .clear
+        f.backgroundColor = .clear
+        f.font = .systemFont(ofSize: 1)
+        f.keyboardType = .numberPad
+        f.textContentType = .oneTimeCode
+        f.accessibilityLabel = "Code"
+        f.accessibilityIdentifier = "otp-field"
+        f.delegate = context.coordinator
+        f.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        return f
+    }
+
+    func updateUIView(_ f: UITextField, context: Context) {
+        if f.text != code { f.text = code }
     }
 }
 
