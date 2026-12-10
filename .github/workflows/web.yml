@@ -20,7 +20,7 @@ concurrency:
 
 env:
   # The headless shell's leg: Chrome for Testing and its headless shell, both of this version.
-  CHROME_VERSION: "158.0.8127.88"
+  CHROME_VERSION: "159.0.8154.59"
 
 jobs:
   chrome:

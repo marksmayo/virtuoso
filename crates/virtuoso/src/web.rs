@@ -1836,7 +1836,7 @@ const PHONES: &[Phone] = &[Phone {
     width: 412,
     height: 839,
     scale: 2.625,
-    user_agent: "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
+    user_agent: "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
     firefox_user_agent: "Mozilla/5.0 (Android 14; Mobile; rv:161.0) Gecko/161.0 Firefox/161.0",
 }];
 
@@ -3098,8 +3098,12 @@ mod tests {
         // Every tool is given bench/web/phones.json's user agent; virtuoso's own must match it,
         // and both must name the major version of the Chrome for Testing the benchmark runs.
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-        let workflow = std::fs::read_to_string(root.join(".github").join("workflows").join("web-bench.yml")).unwrap();
-        let pinned = workflow.lines().find_map(|l| l.trim().strip_prefix("CHROME_VERSION: ")).expect("CHROME_VERSION").trim_matches('"').to_string();
+        let pin = |name: &str| {
+            let workflow = std::fs::read_to_string(root.join(".github").join("workflows").join(name)).unwrap();
+            workflow.lines().find_map(|l| l.trim().strip_prefix("CHROME_VERSION: ").map(|v| v.trim_matches('"').to_string())).unwrap_or_else(|| panic!("CHROME_VERSION in {name}"))
+        };
+        let pinned = pin("web-bench.yml");
+        assert_eq!(pin("web.yml"), pinned, "the headless shell's web tests run the Chrome for Testing the benchmark drives");
         let major = pinned.split('.').next().unwrap();
         let ua = emulation("pixel-7").unwrap().user_agent;
         assert!(ua.contains(&format!("Chrome/{major}.0.0.0")), "the Pixel 7 user agent names Chrome {major} (pinned {pinned}): {ua}");

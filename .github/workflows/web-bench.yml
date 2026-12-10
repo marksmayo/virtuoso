@@ -40,7 +40,7 @@ env:
   # The tester-army benchmark app, built from this commit of tester-army/e2e.
   TAM_COMMIT: f4be1c456858b6c8bd4839053f5e267f75c937d8
   # The Chrome every tool drives: Chrome for Testing, pinned.
-  CHROME_VERSION: "158.0.8127.88"
+  CHROME_VERSION: "159.0.8154.59"
   # A Firefox field's: the Firefox release every tool that drives stock Firefox drives (the
   # latest), and Selenium's geckodriver. Playwright and e2e drive Playwright's own Firefox build.
   FIREFOX_VERSION: "161.0"
