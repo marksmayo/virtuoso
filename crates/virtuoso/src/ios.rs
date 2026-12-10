@@ -1036,6 +1036,12 @@ impl IosDevice {
         &self.agent_trace
     }
 
+    /// How the last launch's wait for the app's first trimmed read ended, once it is paid (none
+    /// from an agent that does not say).
+    pub fn launch_wait(&self) -> Option<&LaunchWait> {
+        None
+    }
+
     /// A diagnostic request to the agent, as it is, and its answer (the device tests' probes).
     pub fn probe(&mut self, req: Value) -> Result<Value> {
         self.pay_due()?;
@@ -1841,6 +1847,30 @@ pub fn action_trace(op: &str, reply: &Value, on: bool) -> String {
         Some(t) if on && !t.is_empty() => format!("    [ios]   {op}: {t}\n"),
         _ => String::new(),
     }
+}
+
+/// How a launch's wait for the app's first trimmed read ended, as the agent's `launched` reply
+/// tells it (an older agent's reply says nothing of it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchWait {
+    /// `answered` (a trimmed read came back), `capped` (none before the wait's cap), `failed`
+    /// (the app's answer was an error other than its accessibility server not up yet).
+    pub first_read: String,
+    /// How long the wait took.
+    pub wait_ms: u64,
+}
+
+impl LaunchWait {
+    /// The wait's outcome in a `launched` reply, if the agent gave one.
+    pub fn from_reply(_reply: &Value) -> Option<Self> {
+        None
+    }
+}
+
+/// The line VIRTUOSO_IOS_TRACE prints for a launch's wait (`what`: alone, or with the read
+/// that paid it), with how the wait for the first read ended when the agent said.
+pub fn launched_line(what: &str, ms: u128, _wait: Option<&LaunchWait>) -> String {
+    format!("    [ios] {what} {ms} ms\n")
 }
 
 /// The quiet time of the settle sent with hideKeyboard.

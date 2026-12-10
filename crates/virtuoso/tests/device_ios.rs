@@ -529,6 +529,35 @@ fn launch_arguments_reach_the_app() {
 }
 
 #[test]
+fn an_app_slow_to_answer_once_is_waited_for_in_full_once_it_has_answered() {
+    // R15-F-03 (traced run 48432334005): an app that missed the launch's 2.0 s wait for its
+    // first trimmed read once got 1.0 s at every launch after, for the agent's life; deep_links'
+    // first reads ran past it and fell back to XCTest's whole snapshot (2.2 s, 8.7 s). A trimmed
+    // read of the app clears the mark. The fixture's `-firstWindowDelay S` holds its start S
+    // seconds.
+    let Some(mut d) = device() else { return };
+    dismiss_prompts(&mut d);
+    let delayed = |s: &str| LaunchOptions { stop_app: true, arguments: vec![("firstWindowDelay".into(), s.into())], ..Default::default() };
+    // Past the 2.0 s wait: the app is marked.
+    d.launch_app(FIXTURE, &delayed("2.5")).unwrap();
+    d.screen().unwrap();
+    let missed = d.launch_wait().cloned();
+    wait_for(&mut d, "Form", 15).expect("the fixture after a 2.5 s start");
+    // At once: a trimmed read.
+    d.launch_app(FIXTURE, &LaunchOptions { stop_app: true, ..Default::default() }).unwrap();
+    d.screen().unwrap();
+    assert!(d.trimmed(), "a relaunch with no delay read every attribute (the 2.5 s launch's wait: {missed:?}; {})", d.agent_trace());
+    wait_for(&mut d, "Form", 10).expect("the fixture");
+    // 1.5 s: past the 1.0 s a marked app gets, within the 2.0 s.
+    d.launch_app(FIXTURE, &delayed("1.5")).unwrap();
+    d.screen().unwrap();
+    let (trimmed, wait, trace) = (d.trimmed(), d.launch_wait().cloned(), d.agent_trace().to_string());
+    wait_for(&mut d, "Form", 10).expect("the fixture after a 1.5 s start");
+    assert!(trimmed, "the 1.5 s launch's first read fell back to the whole snapshot (its wait: {wait:?}, the 2.5 s one's: {missed:?}; {trace})");
+    assert_eq!(wait.map(|w| w.first_read), Some("answered".to_string()), "the 2.5 s launch's wait: {missed:?}");
+}
+
+#[test]
 fn a_drag_moves_the_content_under_it() {
     let Some(mut d) = device() else { return };
     fresh(&mut d, FIXTURE);

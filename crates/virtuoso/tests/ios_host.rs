@@ -297,6 +297,57 @@ fn a_failed_launch_wait_fails_the_read_and_the_next_request_is_answered_in_step(
 }
 
 #[test]
+fn the_launchs_wait_outcome_is_kept_from_the_read_that_paid_it() {
+    // R15-F-03: how the wait for the first trimmed read ended, from the `launched` reply that
+    // went with the read.
+    let _one = serial();
+    let (mut d, _log) = device("waitread", Duration::ZERO, |req| match req["op"].as_str() {
+        Some("launched") => r#"{"ok":true,"foreground":true,"firstRead":"answered","waitMs":14}"#.to_string(),
+        Some("screen") => front("com.app", 1),
+        _ => ok(req),
+    });
+    launched(&mut d);
+    d.screen().unwrap();
+    let wait = d.launch_wait().expect("the launch's wait");
+    assert_eq!((wait.first_read.as_str(), wait.wait_ms), ("answered", 14));
+}
+
+#[test]
+fn the_launchs_wait_outcome_is_kept_from_an_action_that_paid_it() {
+    let _one = serial();
+    let (mut d, _log) = device("waittap", Duration::ZERO, |req| match req["op"].as_str() {
+        Some("launched") => r#"{"ok":true,"foreground":true,"firstRead":"capped","waitMs":1003}"#.to_string(),
+        _ => ok(req),
+    });
+    launched(&mut d);
+    d.tap(5, 5).unwrap();
+    let wait = d.launch_wait().expect("the launch's wait");
+    assert_eq!((wait.first_read.as_str(), wait.wait_ms), ("capped", 1003));
+}
+
+#[test]
+fn a_launch_wait_from_an_older_agent_reads_as_before_with_no_outcome() {
+    // An agent from before R15-F-03 says only whether the app came to the front; a new launch
+    // forgets the last one's outcome.
+    let _one = serial();
+    let launches = std::sync::atomic::AtomicUsize::new(0);
+    let (mut d, _log) = device("waitold", Duration::ZERO, move |req| match req["op"].as_str() {
+        Some("launched") if launches.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 => {
+            r#"{"ok":true,"foreground":true,"firstRead":"answered","waitMs":14}"#.to_string()
+        }
+        Some("launched") => r#"{"ok":true,"foreground":true}"#.to_string(),
+        Some("screen") => front("com.app", 1),
+        _ => ok(req),
+    });
+    launched(&mut d);
+    d.screen().unwrap();
+    assert!(d.launch_wait().is_some(), "the first launch's wait");
+    launched(&mut d);
+    assert_eq!(d.screen().unwrap().elements.len(), 1);
+    assert_eq!(d.launch_wait(), None);
+}
+
+#[test]
 fn an_action_after_a_launch_waits_for_it_first() {
     // A touch is not sent before the app is known to be in front.
     let _one = serial();

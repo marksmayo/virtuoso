@@ -6,6 +6,13 @@ import SwiftUI
 struct FixtureApp: App {
     @State private var link = ""
 
+    /// A launch argument `-firstWindowDelay S` holds the app's start S seconds, before its first
+    /// window and its accessibility server: an app slow to answer its launch's first read.
+    init() {
+        let delay = UserDefaults.standard.double(forKey: "firstWindowDelay")
+        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+    }
+
     var body: some Scene {
         WindowGroup {
             NavigationStack {
