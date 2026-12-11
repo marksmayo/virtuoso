@@ -1360,10 +1360,16 @@ fn typing_is_one_wait_on_chrome_its_keys_sent_together() {
 fn a_flows_double_tap_on_the_web_is_a_double_click_with_its_clicks_back_to_back() {
     // clickCount 2 makes the double click whatever the gap: the 100 ms a phone's double tap
     // leaves between its taps only adds time.
+    // What is asserted is that no gap is slept (the interval is zero, and the clicks carry
+    // counts 1 then 2), not a time between them: that is a frame or a driver round trip, 52 ms
+    // on a Mac's Chrome (it draws every 44 ms) and 80 ms on Firefox. Only Chrome keeps a limit,
+    // at the 100 ms a slept gap would add.
+    use virtuoso::device::Device;
     use virtuoso::runner::{FlowStatus, RunOptions, Runner};
     let Some(mut d) = device() else { return };
-    let page = r#"<!doctype html><title>Double</title><script>window.at=[]; window.log=[]</script>
-<button onclick="at.push(performance.now())" ondblclick="log.push('dblclick')">Double-click me</button>"#;
+    assert_eq!(d.repeat_tap_interval(), std::time::Duration::ZERO, "no gap is slept between a double tap's taps");
+    let page = r#"<!doctype html><title>Double</title><script>window.at=[]; window.log=[]; window.counts=[]</script>
+<button onclick="at.push(performance.now()); counts.push(event.detail)" ondblclick="log.push('dblclick')">Double-click me</button>"#;
     let flow = virtuoso::flow::parse_flow(&format!("url: {}
 ---
 - launchApp
@@ -1374,7 +1380,11 @@ fn a_flows_double_tap_on_the_web_is_a_double_click_with_its_clicks_back_to_back(
     assert_eq!(log(&mut d), ["dblclick"]);
     let at: Vec<f64> = serde_json::from_value(d.evaluate("at").unwrap()).unwrap();
     assert_eq!(at.len(), 2);
-    assert!(at[1] - at[0] < 50.0, "{} ms between the clicks", at[1] - at[0]);
+    let counts: Vec<i64> = serde_json::from_value(d.evaluate("counts").unwrap()).unwrap();
+    assert_eq!(counts, [1, 2], "the clicks' counts make the double click");
+    if !on_webdriver() {
+        assert!(at[1] - at[0] < 100.0, "{} ms between the clicks", at[1] - at[0]);
+    }
 }
 
 #[test]
