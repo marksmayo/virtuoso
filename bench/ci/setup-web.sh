@@ -8,6 +8,10 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 tools="$repo/bench/tools"
 wanted() { [ -z "${BENCH_TOOLS:-}" ] || [[ ",$BENCH_TOOLS," == *",$1,"* ]]; }
 get() { curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "$@"; }
+unzip_to() { if command -v unzip >/dev/null; then unzip -q -o "$1" -d "$2"; else win_tar -xf "$1" -C "$2"; fi; }
+# unzip_to ZIP DIR. Windows images from win25-vs2026/20261207 have no unzip in Git Bash; Windows'
+# own tar (bsdtar) reads zips. Git Bash's tar, first on PATH, is GNU tar, which doesn't.
+win_tar() { "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" "$@"; }
 
 pids=()
 # The Android field (VIRTUOSO_BENCH_WEB_DEVICE=android): no Cypress (it drives no device), and
@@ -45,7 +49,7 @@ if [ -n "$firefox" ] && wanted selenium; then
   mkdir -p "$dir"
   get -o "$dir/$asset" "https://github.com/mozilla/geckodriver/releases/download/v$gecko/geckodriver-v$gecko-$asset"
   case "$asset" in
-    *.zip) unzip -q -o "$dir/$asset" -d "$dir" ;;
+    *.zip) unzip_to "$dir/$asset" "$dir" ;;
     *) tar -xzf "$dir/$asset" -C "$dir" ;;
   esac
   exe=""; [ "$asset" = win64.zip ] && exe=.exe
@@ -59,7 +63,7 @@ if [ -z "$firefox" ] && wanted maestro && [ ! -d "$tools/maestro-2.12.1" ]; then
   (
     get -o "${RUNNER_TEMP:-/tmp}/maestro.zip" https://github.com/mobile-dev-inc/maestro/releases/download/cli-2.12.1/maestro.zip
     mkdir -p "$tools/maestro-2.12.1"
-    unzip -q -o "${RUNNER_TEMP:-/tmp}/maestro.zip" -d "$tools/maestro-2.12.1"
+    unzip_to "${RUNNER_TEMP:-/tmp}/maestro.zip" "$tools/maestro-2.12.1"
   ) &
   pids+=("$!")
 fi
