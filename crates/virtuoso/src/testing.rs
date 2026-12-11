@@ -154,6 +154,8 @@ pub struct FakeDevice {
     /// How far one of a wheel step's finger drags goes, wherever it starts (`None`: a step goes
     /// any distance at once).
     pub drag_reach: Option<i32>,
+    /// What `link_cannot_prompt` says after a link.
+    pub link_cannot_prompt: bool,
 }
 
 impl Default for FakeDevice {
@@ -198,6 +200,7 @@ impl FakeDevice {
             coasting: None,
             any_distance: false,
             drag_reach: None,
+            link_cannot_prompt: false,
         }
     }
 
@@ -454,6 +457,10 @@ impl Device for FakeDevice {
     fn open_link(&mut self, link: &str, app: Option<&str>, browser: bool) -> Result<()> {
         self.log.push(format!("open {link}{}{}", app.map(|a| format!(" in {a}")).unwrap_or_default(), if browser { " browser" } else { "" }));
         Ok(())
+    }
+
+    fn link_cannot_prompt(&self) -> bool {
+        self.link_cannot_prompt
     }
 
     fn hide_keyboard(&mut self) -> Result<()> {

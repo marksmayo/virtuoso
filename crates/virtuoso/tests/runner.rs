@@ -1676,6 +1676,47 @@ fn a_tap_on_the_field_that_has_the_keyboard_waits_less_for_quiet() {
     assert_eq!(d.quiets, [Duration::from_millis(100), Duration::from_millis(300)]);
 }
 
+/// How long a flow takes on `d`, its conditions given 1 s.
+fn timed(d: &mut FakeDevice, yaml: &str) -> Duration {
+    let flow = parse_flow(yaml, None).unwrap();
+    let start = std::time::Instant::now();
+    let r = Runner::new(d, with_condition_timeout(1000)).run_flow(&flow);
+    assert_eq!(r.status, FlowStatus::Passed, "{:?}", r.error);
+    start.elapsed()
+}
+
+#[test]
+fn after_a_link_that_cannot_prompt_the_check_for_the_prompt_reads_the_screen_once() {
+    // H03 (M058): on iOS a link into the flow's own app goes through XCTest's open, which never
+    // asks "Open in “App”?", yet app/deep_links' confirm-link.yaml check for it waited its whole
+    // window after each of the 3 links (7.1 s each, traced run 48432334005). The device says
+    // so, and the check reads the screen once.
+    let check = "- runFlow:\n    when:\n      visible: \"Open in .*\"\n    commands:\n      - tapOn: Open\n";
+    let flow = format!("appId: com.app\n---\n- openLink: app://item/42\n{check}- assertVisible: Sign in\n");
+    let mut d = app();
+    d.platform = "ios";
+    d.link_cannot_prompt = true;
+    let took = timed(&mut d, &flow);
+    assert!(took < Duration::from_millis(500), "the check waited: {took:?}");
+    assert!(!d.log.iter().any(|l| l.starts_with("tap")), "{:?}", d.log);
+    // A device that cannot say waits the window, as before.
+    let mut d = app();
+    d.platform = "ios";
+    assert!(timed(&mut d, &flow) >= Duration::from_millis(900), "no proof, no shortcut");
+    // A check for another text waits its window: only the prompt is ruled out.
+    let mut d = app();
+    d.platform = "ios";
+    d.link_cannot_prompt = true;
+    let other = "appId: com.app\n---\n- openLink: app://item/42\n- runFlow:\n    when:\n      visible: Cookies\n    commands:\n      - tapOn: Open\n";
+    assert!(timed(&mut d, other) >= Duration::from_millis(900), "a popup of the app's own may still come");
+    // A step between the link and the check ends the proof: that step may bring a prompt.
+    let mut d = app();
+    d.platform = "ios";
+    d.link_cannot_prompt = true;
+    let between = format!("appId: com.app\n---\n- openLink: app://item/42\n- tapOn: Sign in\n{check}");
+    assert!(timed(&mut d, &between) >= Duration::from_millis(900), "the tap could have opened a link");
+}
+
 /// A deep link, then a `when:` check for a dialog that may come up over it (app/deep_links:
 /// "Open in" when two apps take the link).
 fn link_then(next: &str) -> (FakeDevice, virtuoso::runner::FlowResult) {
