@@ -1219,9 +1219,7 @@ impl IosDevice {
         let ms = start.elapsed().as_millis();
         let acted: serde_json::Result<Value> = serde_json::from_slice(&acted);
         self.last_open_ms = acted.as_ref().ok().and_then(open_ms);
-        if tracing() {
-            print!("{}", act_settle_line(req["op"].as_str().unwrap_or(""), ms, self.last_open_ms));
-        }
+        print!("{}", act_settle_line(req["op"].as_str().unwrap_or(""), ms, self.last_open_ms, tracing()));
         let acted = acted?;
         if acted["ok"] != true {
             bail!("agent: {}", acted["error"].as_str().unwrap_or("request failed"));
@@ -1917,9 +1915,10 @@ pub fn open_ms(reply: &Value) -> Option<u64> {
 }
 
 /// The line VIRTUOSO_IOS_TRACE prints for an action and the settle that went with it, with how
-/// long XCTest's open took when the agent said (`open_ms`).
-pub fn act_settle_line(op: &str, ms: u128, open_ms: Option<u64>) -> String {
+/// long XCTest's open took when the agent said (`open_ms`); nothing when tracing is off (`on`).
+pub fn act_settle_line(op: &str, ms: u128, open_ms: Option<u64>, on: bool) -> String {
     match open_ms {
+        _ if !on => String::new(),
         Some(open) => format!("    [ios] {op} + settle {ms} ms (open {open} ms)\n"),
         None => format!("    [ios] {op} + settle {ms} ms\n"),
     }

@@ -766,7 +766,9 @@ fn an_actions_settle_line_names_the_open_time_when_the_agent_gave_it() {
     // VIRTUOSO_IOS_TRACE: `openURL + settle 1452 ms` says next to it how much of that was
     // XCTest's open; an older agent's line, and every other action's, is as before.
     use virtuoso::ios::act_settle_line;
-    assert_eq!(act_settle_line("openURL", 1452, Some(1050)), "    [ios] openURL + settle 1452 ms (open 1050 ms)\n");
-    assert_eq!(act_settle_line("openURL", 1452, None), "    [ios] openURL + settle 1452 ms\n");
-    assert_eq!(act_settle_line("hideKeyboard", 410, None), "    [ios] hideKeyboard + settle 410 ms\n");
+    assert_eq!(act_settle_line("openURL", 1452, Some(1050), true), "    [ios] openURL + settle 1452 ms (open 1050 ms)\n");
+    assert_eq!(act_settle_line("openURL", 1452, None, true), "    [ios] openURL + settle 1452 ms\n");
+    assert_eq!(act_settle_line("hideKeyboard", 410, None, true), "    [ios] hideKeyboard + settle 410 ms\n");
+    // With tracing off, nothing.
+    assert_eq!(act_settle_line("openURL", 1452, Some(1050), false), "");
 }
