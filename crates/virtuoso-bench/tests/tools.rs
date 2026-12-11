@@ -707,3 +707,16 @@ fn the_web_setup_unpacks_its_zips_on_a_windows_runner_with_no_unzip() {
     assert!(bare.is_empty(), "every zip goes through unzip_to: {bare:?}");
     assert_eq!(text.matches("unzip_to \"").count(), 2, "geckodriver's zip and Maestro's");
 }
+
+#[test]
+fn the_web_tests_install_a_pinned_ffmpeg_on_windows() {
+    // setup-ffmpeg's `release` asks gyan.dev for the latest version and stops with "Cannot get
+    // latest release" when that request fails, which every Windows web job did from 11 Dec 2026.
+    // A version range is resolved from GyanD/codexffmpeg's GitHub releases instead.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let wf = std::fs::read_to_string(root.join(".github/workflows/web.yml")).unwrap();
+    let at = wf.find("FedericoCarboni/setup-ffmpeg@").expect("the step");
+    let step: String = wf[at..].lines().take(6).collect::<Vec<_>>().join("\n");
+    let version = step.lines().find_map(|l| l.trim().strip_prefix("ffmpeg-version:")).map(str::trim).expect("a version");
+    assert!(version.chars().next().is_some_and(|c| c.is_ascii_digit()), "a version, not `{version}`: {step}");
+}
