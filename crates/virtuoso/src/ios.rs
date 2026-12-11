@@ -1047,7 +1047,9 @@ impl IosDevice {
     }
 
     /// How long XCTest's open(url) took in the agent on the last action with a settle, when it
-    /// was an openURL and the agent said (`open_ms`).
+    /// was an openURL and the agent said (`open_ms`). Not inlined: a release build otherwise
+    /// copies this one-field read into the calling test crate, and Linux's coverage loses it.
+    #[inline(never)]
     pub fn last_open_ms(&self) -> Option<u64> {
         self.last_open_ms
     }
