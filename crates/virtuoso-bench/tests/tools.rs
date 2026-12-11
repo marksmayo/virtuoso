@@ -717,6 +717,6 @@ fn the_web_tests_install_a_pinned_ffmpeg_on_windows() {
     let wf = std::fs::read_to_string(root.join(".github/workflows/web.yml")).unwrap();
     let at = wf.find("FedericoCarboni/setup-ffmpeg@").expect("the step");
     let step: String = wf[at..].lines().take(6).collect::<Vec<_>>().join("\n");
-    let version = step.lines().find_map(|l| l.trim().strip_prefix("ffmpeg-version:")).map(str::trim).expect("a version");
+    let version = step.lines().find_map(|l| l.trim().strip_prefix("ffmpeg-version:")).map(|v| v.trim().trim_matches(['\'', '"'])).expect("a version");
     assert!(version.chars().next().is_some_and(|c| c.is_ascii_digit()), "a version, not `{version}`: {step}");
 }
