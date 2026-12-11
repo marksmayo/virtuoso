@@ -304,6 +304,44 @@ fn an_open_link_settles_once_its_window_is_active_and_quiet_100_ms() {
     assert!(settles[1..].iter().all(|s| s.get("link").is_none()), "{reqs:#?}");
 }
 
+/// `cmd package resolve-activity --brief` for the stand-in's links: one app takes bench://one,
+/// two take bench://two (the chooser), none takes bench://none.
+fn resolves(req: &Value) -> Value {
+    let argv = req["argv"].to_string();
+    if req["op"] != "exec" || !argv.contains("resolve-activity") {
+        return ran(req);
+    }
+    let out = if argv.contains("bench://one") {
+        "priority=0 preferredOrder=0 match=0x208000 specificIndex=-1 isDefault=true\ncom.app/.MainActivity\n"
+    } else if argv.contains("bench://two") {
+        "priority=0 preferredOrder=0 match=0x0 specificIndex=-1 isDefault=false\nandroid/com.android.internal.app.ResolverActivity\n"
+    } else {
+        "No activity found\n"
+    };
+    json!({"ok": true, "code": 0, "out": out})
+}
+
+#[test]
+fn a_link_that_resolves_to_one_app_cannot_prompt_and_one_with_a_chooser_can() {
+    // H03 (M028): a link whose intent resolves to one activity opens it with no chooser, so a
+    // check for an "Open in" prompt after it need not wait (app/deep_links' confirm-link.yaml
+    // waited its whole window after each link). The intent asked about is the link's own.
+    let (mut d, seen) = device(resolves);
+    assert!(!d.link_cannot_prompt(), "no link yet");
+    d.open_link("bench://one", Some("com.app"), false).unwrap();
+    assert!(d.link_cannot_prompt());
+    d.open_link("bench://two", Some("com.app"), false).unwrap();
+    assert!(!d.link_cannot_prompt(), "two apps take it: the chooser can come");
+    d.open_link("bench://none", Some("com.app"), false).unwrap();
+    assert!(!d.link_cannot_prompt(), "nothing takes it");
+    d.open_link("bench://one", None, true).unwrap();
+    assert!(d.link_cannot_prompt());
+    let asks: Vec<Value> = seen.lock().unwrap().iter().filter(|r| r["argv"].to_string().contains("resolve-activity")).map(|r| r["argv"].clone()).collect();
+    assert_eq!(asks.len(), 4, "one ask a link, none before one: {asks:#?}");
+    assert_eq!(asks[0], json!(["cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.VIEW", "-d", "bench://one"]));
+    assert_eq!(asks[3], json!(["cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.VIEW", "-d", "bench://one", "-c", "android.intent.category.BROWSABLE"]));
+}
+
 /// A stand-in agent answering each request with `reply`, as `device` makes one, but handed over
 /// by a start still under way (the device's agent comes up in the background).
 fn starting_agent(reply: fn(&Value) -> Value, start: Duration) -> (std::thread::JoinHandle<anyhow::Result<AndroidAgent>>, Arc<Mutex<Vec<Value>>>) {
