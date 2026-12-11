@@ -405,8 +405,8 @@ struct ArrowForm: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {}
-/// A code field as React Native's TextInput reads to XCTest while empty: no value (and no
-/// placeholder), the digits typed shown below it.
+}
+
 /// Empty fields in the shapes React Native's TextInput gives them, to type into: a single-line
 /// one with no placeholder (app/profile's email), a multiline one (its bio: React Native's
 /// RCTUITextView is a UITextView), a phone number's with a placeholder, formatted as it goes
