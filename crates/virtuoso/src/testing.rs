@@ -459,7 +459,7 @@ impl Device for FakeDevice {
         Ok(())
     }
 
-    fn link_cannot_prompt(&self) -> bool {
+    fn link_cannot_prompt(&mut self) -> bool {
         self.link_cannot_prompt
     }
 

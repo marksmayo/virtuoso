@@ -115,10 +115,10 @@ pub struct Runner<'a> {
     /// The step running is a link, and the one after it waits first for something to show
     /// (`checks_visible`).
     next_checks_visible: bool,
-    /// The last command was a link the device says cannot prompt (`link_cannot_prompt`): a
-    /// check for its "Open in" prompt next reads the screen once. Any command but a runFlow
-    /// (which holds the check) ends it.
-    prompt_ruled_out: bool,
+    /// The last command was a link: a check for its "Open in" prompt next asks the device
+    /// whether one can come (`link_cannot_prompt`), and if not reads the screen once. Any
+    /// command but a runFlow (which holds the check) ends it.
+    after_link: bool,
     /// Each lone symbol as the device renders it (`None`: it cannot), asked once a run.
     glyphs: std::collections::HashMap<String, Option<Vec<crate::glyph::Gray>>>,
 }
@@ -135,7 +135,7 @@ impl<'a> Runner<'a> {
 
     pub fn new(dev: &'a mut dyn Device, opts: RunOptions) -> Self {
         let js = Js::new(dev.platform());
-        Runner { dev, opts, js, app_id: None, flow_dir: PathBuf::from("."), steps: vec![], depth: 0, copied: None, secrets: vec![], parsed: Default::default(), on_step: None, last_change: Instant::now(), next_checks_visible: false, prompt_ruled_out: false, glyphs: Default::default() }
+        Runner { dev, opts, js, app_id: None, flow_dir: PathBuf::from("."), steps: vec![], depth: 0, copied: None, secrets: vec![], parsed: Default::default(), on_step: None, last_change: Instant::now(), next_checks_visible: false, after_link: false, glyphs: Default::default() }
     }
 
     pub fn run_flow(&mut self, flow: &Flow) -> FlowResult {
@@ -264,7 +264,7 @@ impl<'a> Runner<'a> {
 
     fn exec(&mut self, cmd: &Cmd, optional: bool) -> Result<Outcome> {
         if !matches!(cmd, Cmd::RunFlow(_)) {
-            self.prompt_ruled_out = false;
+            self.after_link = false;
         }
         match cmd {
             Cmd::LaunchApp(l) => {
@@ -462,7 +462,7 @@ impl<'a> Runner<'a> {
                 } else {
                     self.dev.open_link_and_settle(&link, app.as_deref(), *browser, Duration::from_millis(300), self.opts.settle_timeout)?;
                 }
-                self.prompt_ruled_out = self.dev.link_cannot_prompt();
+                self.after_link = true;
             }
             Cmd::PressKey { key } => {
                 let name = self.js.expand(key)?;
@@ -706,7 +706,7 @@ impl<'a> Runner<'a> {
             let sel = self.expand_selector(sel)?;
             // A link that cannot prompt: the prompt is not coming, and one read tells whether
             // the app shows the text itself.
-            if self.prompt_ruled_out && is_link_prompt(&sel) {
+            if self.after_link && is_link_prompt(&sel) && self.dev.link_cannot_prompt() {
                 timeout = Duration::ZERO;
             }
             if self.find_expanded(&sel, timeout, false, false).is_err() {

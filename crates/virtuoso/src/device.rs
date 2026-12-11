@@ -296,7 +296,7 @@ pub trait Device {
     }
     /// The last link went where the system cannot ask "Open in “App”?" (iOS: into the flow's
     /// app by XCTest's open). False when the device cannot say.
-    fn link_cannot_prompt(&self) -> bool {
+    fn link_cannot_prompt(&mut self) -> bool {
         false
     }
     /// A field just tapped has focus before its keyboard is up: while one has focus and no
