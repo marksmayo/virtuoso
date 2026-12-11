@@ -52,8 +52,13 @@ jobs:
           apt="sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3"
           $apt update -q || echo "the package lists could not all be refreshed: installing from those there are"
           $apt install -y -q --no-install-recommends ffmpeg
+      # A version, resolved from GyanD/codexffmpeg's GitHub releases: `release` asks gyan.dev for
+      # the latest, and that request failing stopped every Windows job (11 Dec 2026). It must be
+      # a release on the first page of that list (the action reads no further; 7.1 is not there).
       - uses: FedericoCarboni/setup-ffmpeg@v3
         if: runner.os == 'Windows'
+        with:
+          ffmpeg-version: '9.1'
       - name: ffmpeg (macOS)
         if: runner.os == 'macOS'
         run: HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --quiet ffmpeg
