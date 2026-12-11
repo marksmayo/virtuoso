@@ -692,3 +692,18 @@ fn the_linux_android_field_can_break_the_agents_memory_down_when_asked() {
     assert!(wf.lines().any(|l| l.trim_end() == "      meminfo:"), "the input");
     assert!(wf.contains("VIRTUOSO_BENCH_AGENT_MEMINFO: ${{ inputs.meminfo }}"), "passed to the runs");
 }
+
+#[test]
+fn the_web_setup_unpacks_its_zips_on_a_windows_runner_with_no_unzip() {
+    // Windows images from win25-vs2026/20261207 have no unzip in Git Bash, so a web-bench job
+    // there stopped at geckodriver's zip ("unzip: command not found"). Every zip the web setup
+    // unpacks goes through unzip_to, which falls back to Windows' own tar (bsdtar reads zips).
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = std::fs::read_to_string(root.join("bench/ci/setup-web.sh")).unwrap();
+    let def = text.lines().position(|l| l.starts_with("unzip_to()")).expect("an unzip_to helper");
+    assert!(text.lines().nth(def).unwrap().contains("command -v unzip"), "unzip where the runner has it");
+    assert!(text.contains("System32/tar.exe"), "Windows' tar where it doesn't");
+    let bare: Vec<(usize, &str)> = text.lines().enumerate().filter(|(i, l)| *i != def && l.trim_start().contains("unzip -")).collect();
+    assert!(bare.is_empty(), "every zip goes through unzip_to: {bare:?}");
+    assert_eq!(text.matches("unzip_to \"").count(), 2, "geckodriver's zip and Maestro's");
+}
