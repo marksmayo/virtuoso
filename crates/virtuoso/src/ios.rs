@@ -1670,6 +1670,9 @@ impl Device for IosDevice {
         self.settle(no_change, timeout)
     }
 
+    // Not inlined: a release build otherwise copies this one-field read into the calling test
+    // crate, and Linux's coverage loses it (as `last_open_ms`).
+    #[inline(never)]
     fn link_cannot_prompt(&mut self) -> bool {
         self.link_in_app
     }
