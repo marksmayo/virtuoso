@@ -13,7 +13,12 @@
 <div id="home" hidden>Home</div>
 <script>
 function out(t) { document.getElementById('out').textContent = t; window.shownAt = window.shownAt || performance.now() }
-// ?late: the text shows a while after the load, with nothing done.
-if (location.search === '?late') addEventListener('load', () => setTimeout(() => out('Signed in'), 150));
+// ?late: the text shows 150 ms after the last mark (the action's start), with nothing else
+// done: counted from the load, a loaded Mac reached the test's mark after the text had shown.
+if (location.search === '?late') addEventListener('load', () => {
+  const mark = __virtuoso.mark;
+  let timer;
+  __virtuoso.mark = function () { clearTimeout(timer); timer = setTimeout(() => out('Signed in'), 150); return mark.apply(this, arguments); };
+});
 </script>
 </body></html>
