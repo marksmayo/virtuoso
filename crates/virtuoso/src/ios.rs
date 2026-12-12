@@ -601,6 +601,13 @@ pub fn tcc_sql(app: &str, perms: &[(String, String)]) -> Option<String> {
     (!sql.is_empty()).then(|| format!("BEGIN;{sql}COMMIT;"))
 }
 
+/// The app a link goes into by XCTest's open, which never prompts: the flow's, unless the link
+/// is a web one or for the browser (those go by `simctl openurl`, to whatever handles them).
+fn by_xctest<'a>(link: &str, app: Option<&'a str>, browser: bool) -> Option<&'a str> {
+    let web = link.starts_with("http://") || link.starts_with("https://");
+    app.filter(|_| !browser && !web)
+}
+
 /// The Open button of the system's "Open in “App”?" prompt, which a link to another app
 /// raises.
 pub fn open_prompt_button(s: &ScreenTree) -> Option<(i32, i32)> {
@@ -891,6 +898,8 @@ pub struct IosDevice {
     agent_trace: String,
     /// How the last launch's wait for the first read ended (`launch_wait`).
     launch_wait: Option<LaunchWait>,
+    /// The last link went into the flow's app by XCTest's open (`link_cannot_prompt`).
+    link_in_app: bool,
     /// How long XCTest's open took on the last action with a settle (`last_open_ms`).
     last_open_ms: Option<u64>,
 }
@@ -1067,7 +1076,7 @@ impl IosDevice {
             None => agent.client.call(json!({"op": "info"}))?,
         };
         let (width, height) = (info["width"].as_i64().unwrap_or(0) as i32, info["height"].as_i64().unwrap_or(0) as i32);
-        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, expect_id_next: None, agent_trace: String::new(), rows_due: false, launch_wait: None, last_open_ms: None })
+        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, expect_id_next: None, agent_trace: String::new(), rows_due: false, launch_wait: None, last_open_ms: None, link_in_app: false })
     }
 
     /// The launched app's wait, if one is due.
@@ -1618,9 +1627,11 @@ impl Device for IosDevice {
         // Into the flow's app, as XCUITest opens it: no prompt. A web link, or one for the
         // browser, goes to whatever handles it.
         self.pay_due()?;
-        let web = link.starts_with("http://") || link.starts_with("https://");
-        if let (Some(app), false, false) = (app, browser, web) {
-            return self.call(json!({"op": "openURL", "url": link, "app": app})).map(|_| ());
+        self.link_in_app = false;
+        if let Some(app) = by_xctest(link, app, browser) {
+            self.call(json!({"op": "openURL", "url": link, "app": app}))?;
+            self.link_in_app = true;
+            return Ok(());
         }
         let before = front_app(&self.screen()?).map(String::from);
         self.simctl(&["openurl", &self.udid, link])?;
@@ -1660,12 +1671,21 @@ impl Device for IosDevice {
     /// open returns once the app is active and idle (as a launch's wait): the screen it drew is
     /// settled on with no quiet wait of its own, and one still changing is waited for as ever.
     fn open_link_and_settle(&mut self, link: &str, app: Option<&str>, browser: bool, no_change: Duration, timeout: Duration) -> Result<Settled> {
-        let web = link.starts_with("http://") || link.starts_with("https://");
-        if let (Some(app), false, false) = (app, browser, web) {
-            return self.request_and_settle(&json!({"op": "openURL", "url": link, "app": app}), Duration::ZERO, timeout).map(|(_, s)| s);
+        if let Some(app) = by_xctest(link, app, browser) {
+            self.link_in_app = false;
+            let (_, s) = self.request_and_settle(&json!({"op": "openURL", "url": link, "app": app}), Duration::ZERO, timeout)?;
+            self.link_in_app = true;
+            return Ok(s);
         }
         self.open_link(link, app, browser)?;
         self.settle(no_change, timeout)
+    }
+
+    // Not inlined: a release build otherwise copies this one-field read into the calling test
+    // crate, and Linux's coverage loses it (as `last_open_ms`).
+    #[inline(never)]
+    fn link_cannot_prompt(&mut self) -> bool {
+        self.link_in_app
     }
 
     fn set_location(&mut self, lat: f64, lon: f64) -> Result<()> {

@@ -1357,6 +1357,15 @@ fn typing_is_one_wait_on_chrome_its_keys_sent_together() {
 }
 
 #[test]
+fn a_link_on_the_web_offers_no_proof_that_no_prompt_comes() {
+    // H03: only iOS and Android can show a link went where no "Open in" prompt can come; the
+    // web device says nothing (the default), so a check for one after a link keeps its window.
+    let Some(mut d) = device() else { return };
+    d.open_link(&serve("<!doctype html><title>Linked</title><p>Linked</p>"), None, false).unwrap();
+    assert!(!d.link_cannot_prompt());
+}
+
+#[test]
 fn a_flows_double_tap_on_the_web_is_a_double_click_with_its_clicks_back_to_back() {
     // clickCount 2 makes the double click whatever the gap: the 100 ms a phone's double tap
     // leaves between its taps only adds time.

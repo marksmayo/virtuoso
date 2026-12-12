@@ -716,6 +716,27 @@ fn a_link_into_the_app_and_its_settle_go_in_one_write() {
 }
 
 #[test]
+fn a_link_into_the_app_by_xctest_cannot_prompt_and_one_by_simctl_can() {
+    // H03 (M058): XCTest's open takes a link straight into the flow's app, with no "Open in"
+    // prompt; `simctl openurl` (a web link, one for the browser, or with no app) can ask.
+    let _one = serial();
+    let (mut d, _) = device("linkprompt", Duration::ZERO, |req| match req["op"].as_str() {
+        Some("settle") => r#"{"ok":true,"changed":true,"timedOut":false}"#.to_string(),
+        Some("front") => r#"{"ok":true,"app":"com.apple.mobilesafari"}"#.to_string(),
+        _ => ok(req),
+    });
+    assert!(!d.link_cannot_prompt(), "no link yet");
+    d.open_link_and_settle("app://deep", Some("com.app"), false, Duration::from_millis(300), Duration::from_secs(10)).unwrap();
+    assert!(d.link_cannot_prompt());
+    d.open_link("app://deep", Some("com.app"), true).unwrap();
+    assert!(!d.link_cannot_prompt(), "a link for the browser goes by simctl");
+    d.open_link("app://deep", Some("com.app"), false).unwrap();
+    assert!(d.link_cannot_prompt(), "open_link alone, into the app");
+    d.open_link_and_settle("https://example.com", Some("com.app"), false, Duration::from_millis(300), Duration::from_secs(10)).unwrap();
+    assert!(!d.link_cannot_prompt(), "a web link goes by simctl");
+}
+
+#[test]
 fn a_links_open_time_from_the_agent_is_kept_for_the_trace() {
     // R15-I-02: the agent's time inside XCTest's open(url) goes on the `openURL + settle` trace
     // line. The requests are as before: openURL, then the settle, in one write.
