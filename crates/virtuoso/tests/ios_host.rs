@@ -737,6 +737,40 @@ fn a_link_into_the_app_by_xctest_cannot_prompt_and_one_by_simctl_can() {
 }
 
 #[test]
+fn a_links_open_time_from_the_agent_is_kept_for_the_trace() {
+    // R15-I-02: the agent's time inside XCTest's open(url) goes on the `openURL + settle` trace
+    // line. The requests are as before: openURL, then the settle, in one write.
+    let _one = serial();
+    let (mut d, log) = device("linkopenms", Duration::ZERO, |req| match req["op"].as_str() {
+        Some("openURL") => r#"{"ok":true,"openMs":1050}"#.to_string(),
+        Some("settle") => r#"{"ok":true,"changed":true,"timedOut":false}"#.to_string(),
+        _ => ok(req),
+    });
+    assert_eq!(d.last_open_ms(), None, "nothing opened yet");
+    d.open_link_and_settle("app://deep", Some("com.app"), false, Duration::from_millis(300), Duration::from_secs(10)).unwrap();
+    assert_eq!(d.last_open_ms(), Some(1050));
+    assert_eq!(ops(&log), vec!["info", "openURL", "settle"]);
+    // An action with no open time of its own forgets the last one.
+    d.hide_keyboard_and_settle(Duration::from_millis(300), Duration::from_secs(10)).unwrap();
+    assert_eq!(d.last_open_ms(), None);
+}
+
+#[test]
+fn a_link_opened_by_an_older_agent_has_no_open_time() {
+    // An agent from before R15-I-02 answers openURL with `ok` alone: the link and its settle go
+    // as ever, with no open time.
+    let _one = serial();
+    let (mut d, log) = device("linkold", Duration::ZERO, |req| match req["op"].as_str() {
+        Some("settle") => r#"{"ok":true,"changed":true,"timedOut":false}"#.to_string(),
+        _ => ok(req),
+    });
+    let s = d.open_link_and_settle("app://deep", Some("com.app"), false, Duration::from_millis(300), Duration::from_secs(10)).unwrap();
+    assert!(s.changed);
+    assert_eq!(d.last_open_ms(), None);
+    assert_eq!(ops(&log), vec!["info", "openURL", "settle"]);
+}
+
+#[test]
 fn a_checked_tap_and_its_settle_go_in_one_request() {
     // tapOn's tap on a screen unchanged since the lookup: the agent settles right after a tap
     // that went in, in the same request; one that did not go in brings the screen back, and no

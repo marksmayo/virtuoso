@@ -168,8 +168,9 @@ final class Handler {
         case "settle":
             return (settle(noChange: int(r, "nochange"), timeout: int(r, "timeout"), ifNot: seq(r, "ifNot"), focus: r["focus"] as? Bool ?? false, until: r["until"] as? String, untilId: r["untilId"] as? String), nil)
         case "openURL":
-            try openURL(r)
-            return (ok, nil)
+            // How long XCTest's open took, for the host's trace (VIRTUOSO_IOS_TRACE).
+            let openMs = try openURL(r)
+            return (["ok": true, "openMs": openMs], nil)
         case "notifications":
             // Down from the top edge, left of centre (the right is the control centre).
             let start = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0)).withOffset(CGVector(dx: 0, dy: 2))
@@ -799,9 +800,12 @@ final class Handler {
     }
 
     /// A link straight into the app that handles it, with no "Open in ...?" prompt (iOS 16.4).
-    private func openURL(_ r: [String: Any]) throws {
+    /// Its time in XCTest's open, in ms: R15-I-02's trace had about a second of each openURL
+    /// there, apart from the settle after it.
+    private func openURL(_ r: [String: Any]) throws -> Int {
         guard let url = URL(string: r["url"] as? String ?? "") else { throw AgentError("not a URL") }
         guard #available(iOS 16.4, *) else { throw AgentError("opening links needs iOS 16.4") }
+        let start = Date()
         if let id = r["app"] as? String {
             // The app held, when it is the one: XCTest has it bound to its process already (a new
             // instance is found again before its first snapshot).
@@ -812,6 +816,7 @@ final class Handler {
         } else {
             XCUIDevice.shared.system.open(url)
         }
+        return Int(Date().timeIntervalSince(start) * 1000)
     }
 
     /// The keyboard `e` (`a`'s first) is gone within a second: looked for every 10 ms in
