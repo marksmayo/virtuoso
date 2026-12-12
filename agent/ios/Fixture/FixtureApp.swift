@@ -17,6 +17,11 @@ struct FixtureApp: App {
         WindowGroup {
             NavigationStack {
                 List {
+                    // At the top, where a list of this many rows still shows them: a link's and a
+                    // launch argument's text was pushed off the screen by the 14th row (R15-F-01).
+                    if !link.isEmpty { Text("Opened \(link)") }
+                    // A launch argument `-greeting X` is a user default, as on any iOS app.
+                    if let g = UserDefaults.standard.string(forKey: "greeting") { Text("Greeting: \(g)") }
                     NavigationLink("Form") { FormScreen() }
                     NavigationLink("Long list") { LongList() }
                     NavigationLink("Location") { LocationScreen() }
@@ -33,9 +38,6 @@ struct FixtureApp: App {
                     NavigationLink("Glyph") { GlyphScreen() }
                     NavigationLink("Code") { CodeScreen() }
                     AppearanceText()
-                    if !link.isEmpty { Text("Opened \(link)") }
-                    // A launch argument `-greeting X` is a user default, as on any iOS app.
-                    if let g = UserDefaults.standard.string(forKey: "greeting") { Text("Greeting: \(g)") }
                 }
                 .navigationTitle("Fixture")
             }
