@@ -14,12 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            abi: arm64-v8a
           - os: macos-15-intel
             abi: x86_64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: What the runner offers
         run: |
@@ -38,13 +36,16 @@ jobs:
       - name: Boot it headless and time the boot
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          nohup emulator -avd spike -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -netdelay none -netspeed full > emulator.log 2>&1 &
+          nohup emulator -avd spike -no-window -no-audio -no-boot-anim -no-snapshot -accel on -gpu swiftshader_indirect -netdelay none -netspeed full > emulator.log 2>&1 &
           start=$(date +%s)
-          for i in $(seq 1 90); do
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+          for i in $(seq 1 80); do
+            state=$(adb get-state 2>&1 | tr -d '' | head -1)
+            boot=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '')
+            echo "t=$(( $(date +%s) - start )) s  adb: ${state}  boot_completed: ${boot:-none}  emulator alive: $(pgrep -f qemu-system >/dev/null && echo yes || echo NO)  load: $(sysctl -n vm.loadavg)"
+            if [ "$boot" = "1" ]; then
               echo "BOOTED after $(( $(date +%s) - start )) s"; adb shell getprop ro.product.cpu.abi; exit 0
             fi
-            sleep 5
+            sleep 15
           done
           echo "NOT BOOTED after $(( $(date +%s) - start )) s"; exit 1
       - name: Emulator log
