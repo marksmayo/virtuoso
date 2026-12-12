@@ -2239,29 +2239,31 @@ fn typing_with_typing_next_still_waits_for_the_work_it_starts() {
     assert_eq!(out(&mut d), "Searched");
 }
 
+// The waits on Chrome a 300 ms swipe makes (pinned from a run in Chrome). Each of its
+// moves going at its time adds none.
+const SWIPE_WAITS: u64 = 3;
+
 #[test]
 fn a_swipe_takes_its_own_time_not_its_time_and_the_answers_to_its_moves() {
     // Its moves go at their times (Chrome takes them in order): waiting for each one's answer
     // (10-30 ms, the first move's frame-aligned) before the next one's wait added them all.
+    // Counted in the waits on Chrome the swipe makes, not in milliseconds: a limit in time
+    // failed on a loaded Mac (622 ms of 600; its frames come every 44 ms, and a runner late in
+    // the suite took 493-545 ms), while a swipe that waited for each move's answer makes a
+    // wait more for every move.
     use virtuoso::device::Lift;
     let Some(mut d) = device() else { return };
     let url = serve_fixtures();
     launch(&mut d, &format!("{url}/list.html"), false);
-    // The quickest of five (~400 ms before, ~340 after): a busy machine slows one, never speeds it.
-    let took = (0..5)
+    let waits = (0..5)
         .map(|_| {
-            let t = std::time::Instant::now();
+            let before = d.round_trips();
             d.swipe((300, 500), (300, 300), 300, Lift::Fling).unwrap();
-            t.elapsed()
+            d.round_trips() - before
         })
         .min()
         .unwrap();
-    // (A macOS runner draws a frame every 44 ms: the lift's answer and the two frames after it
-    // are 100 ms or so of the swipe there, where they are 40 on a desktop. Late in the whole web
-    // suite a runner's quickest of five came to 493-545 ms on 25 November, where the test alone
-    // stays well under 480.)
-    let limit = if cfg!(target_os = "macos") { 600 } else { 375 };
-    assert!(took < std::time::Duration::from_millis(limit), "took {took:?}");
+    assert_eq!(waits, SWIPE_WAITS, "a swipe's waits on Chrome");
 }
 
 #[test]
