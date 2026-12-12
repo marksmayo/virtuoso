@@ -891,6 +891,8 @@ pub struct IosDevice {
     agent_trace: String,
     /// How the last launch's wait for the first read ended (`launch_wait`).
     launch_wait: Option<LaunchWait>,
+    /// How long XCTest's open took on the last action with a settle (`last_open_ms`).
+    last_open_ms: Option<u64>,
 }
 
 /// With VIRTUOSO_IOS_TRACE, one line at the end of the run: the simctl processes it started,
@@ -1044,6 +1046,14 @@ impl IosDevice {
         self.launch_wait.as_ref()
     }
 
+    /// How long XCTest's open(url) took in the agent on the last action with a settle, when it
+    /// was an openURL and the agent said (`open_ms`). Not inlined: a release build otherwise
+    /// copies this one-field read into the calling test crate, and Linux's coverage loses it.
+    #[inline(never)]
+    pub fn last_open_ms(&self) -> Option<u64> {
+        self.last_open_ms
+    }
+
     /// A diagnostic request to the agent, as it is, and its answer (the device tests' probes).
     pub fn probe(&mut self, req: Value) -> Result<Value> {
         self.pay_due()?;
@@ -1057,7 +1067,7 @@ impl IosDevice {
             None => agent.client.call(json!({"op": "info"}))?,
         };
         let (width, height) = (info["width"].as_i64().unwrap_or(0) as i32, info["height"].as_i64().unwrap_or(0) as i32);
-        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, expect_id_next: None, agent_trace: String::new(), rows_due: false, launch_wait: None })
+        Ok(IosDevice { udid: udid.to_string(), types_next: false, agent, width, height, recording: None, launch_permissions: Default::default(), settled: Default::default(), appearance: Default::default(), gave_kept: Default::default(), due: None, trimmed: false, busy: false, grant_trace: Vec::new(), appearance_by_simctl: false, expect_next: None, expect_id_next: None, agent_trace: String::new(), rows_due: false, launch_wait: None, last_open_ms: None })
     }
 
     /// The launched app's wait, if one is due.
@@ -1208,10 +1218,11 @@ impl IosDevice {
         let held = self.settled.borrow().last_seq();
         let start = Instant::now();
         let (acted, settled) = self.agent.client.call_raw_pair(req, &settle_request(no_change, timeout, held, self.types_next, self.until()))?;
-        if tracing() {
-            trace(&format!("{} + settle", req["op"].as_str().unwrap_or("")), start);
-        }
-        let acted: Value = serde_json::from_slice(&acted)?;
+        let ms = start.elapsed().as_millis();
+        let acted: serde_json::Result<Value> = serde_json::from_slice(&acted);
+        self.last_open_ms = acted.as_ref().ok().and_then(open_ms);
+        print!("{}", act_settle_line(req["op"].as_str().unwrap_or(""), ms, self.last_open_ms, tracing()));
+        let acted = acted?;
         if acted["ok"] != true {
             bail!("agent: {}", acted["error"].as_str().unwrap_or("request failed"));
         }
@@ -1896,6 +1907,22 @@ pub fn launched_line(what: &str, ms: u128, wait: Option<&LaunchWait>) -> String 
     match wait {
         Some(w) => format!("    [ios] {what} {ms} ms (first read {}, {} ms)\n", w.first_read, w.wait_ms),
         None => format!("    [ios] {what} {ms} ms\n"),
+    }
+}
+
+/// How long XCTest's open(url) took, as the agent's openURL reply says (an older agent's, and
+/// every other action's, says nothing of it).
+pub fn open_ms(reply: &Value) -> Option<u64> {
+    reply["openMs"].as_u64()
+}
+
+/// The line VIRTUOSO_IOS_TRACE prints for an action and the settle that went with it, with how
+/// long XCTest's open took when the agent said (`open_ms`); nothing when tracing is off (`on`).
+pub fn act_settle_line(op: &str, ms: u128, open_ms: Option<u64>, on: bool) -> String {
+    match open_ms {
+        _ if !on => String::new(),
+        Some(open) => format!("    [ios] {op} + settle {ms} ms (open {open} ms)\n"),
+        None => format!("    [ios] {op} + settle {ms} ms\n"),
     }
 }
 
