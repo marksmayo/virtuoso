@@ -1,0 +1,63 @@
+name: upload-retry
+description: >
+  actions/upload-artifact, tried three times. GitHub's artifact service drops a request now and
+  then (a DNS failure after a 3-hour job lost its results); a retry after a pause gets through.
+inputs:
+  name:
+    description: The artifact's name
+    required: true
+  path:
+    description: What to upload
+    required: true
+  if-no-files-found:
+    default: warn
+  retention-days:
+    default: "0"
+  compression-level:
+    default: "6"
+runs:
+  using: composite
+  steps:
+    - id: try1
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: ${{ inputs.if-no-files-found }}
+        retention-days: ${{ inputs.retention-days }}
+        compression-level: ${{ inputs.compression-level }}
+    - if: steps.try1.outcome == 'failure'
+      shell: bash
+      env:
+        WHAT: upload of ${{ inputs.name }}
+      run: |
+        echo "::warning::the artifact $WHAT failed (first try), pausing 20 s"
+        sleep 20
+    - id: try2
+      if: steps.try1.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: ${{ inputs.if-no-files-found }}
+        retention-days: ${{ inputs.retention-days }}
+        compression-level: ${{ inputs.compression-level }}
+        overwrite: true
+    - if: steps.try2.outcome == 'failure'
+      shell: bash
+      env:
+        WHAT: upload of ${{ inputs.name }}
+      run: |
+        echo "::warning::the artifact $WHAT failed (again), pausing 60 s"
+        sleep 60
+    - if: steps.try2.outcome == 'failure'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: ${{ inputs.if-no-files-found }}
+        retention-days: ${{ inputs.retention-days }}
+        compression-level: ${{ inputs.compression-level }}
+        overwrite: true

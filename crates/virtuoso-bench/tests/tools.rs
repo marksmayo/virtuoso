@@ -454,6 +454,27 @@ fn every_field_runs_the_maestro_its_setup_installs() {
 }
 
 #[test]
+fn ios_bench_retries_every_artifact_upload_and_download() {
+    // GitHub's artifact service drops a request now and then (ETIMEDOUT listing artifacts after
+    // a 5-minute setup; ENOTFOUND uploading the results of a job that had run for 3 hours):
+    // the run lost the job, and its tool's numbers with it. Every transfer goes through a
+    // wrapper that tries three times, and nothing calls the actions bare.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let wf = std::fs::read_to_string(root.join(".github/workflows/ios-bench.yml")).unwrap();
+    for bare in ["uses: actions/upload-artifact@", "uses: actions/download-artifact@"] {
+        assert!(!wf.contains(bare), "ios-bench.yml calls {bare} bare: use the retrying wrapper");
+    }
+    for (name, action) in [("upload-retry", "actions/upload-artifact@"), ("download-retry", "actions/download-artifact@")] {
+        assert!(wf.contains(&format!("uses: ./.github/actions/{name}")), "ios-bench.yml uses {name}");
+        let yml = std::fs::read_to_string(root.join(format!(".github/actions/{name}/action.yml"))).unwrap();
+        assert_eq!(yml.matches(action).count(), 3, "{name} tries the transfer three times");
+        assert_eq!(yml.matches("continue-on-error: true").count(), 2, "{name}: the first two tries may fail");
+        // Each later try, and the pause before it, only after the one before failed.
+        assert_eq!(yml.matches("outcome == 'failure'").count(), 4, "{name}: a try is made only after the one before failed");
+    }
+}
+
+#[test]
 fn ios_bench_runs_every_tool_when_none_are_named() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let wf = std::fs::read_to_string(root.join(".github/workflows/ios-bench.yml")).unwrap();
