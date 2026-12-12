@@ -29,7 +29,11 @@ runs:
         compression-level: ${{ inputs.compression-level }}
     - if: steps.try1.outcome == 'failure'
       shell: bash
-      run: echo "::warning::the artifact upload of ${{ inputs.name }} failed: trying again in 20 s" && sleep 20
+      env:
+        WHAT: upload of ${{ inputs.name }}
+      run: |
+        echo "::warning::the artifact $WHAT failed (first try), pausing 20 s"
+        sleep 20
     - id: try2
       if: steps.try1.outcome == 'failure'
       continue-on-error: true
@@ -43,7 +47,11 @@ runs:
         overwrite: true
     - if: steps.try2.outcome == 'failure'
       shell: bash
-      run: echo "::warning::the artifact upload of ${{ inputs.name }} failed again: last try in 60 s" && sleep 60
+      env:
+        WHAT: upload of ${{ inputs.name }}
+      run: |
+        echo "::warning::the artifact $WHAT failed (again), pausing 60 s"
+        sleep 60
     - if: steps.try2.outcome == 'failure'
       uses: actions/upload-artifact@v7
       with:
