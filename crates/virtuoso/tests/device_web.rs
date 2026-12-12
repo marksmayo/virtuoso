@@ -1369,10 +1369,16 @@ fn a_link_on_the_web_offers_no_proof_that_no_prompt_comes() {
 fn a_flows_double_tap_on_the_web_is_a_double_click_with_its_clicks_back_to_back() {
     // clickCount 2 makes the double click whatever the gap: the 100 ms a phone's double tap
     // leaves between its taps only adds time.
+    // What is asserted is that no gap is slept (the interval is zero, and the clicks carry
+    // counts 1 then 2), not a time between them: that is a frame or a driver round trip, 52 ms
+    // on a Mac's Chrome (it draws every 44 ms) and 80 ms on Firefox. Only Chrome keeps a limit,
+    // at the 100 ms a slept gap would add.
+    use virtuoso::device::Device;
     use virtuoso::runner::{FlowStatus, RunOptions, Runner};
     let Some(mut d) = device() else { return };
-    let page = r#"<!doctype html><title>Double</title><script>window.at=[]; window.log=[]</script>
-<button onclick="at.push(performance.now())" ondblclick="log.push('dblclick')">Double-click me</button>"#;
+    assert_eq!(d.repeat_tap_interval(), std::time::Duration::ZERO, "no gap is slept between a double tap's taps");
+    let page = r#"<!doctype html><title>Double</title><script>window.at=[]; window.log=[]; window.counts=[]</script>
+<button onclick="at.push(performance.now()); counts.push(event.detail)" ondblclick="log.push('dblclick')">Double-click me</button>"#;
     let flow = virtuoso::flow::parse_flow(&format!("url: {}
 ---
 - launchApp
@@ -1383,7 +1389,11 @@ fn a_flows_double_tap_on_the_web_is_a_double_click_with_its_clicks_back_to_back(
     assert_eq!(log(&mut d), ["dblclick"]);
     let at: Vec<f64> = serde_json::from_value(d.evaluate("at").unwrap()).unwrap();
     assert_eq!(at.len(), 2);
-    assert!(at[1] - at[0] < 50.0, "{} ms between the clicks", at[1] - at[0]);
+    let counts: Vec<i64> = serde_json::from_value(d.evaluate("counts").unwrap()).unwrap();
+    assert_eq!(counts, [1, 2], "the clicks' counts make the double click");
+    if !on_webdriver() {
+        assert!(at[1] - at[0] < 100.0, "{} ms between the clicks", at[1] - at[0]);
+    }
 }
 
 #[test]
@@ -2229,29 +2239,31 @@ fn typing_with_typing_next_still_waits_for_the_work_it_starts() {
     assert_eq!(out(&mut d), "Searched");
 }
 
+// The waits on Chrome a 300 ms swipe makes (pinned from a run in Chrome). Each of its
+// moves going at its time adds none.
+const SWIPE_WAITS: u64 = 3;
+
 #[test]
 fn a_swipe_takes_its_own_time_not_its_time_and_the_answers_to_its_moves() {
     // Its moves go at their times (Chrome takes them in order): waiting for each one's answer
     // (10-30 ms, the first move's frame-aligned) before the next one's wait added them all.
+    // Counted in the waits on Chrome the swipe makes, not in milliseconds: a limit in time
+    // failed on a loaded Mac (622 ms of 600; its frames come every 44 ms, and a runner late in
+    // the suite took 493-545 ms), while a swipe that waited for each move's answer makes a
+    // wait more for every move.
     use virtuoso::device::Lift;
     let Some(mut d) = device() else { return };
     let url = serve_fixtures();
     launch(&mut d, &format!("{url}/list.html"), false);
-    // The quickest of five (~400 ms before, ~340 after): a busy machine slows one, never speeds it.
-    let took = (0..5)
+    let waits = (0..5)
         .map(|_| {
-            let t = std::time::Instant::now();
+            let before = d.round_trips();
             d.swipe((300, 500), (300, 300), 300, Lift::Fling).unwrap();
-            t.elapsed()
+            d.round_trips() - before
         })
         .min()
         .unwrap();
-    // (A macOS runner draws a frame every 44 ms: the lift's answer and the two frames after it
-    // are 100 ms or so of the swipe there, where they are 40 on a desktop. Late in the whole web
-    // suite a runner's quickest of five came to 493-545 ms on 25 November, where the test alone
-    // stays well under 480.)
-    let limit = if cfg!(target_os = "macos") { 600 } else { 375 };
-    assert!(took < std::time::Duration::from_millis(limit), "took {took:?}");
+    assert_eq!(waits, SWIPE_WAITS, "a swipe's waits on Chrome");
 }
 
 #[test]
@@ -2362,11 +2374,21 @@ fn a_scroll_drag_its_settle_and_the_next_read_are_two_waits_on_chrome_and_the_re
     use virtuoso::device::Lift;
     let Some(mut d) = opened("list.html") else { return };
     let (x, y) = centre(&mut d, "inner");
-    let before = d.round_trips();
-    d.swipe((x, y + 60), (x, y - 60), 50, Lift::Cancel).unwrap();
+    // The page settled first, and the fewest of three drags: a page that had only just opened
+    // was not idle when the first drag landed, and its settle waited once more (4 waits on a
+    // loaded Mac, not 2). A drag that costs more than two every time is the failure.
     d.settle(std::time::Duration::ZERO, std::time::Duration::from_secs(5)).unwrap();
-    let read = d.screen().unwrap();
-    assert_eq!(d.round_trips() - before, 2);
+    let mut waits = Vec::new();
+    let mut read = None;
+    for _ in 0..3 {
+        let before = d.round_trips();
+        d.swipe((x, y + 60), (x, y - 60), 50, Lift::Cancel).unwrap();
+        d.settle(std::time::Duration::ZERO, std::time::Duration::from_secs(5)).unwrap();
+        read = Some(d.screen().unwrap());
+        waits.push(d.round_trips() - before);
+    }
+    let read = read.unwrap();
+    assert_eq!(waits.iter().min(), Some(&2), "the waits of three drags: {waits:?}");
     assert!(num(&mut d, "document.getElementById('inner').scrollTop") >= 100.0);
     let fresh = d.screen().unwrap();
     let places = |s: &virtuoso::screen::ScreenTree| s.elements.iter().map(|e| (e.text.clone(), e.bounds)).collect::<Vec<_>>();
