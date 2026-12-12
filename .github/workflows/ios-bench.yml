@@ -87,7 +87,7 @@ jobs:
           key: ios-apps-tgz-${{ env.TAM_COMMIT }}-${{ env.SPEEDRUN_APP }}
           enableCrossOsArchive: true
       - if: steps.cache.outputs.cache-hit == 'true'
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-retry
         with:
           name: ios-apps
           path: ios-apps.tgz
@@ -151,7 +151,7 @@ jobs:
           path: ios-apps.tgz
           key: ios-apps-tgz-${{ env.TAM_COMMIT }}-${{ env.SPEEDRUN_APP }}
           enableCrossOsArchive: true
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-retry
         with:
           name: ios-apps
           path: ios-apps.tgz
@@ -198,7 +198,7 @@ jobs:
         with:
           path: ~/Library/Caches/virtuoso
           key: ios-agent-${{ hashFiles('agent/ios/**') }}-xcode26
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-retry
         with:
           name: macos-binaries
           path: bin
@@ -216,7 +216,7 @@ jobs:
       - run: |
           ANDROID_HOME= cargo build --profile harness -p virtuoso-bench
           mkdir -p bin && cp target/harness/virtuoso-bench bin/
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-retry
         with:
           name: harness-linux
           path: bin
@@ -262,10 +262,10 @@ jobs:
           path: speedrun
           sparse-checkout: bench/app/flows
           sparse-checkout-cone-mode: true
-      - uses: actions/download-artifact@v8
+      - uses: ./.github/actions/download-retry
         with:
           name: ios-apps
-      - uses: actions/download-artifact@v8
+      - uses: ./.github/actions/download-retry
         with:
           name: macos-binaries
           path: target/release
@@ -363,14 +363,14 @@ jobs:
           name=$(echo "${{ matrix.group }}" | tr '/,' '__' | cut -c1-60)
           echo "RESULT_NAME=$name" >> "$GITHUB_ENV"
           [ -f results.json ] && mv results.json "results-$name.json" || true
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-retry
         if: always()
         with:
           name: results-${{ env.RESULT_NAME }}
           path: results-*.json
           if-no-files-found: ignore
       # Every run's whole output: why one failed, and where the time went.
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-retry
         if: always()
         with:
           name: outputs-${{ env.RESULT_NAME }}
@@ -382,7 +382,7 @@ jobs:
         if: always()
         continue-on-error: true
         run: if [ -d ~/.virtuoso/tests ]; then rsync -a --exclude '*.mp4' ~/.virtuoso/tests/ virtuoso-debug/; fi
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-retry
         if: always()
         with:
           name: debug-${{ env.RESULT_NAME }}
@@ -397,11 +397,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # Merging JSON and writing a page: the harness built while the bench jobs ran.
-      - uses: actions/download-artifact@v8
+      - uses: ./.github/actions/download-retry
         with:
           name: harness-linux
           path: target/harness
-      - uses: actions/download-artifact@v8
+      - uses: ./.github/actions/download-retry
         with:
           pattern: results-*
           path: results
@@ -411,7 +411,7 @@ jobs:
           chmod +x target/harness/virtuoso-bench
           target/harness/virtuoso-bench merge ios.json results/*.json
           target/harness/virtuoso-bench report ios.json --no-readme --out report/ios.html
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-retry
         with:
           name: ios-report
           path: |
