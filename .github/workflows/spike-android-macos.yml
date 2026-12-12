@@ -3,6 +3,8 @@ name: spike-android-macos
 # A one-off spike: can GitHub's macOS runners boot an accelerated Android emulator? Prints
 # what the runner offers (CPU, hypervisor support), asks the emulator whether it can accelerate,
 # and boots an AVD headless, timing the boot. Runs on a push to its branch; not part of main.
+# First run: the arm64 runner has no hypervisor (HV_UNSUPPORTED); the Intel one started the
+# emulator but had not booted after 485 s, so this one waits 20 minutes and says how it goes.
 on:
   push:
     branches: [spike-android-macos]
@@ -24,14 +26,14 @@ jobs:
           sw_vers; uname -m; sysctl -n machdep.cpu.brand_string || true
           echo "kern.hv_support: $(sysctl -n kern.hv_support 2>&1)"
           echo "kern.hv_vmm_present: $(sysctl -n kern.hv_vmm_present 2>&1)"
-          echo "ANDROID_HOME=$ANDROID_HOME"; ls "$ANDROID_HOME" 2>&1 | head
+          echo "cores: $(sysctl -n hw.ncpu), memory: $(( $(sysctl -n hw.memsize) / 1048576 )) MB"
+          echo "ANDROID_HOME=$ANDROID_HOME"
       - name: Emulator and system image
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager "emulator" "platform-tools" "system-images;android-34;google_apis;${{ matrix.abi }}" 2>&1 | tail -3
           emulator -version | head -3
-          echo "--- accel-check"; emulator -accel-check 2>&1 || true
           echo no | avdmanager create avd -n spike -k "system-images;android-34;google_apis;${{ matrix.abi }}" -d pixel_6 --force
       - name: Boot it headless and time the boot
         run: |
@@ -39,9 +41,10 @@ jobs:
           nohup emulator -avd spike -no-window -no-audio -no-boot-anim -no-snapshot -accel on -gpu swiftshader_indirect -netdelay none -netspeed full > emulator.log 2>&1 &
           start=$(date +%s)
           for i in $(seq 1 80); do
-            state=$(adb get-state 2>&1 | tr -d '' | head -1)
-            boot=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '')
-            echo "t=$(( $(date +%s) - start )) s  adb: ${state}  boot_completed: ${boot:-none}  emulator alive: $(pgrep -f qemu-system >/dev/null && echo yes || echo NO)  load: $(sysctl -n vm.loadavg)"
+            state=$(adb get-state 2>&1 | head -1)
+            boot=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '[:space:]')
+            alive=NO; pgrep -f qemu-system >/dev/null && alive=yes
+            echo "t=$(( $(date +%s) - start )) s | adb: $state | boot_completed: ${boot:-none} | emulator alive: $alive | load: $(sysctl -n vm.loadavg)"
             if [ "$boot" = "1" ]; then
               echo "BOOTED after $(( $(date +%s) - start )) s"; adb shell getprop ro.product.cpu.abi; exit 0
             fi
