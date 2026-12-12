@@ -375,6 +375,8 @@ pub struct AndroidDevice {
     /// The app a deep link was opened into, for the settle that goes with it
     /// (`open_link_and_settle`).
     link_app: Option<String>,
+    /// The last link and whether it was for the browser, until `link_cannot_prompt` resolves it.
+    last_link: Option<(String, bool)>,
     /// The screen the last settle brought, with the request count then and its event count:
     /// the next read's, when no request went in between.
     kept: Option<(u64, ScreenTree, Option<u64>)>,
@@ -474,6 +476,7 @@ impl AndroidDevice {
             types_next: false,
             expect_next: None,
             link_app: None,
+            last_link: None,
             requests: 0,
             last_seq: None,
             keyboard_up: None,
@@ -1045,7 +1048,21 @@ impl Device for AndroidDevice {
         }
         // Held, marking the settle's start: the runner's settle goes with it. A failed start
         // is reported after that settle.
+        self.last_link = Some((link.to_string(), browser));
         self.act(json!({"op": "exec", "mark": true, "argv": argv}))
+    }
+
+    /// The link's intent, as it was started, resolves to one activity: no chooser comes. Asked
+    /// only when a check for the prompt follows the link (a call), once a link.
+    fn link_cannot_prompt(&mut self) -> bool {
+        let Some((link, browser)) = self.last_link.take() else { return false };
+        let mut argv = vec!["cmd", "package", "resolve-activity", "--brief", "-a", "android.intent.action.VIEW", "-d", &link];
+        if browser {
+            argv.extend(["-c", "android.intent.category.BROWSABLE"]);
+        }
+        let Ok((0, out)) = self.exec(&argv) else { return false };
+        // `--brief` ends with the activity: pkg/.Class, Android's own chooser, or no match.
+        out.lines().map(str::trim).rfind(|l| !l.is_empty()).is_some_and(|l| l.contains('/') && !l.starts_with("android/") && !l.contains(' '))
     }
 
     /// A deep link into the app (not a browser's) settles once the app's window is in front

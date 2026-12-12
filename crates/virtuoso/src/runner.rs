@@ -115,6 +115,10 @@ pub struct Runner<'a> {
     /// The step running is a link, and the one after it waits first for something to show
     /// (`checks_visible`).
     next_checks_visible: bool,
+    /// The last command was a link: a check for its "Open in" prompt next asks the device
+    /// whether one can come (`link_cannot_prompt`), and if not reads the screen once. Any
+    /// command but a runFlow (which holds the check) ends it.
+    after_link: bool,
     /// Each lone symbol as the device renders it (`None`: it cannot), asked once a run.
     glyphs: std::collections::HashMap<String, Option<Vec<crate::glyph::Gray>>>,
 }
@@ -131,7 +135,7 @@ impl<'a> Runner<'a> {
 
     pub fn new(dev: &'a mut dyn Device, opts: RunOptions) -> Self {
         let js = Js::new(dev.platform());
-        Runner { dev, opts, js, app_id: None, flow_dir: PathBuf::from("."), steps: vec![], depth: 0, copied: None, secrets: vec![], parsed: Default::default(), on_step: None, last_change: Instant::now(), next_checks_visible: false, glyphs: Default::default() }
+        Runner { dev, opts, js, app_id: None, flow_dir: PathBuf::from("."), steps: vec![], depth: 0, copied: None, secrets: vec![], parsed: Default::default(), on_step: None, last_change: Instant::now(), next_checks_visible: false, after_link: false, glyphs: Default::default() }
     }
 
     pub fn run_flow(&mut self, flow: &Flow) -> FlowResult {
@@ -259,6 +263,9 @@ impl<'a> Runner<'a> {
     }
 
     fn exec(&mut self, cmd: &Cmd, optional: bool) -> Result<Outcome> {
+        if !matches!(cmd, Cmd::RunFlow(_)) {
+            self.after_link = false;
+        }
         match cmd {
             Cmd::LaunchApp(l) => {
                 let app = self.app(&l.app_id)?;
@@ -455,6 +462,7 @@ impl<'a> Runner<'a> {
                 } else {
                     self.dev.open_link_and_settle(&link, app.as_deref(), *browser, Duration::from_millis(300), self.opts.settle_timeout)?;
                 }
+                self.after_link = true;
             }
             Cmd::PressKey { key } => {
                 let name = self.js.expand(key)?;
@@ -693,9 +701,14 @@ impl<'a> Runner<'a> {
         // A zero timeout still reads the screen once. Only the tree is looked at: a condition
         // mostly waits for a popup that never shows, and a recognition for each would slow
         // every flow that has one.
-        let timeout = self.opts.condition_timeout.saturating_sub(self.last_change.elapsed());
+        let mut timeout = self.opts.condition_timeout.saturating_sub(self.last_change.elapsed());
         if let Some(sel) = &c.visible {
             let sel = self.expand_selector(sel)?;
+            // A link that cannot prompt: the prompt is not coming, and one read tells whether
+            // the app shows the text itself.
+            if self.after_link && is_link_prompt(&sel) && self.dev.link_cannot_prompt() {
+                timeout = Duration::ZERO;
+            }
             if self.find_expanded(&sel, timeout, false, false).is_err() {
                 return Ok(false);
             }
@@ -2034,6 +2047,13 @@ fn starts_with_a_lookup(cmd: &Cmd) -> bool {
 /// Whether the command only types: a key, text or an erase.
 fn types(cmd: &Cmd) -> bool {
     matches!(cmd, Cmd::PressKey { .. } | Cmd::InputText { .. } | Cmd::InputRandom { .. } | Cmd::EraseText { .. })
+}
+
+/// Whether a selector waits for the system's "Open in “App”?" prompt over a link: its text
+/// matches the prompt's (speedrun's `Open in .*`), and it names nothing else.
+fn is_link_prompt(sel: &Selector) -> bool {
+    let only_text = Selector { text: None, ..sel.clone() } == Selector::default();
+    only_text && sel.text.as_deref().is_some_and(|t| crate::select::Pattern::cached(t).matches("Open in “App”?"))
 }
 
 /// Whether a command restarts an optional lookup's window: the commands Maestro counts as

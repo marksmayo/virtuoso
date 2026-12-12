@@ -168,8 +168,9 @@ final class Handler {
         case "settle":
             return (settle(noChange: int(r, "nochange"), timeout: int(r, "timeout"), ifNot: seq(r, "ifNot"), focus: r["focus"] as? Bool ?? false, until: r["until"] as? String, untilId: r["untilId"] as? String), nil)
         case "openURL":
-            try openURL(r)
-            return (ok, nil)
+            // How long XCTest's open took, for the host's trace (VIRTUOSO_IOS_TRACE).
+            let openMs = try openURL(r)
+            return (["ok": true, "openMs": openMs], nil)
         case "notifications":
             // Down from the top edge, left of centre (the right is the control centre).
             let start = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0)).withOffset(CGVector(dx: 0, dy: 2))
@@ -477,7 +478,9 @@ final class Handler {
     /// Text through the keyboard of the focused field: the first character alone, then the rest
     /// at 100 a second once the field shows it (iOS drops keys while the keyboard reacts to the
     /// first; a field that formats as it goes, a phone number's, drops them sent all at once).
-    /// A field that does not show its value gets the rest at 30 a second after half a second.
+    /// A field that shows no value (React Native's while empty) is watched for a value to
+    /// appear, where it can be asked alone. One that shows none within half a second, or that
+    /// cannot be watched, gets the rest at 30 a second after that half second.
     /// Back once the keys are sent: testmanagerd's answer (~250 ms after the last) is collected
     /// by the settle that follows, or before the next touch or keys.
     private func type(_ text: String) throws {
@@ -498,20 +501,35 @@ final class Handler {
         try Touch.type(String(first), perSecond: 30, wait: false)
         let rest = String(text.dropFirst())
         guard !rest.isEmpty else { return }
-        guard let before else {
-            Thread.sleep(forTimeInterval: 0.5)
-            return try Touch.type(rest, perSecond: 30, wait: false)
-        }
         // Watched through a snapshot of the field's value alone (field.value looks the field
         // up again in the whole app each time).
         let ax = snapshot.flatMap { Snap.element(of: $0) }
+        guard before != nil || ax != nil else {
+            Thread.sleep(forTimeInterval: 0.5)
+            return try Touch.type(rest, perSecond: 30, wait: false)
+        }
         let says: () -> String? = {
-            if let ax, let v = Snap.value(of: ax) { return v }
-            return query.value as? String
+            if let ax, let v = Snap.value(of: ax) {
+                // A field that showed no value echoes the first key with a value, not an empty one.
+                return before == nil && v == "" ? nil : v
+            }
+            // Else XCTest's query, for a field that showed a value; one that showed none is
+            // watched only through the snapshot of its value alone.
+            return before == nil ? nil : query.value as? String
         }
         let deadline = Date(timeIntervalSinceNow: 0.5)
-        while Date() < deadline, autoreleasepool(invoking: says) == before {
+        var echoed = false
+        while Date() < deadline {
+            if autoreleasepool(invoking: says) != before {
+                echoed = true
+                break
+            }
             Thread.sleep(forTimeInterval: 0.01)
+        }
+        // A field that showed no value and shows none yet: typed as a field that cannot be
+        // watched is, the half second gone.
+        if !echoed && before == nil {
+            return try Touch.type(rest, perSecond: 30, wait: false)
         }
         try Touch.type(rest, perSecond: 100, wait: false)
     }
@@ -799,9 +817,12 @@ final class Handler {
     }
 
     /// A link straight into the app that handles it, with no "Open in ...?" prompt (iOS 16.4).
-    private func openURL(_ r: [String: Any]) throws {
+    /// Its time in XCTest's open, in ms: R15-I-02's trace had about a second of each openURL
+    /// there, apart from the settle after it.
+    private func openURL(_ r: [String: Any]) throws -> Int {
         guard let url = URL(string: r["url"] as? String ?? "") else { throw AgentError("not a URL") }
         guard #available(iOS 16.4, *) else { throw AgentError("opening links needs iOS 16.4") }
+        let start = Date()
         if let id = r["app"] as? String {
             // The app held, when it is the one: XCTest has it bound to its process already (a new
             // instance is found again before its first snapshot).
@@ -812,6 +833,7 @@ final class Handler {
         } else {
             XCUIDevice.shared.system.open(url)
         }
+        return Int(Date().timeIntervalSince(start) * 1000)
     }
 
     /// The keyboard `e` (`a`'s first) is gone within a second: looked for every 10 ms in
