@@ -312,3 +312,54 @@ fn screenshot_and_hierarchy_with_no_page_open_fail_saying_to_launch_the_app_firs
     }
     assert!(!png.exists(), "no screenshot is written without a page");
 }
+
+#[test]
+fn a_step_that_warns_or_is_skipped_is_said_so_with_what_it_found() {
+    if !enabled() {
+        return;
+    }
+    let port = page();
+    let d = tempfile::tempdir().unwrap();
+    let f = flow(
+        d.path(),
+        "soft.yaml",
+        port,
+        "- assertVisible:\n    text: Not on this page\n    optional: true\n- runFlow:\n    when:\n      visible: Not on this page\n    commands:\n      - back\n- assertVisible: Hello World\n",
+    );
+    let o = presto(&["test", f.to_str().unwrap(), "--find-timeout", "300", "--no-ansi"]);
+    let t = text(&o);
+    // A warning does not fail the flow; a step that did not run is not a failure either.
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("WARNED") && t.contains("SKIPPED"), "{t}");
+    assert!(t.contains("Not on this page"), "the warning says what was not found: {t}");
+}
+
+#[test]
+fn a_failed_flow_stops_the_ones_after_it_only_when_the_config_says_to_stop() {
+    if !enabled() {
+        return;
+    }
+    let port = page();
+    let d = tempfile::tempdir().unwrap();
+    flow(d.path(), "a.yaml", port, "- assertVisible: Not on this page\n");
+    flow(d.path(), "b.yaml", port, "- assertVisible: Hello World\n");
+    std::fs::write(d.path().join("config.yaml"), "executionOrder:\n  continueOnFailure: false\n  flowsOrder:\n    - a\n    - b\n").unwrap();
+    let o = presto(&["test", d.path().to_str().unwrap(), "--find-timeout", "300", "--no-ansi"]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("1/1 Flow Failed") && !t.contains("[Passed] b"), "{t}");
+}
+
+#[test]
+fn shard_all_runs_every_flow_on_each_browser() {
+    if !enabled() {
+        return;
+    }
+    let port = page();
+    let d = tempfile::tempdir().unwrap();
+    let a = flow(d.path(), "a.yaml", port, "- assertVisible: Hello World\n");
+    let o = presto(&["--device", "chrome,chrome", "test", a.to_str().unwrap(), "--shard-all", "2", "--no-ansi"]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("2/2 Flows Passed"), "{t}");
+}

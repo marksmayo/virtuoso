@@ -772,3 +772,80 @@ fn an_actions_settle_line_names_the_open_time_when_the_agent_gave_it() {
     // With tracing off, nothing.
     assert_eq!(act_settle_line("openURL", 1452, Some(1050), false), "");
 }
+
+#[test]
+fn tab_and_space_are_keys_on_ios_and_power_is_the_lock_button() {
+    assert_eq!(ios_key(Key::Tab), Some("tab"));
+    assert_eq!(ios_key(Key::Space), Some("space"));
+    assert_eq!(ios_key(Key::Power), Some("lock"));
+}
+
+#[test]
+fn every_permission_simctl_can_set_has_its_service_by_either_spelling() {
+    for (name, service) in [
+        ("photosAdd", "photos-add"),
+        ("photos-add", "photos-add"),
+        ("calendar", "calendar"),
+        ("reminders", "reminders"),
+        ("microphone", "microphone"),
+        ("motion", "motion"),
+        ("siri", "siri"),
+        ("media-library", "media-library"),
+        ("locationAlways", "location-always"),
+    ] {
+        assert_eq!(privacy(name, "allow"), Some(("grant", service)), "{name}");
+    }
+}
+
+#[test]
+fn a_value_that_is_not_allow_deny_or_unset_writes_no_tcc_row() {
+    use presto::ios::tcc_sql;
+    assert_eq!(tcc_sql("com.app", &[("camera".to_string(), "maybe".to_string())]), None);
+}
+
+#[test]
+#[allow(clippy::field_reassign_with_default)]
+fn a_settle_that_ends_on_the_last_screen_read_takes_it_up_again_and_another_does_not() {
+    use presto::ios::SettledScreen;
+    use std::time::{Duration, Instant};
+    let t0 = Instant::now();
+    let mut tree = presto::screen::ScreenTree::default();
+    tree.seq = Some(7);
+    let mut c = SettledScreen::default();
+    assert_eq!(c.last_seq(), None);
+    assert!(!c.renew(Some(7), t0), "nothing was read yet");
+    c.put_read(tree, t0);
+    c.clear();
+    assert_eq!(c.last_seq(), Some(7), "known after it is cleared");
+    assert!(!c.renew(Some(8), t0), "another screen");
+    assert!(!c.renew(None, t0), "a settle that read no number");
+    assert_eq!(c.last_seq(), Some(7), "kept, not lost");
+    assert!(c.get_settled(t0).is_none(), "a plain read is not a settle's screen");
+    assert!(c.renew(Some(7), t0));
+    assert!(c.get_settled(t0 + Duration::from_millis(500)).is_some());
+}
+
+#[test]
+fn a_default_grant_stands_by_its_note_while_the_simulators_stores_are_untouched() {
+    use presto::ios::{forget_grant, grant_still_stands, permission_fingerprint, remember_grant};
+    let id = std::process::id();
+    let udid = format!("test-stands-{id}");
+    let all = vec![("all".to_string(), "allow".to_string())];
+    assert!(!grant_still_stands(&udid, "com.app", &all), "nothing was granted");
+    // The simulator has no data folder here: its stores read as those of an empty one.
+    let fp = permission_fingerprint(&std::env::temp_dir().join(format!("no-simulator-{id}")), &udid, "com.app");
+    assert_eq!(fp.matches("-;").count(), 3, "{fp}");
+    remember_grant(&udid, "com.app", &all, &fp);
+    assert!(grant_still_stands(&udid, "com.app", &all));
+    let camera = vec![("camera".to_string(), "deny".to_string())];
+    assert!(!grant_still_stands(&udid, "com.app", &camera), "other permissions");
+    forget_grant(&udid, "com.app");
+    assert!(!grant_still_stands(&udid, "com.app", &all));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn simctl_where_there_is_no_xcode_is_an_error_naming_what_was_run() {
+    let e = presto::ios::run_simctl(&["list", "devices"]).unwrap_err();
+    assert!(format!("{e:#}").contains("xcrun simctl"), "{e:#}");
+}
