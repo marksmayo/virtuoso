@@ -125,7 +125,11 @@ mod linux {
     /// plus about 1_050 of room for the other changes that add a few hundred bytes each.
     /// Raised from 1_974_700 to 1_976_200 for the bounded adb calls (android::output_bounded,
     /// +1_504 B, 1_975_152 in CI): `presto doctor` hung on a Windows runner without them.
-    const LINUX_BUDGET: usize = 1_976_200;
+    /// Raised from 1_976_200 to 1_980_900, 2026-12-19, for the release that embeds the agent as
+    /// the signed APK of an installed app's instrumentation (build-linux.sh passes the
+    /// `instrument` feature): 1_979_568 in CI, +4_416 B over the jar build; 1_980_336 after merging main (2026-12-19); about 560 B of room.
+    /// Still within the gold line (2_020_671) and the policy cap (2_019_800).
+    const LINUX_BUDGET: usize = 1_980_900;
 
     #[test]
     fn the_linux_release_fits_its_budget() {
@@ -138,6 +142,27 @@ mod linux {
 
     fn contains(hay: &[u8], needle: &[u8]) -> bool {
         hay.windows(needle.len()).any(|w| w == needle)
+    }
+
+    #[test]
+    fn the_linux_release_embeds_the_instrumented_agent() {
+        // The device agent's peak memory is 40-50 MB lower as an installed app's instrumentation
+        // than as an app_process jar, so the release carries the signed APK (APK Signature
+        // Scheme v2's block magic is stored as is). Only the build of build-linux.sh is checked.
+        if std::env::var_os("PRESTO_SIZE_BIN").is_none() {
+            return;
+        }
+        assert!(contains(&binary(), b"APK Sig Block 42"), "the Linux release embeds the jar, not the APK");
+    }
+
+    #[test]
+    fn the_linux_build_script_turns_on_the_instrumented_agent() {
+        // Runs wherever the tests run (the check above needs the built release): the script
+        // passes the `instrument` feature, except for the one build that needs the jar too.
+        let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../bench/ci/build-linux.sh")).unwrap();
+        assert!(script.contains("features='--features instrument'"), "build-linux.sh does not build with the instrument feature");
+        assert!(script.contains("-Zbuild-std-features= $features"), "build-linux.sh does not pass the feature to cargo");
+        assert!(script.contains("if [ -n \"$PRESTO_BUILD_APK\" ]; then features=; fi"), "PRESTO_BUILD_APK no longer keeps the jar build");
     }
 
     /// The ELF64 header's section table fields: (e_shoff, e_shentsize, e_shnum, e_shstrndx).

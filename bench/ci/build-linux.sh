@@ -15,6 +15,12 @@
 #   the build step below);
 # - after linking: .eh_frame (panic=abort unwinds nothing), notes and comments removed, then the
 #   section table and its names cut off (the kernel loads from the program headers).
+# - the agent embedded as the signed APK of an installed app's instrumentation (the `instrument`
+#   feature, as the Windows build): the device agent's peak memory fell 128 -> 78 MB and
+#   138 -> 91 MB against the app_process jar (a forked zygote child). The binary benchmarked is
+#   the one released. PRESTO_BUILD_APK=1 (the Windows bench job's WSL build, which needs the jar
+#   beside the APK) keeps the jar build. Devices that refuse `pm install` fall back to
+#   app_process either way.
 # --target keeps the flags off build scripts and proc-macros.
 set -e
 out=${1:?usage: build-linux.sh <output path>}
@@ -31,9 +37,11 @@ export CFLAGS_x86_64_unknown_linux_musl='-fno-asynchronous-unwind-tables -fno-un
 # 2,578,288 -> 2,096,912 bytes before the embedded text was compressed. Bump the nightly on
 # purpose: a newer one can change what these flags save, or take a flag away.
 nightly=${PRESTO_NIGHTLY:-nightly-2026-12-14}
+features='--features instrument'
+if [ -n "$PRESTO_BUILD_APK" ]; then features=; fi
 rustup toolchain install "$nightly" --profile minimal --component rust-src --target $target >/dev/null
 RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static -C link-arg=-fuse-ld=lld -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--build-id=none -C link-arg=-Wl,-z,noseparate-code --remap-path-prefix=$registry/= --remap-path-prefix=$repo/= -Zlocation-detail=none -Zfmt-debug=none -Cpanic=immediate-abort -Zunstable-options -Cllvm-args=-enable-machine-outliner=always" \
-  cargo "+$nightly" build --release -p presto --target $target -Zbuild-std=std,panic_abort -Zbuild-std-features=
+  cargo "+$nightly" build --release -p presto --target $target -Zbuild-std=std,panic_abort -Zbuild-std-features= $features
 cp "${CARGO_TARGET_DIR:-target}/$target/release/presto" "$out"
 objcopy --remove-section .eh_frame --remove-section .eh_frame_hdr --remove-section .comment \
   --remove-section .note.stapsdt --remove-section .note.gnu.build-id "$out"

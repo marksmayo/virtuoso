@@ -151,7 +151,7 @@ jobs:
         run: |
           git fetch --no-tags origin "${{ inputs.ab_base }}"
           git worktree add ../base FETCH_HEAD
-          (cd ../base && sh bench/ci/build-linux.sh "$OLDPWD/out/presto-base")
+          (cd ../base && PRESTO_BUILD_APK=1 sh bench/ci/build-linux.sh "$OLDPWD/out/presto-base")
           jar=$(find ../base/target/x86_64-unknown-linux-musl -name presto-agent.jar -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)
           if [ -z "$jar" ]; then echo "::error::no presto-agent.jar for the A/B base"; exit 1; fi
           cp "$jar" out/presto-agent-base.jar

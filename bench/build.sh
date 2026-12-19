@@ -23,6 +23,7 @@ MSYS_NO_PATHCONV=1 wsl -d "$distro" -u root -- sh -c "
   . /root/.cargo/env
   cd '$repo'
   export PRESTO_AGENT_JAR='$repo/bench/tools/presto-agent.jar'
+  export PRESTO_AGENT_APK='$repo/bench/tools/presto-agent.jar'
   tr -d '\r' < bench/ci/build-linux.sh | CARGO_TARGET_DIR=/root/presto-target sh -s /opt/bench/presto
   CARGO_TARGET_DIR=/root/presto-target-test PRESTO_SIZE_BIN=/opt/bench/presto \
     cargo test -q --release -p presto --test size --target x86_64-unknown-linux-musl
